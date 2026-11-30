@@ -20,6 +20,12 @@ name: Benchmark CI
 #   every language job when a language PR also edits that README.
 # - Prose under a lang tree is still skipped for pure-docs PRs via paths-ignore.
 # - pull_request filters still compare the *whole PR* to the base branch.
+#
+# Speed: a PR waits on the slowest language job. Those jobs were cold
+# compiles (Swift ~11 min, C++ and Rust ~4 min, Mojo ~5 min). Toolchain
+# caches use a stable key. Build directories use a new key each run and
+# restore the newest match, so the next run recompiles only what changed.
+# A newer push to the same PR cancels the older run.
 
 on:
   push:
@@ -67,6 +73,11 @@ on:
           - smoke
           - all-single
           - full
+
+# A follow-up push should not wait behind the previous commit's smoke.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -278,6 +289,12 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: serializer-benchmark
+
       - name: Install HDF5 (hdf5-metno)
         run: sudo apt-get update && sudo apt-get install -y pkg-config libhdf5-dev
 
@@ -321,6 +338,16 @@ jobs:
 
       - name: Install C build tools
         run: sudo apt-get update && sudo apt-get install -y cmake build-essential pkg-config curl libjson-c-dev zlib1g-dev liblzma-dev libhdf5-dev
+
+      - name: Cache C third-party and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            c/third_party
+            c/build
+          key: c-deps-v1-${{ runner.os }}-2404-${{ hashFiles('c/scripts/fetch-and-build-deps.sh', 'c/third_party/VERSIONS.md') }}-${{ github.run_id }}
+          restore-keys: |
+            c-deps-v1-${{ runner.os }}-2404-${{ hashFiles('c/scripts/fetch-and-build-deps.sh', 'c/third_party/VERSIONS.md') }}-
 
       - name: Check host requirements (c)
         run: ./scripts/check-host-requirements.sh c
@@ -613,6 +640,14 @@ jobs:
           test -e /usr/lib/x86_64-linux-gnu/libarrow.so
           echo "ARROW_ROOT=/usr" >> "$GITHUB_ENV"
 
+      - name: Cache C++ build
+        uses: actions/cache@v4
+        with:
+          path: cpp/build
+          key: cpp-build-v1-${{ runner.os }}-2404-${{ hashFiles('cpp/CMakeLists.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            cpp-build-v1-${{ runner.os }}-2404-${{ hashFiles('cpp/CMakeLists.txt') }}-
+
       - name: Run C++ Benchmark
         run: |
           cd cpp
@@ -649,8 +684,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake g++ libstdc++-12-dev
 
+      - name: Cache Swift toolchain and Cap'n Proto
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/swift
+            ~/.local/include
+            ~/.local/lib
+            ~/.local/lib64
+            ~/.local/bin
+          key: swift-host-6.3.3-capnp-1.0.2-${{ runner.os }}
+
       - name: Install Swift toolchain + Cap'n Proto
         run: ./scripts/install-host-requirements.sh swift
+
+      - name: Cache Swift package build
+        uses: actions/cache@v4
+        with:
+          path: |
+            swift/.build
+            ~/.cache/org.swift.swiftpm
+          key: swift-build-v1-${{ runner.os }}-${{ hashFiles('swift/Package.resolved', 'swift/Package.swift') }}-${{ github.run_id }}
+          restore-keys: |
+            swift-build-v1-${{ runner.os }}-${{ hashFiles('swift/Package.resolved', 'swift/Package.swift') }}-
 
       - name: Setup Python for run-config resolution
         uses: actions/setup-python@v5
@@ -677,8 +733,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache Zig toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/zig
+            ~/.local/zig-x86_64-linux-0.16.0
+            ~/.local/zig-aarch64-linux-0.16.0
+          key: zig-toolchain-0.16.0-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install Zig toolchain
         run: ./scripts/install-host-requirements.sh zig
+
+      - name: Cache Zig build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/zig
+            zig/.zig-cache
+            zig/zig-cache
+          key: zig-cache-v1-${{ runner.os }}-${{ hashFiles('zig/build.zig', 'zig/build.zig.zon') }}-${{ github.run_id }}
+          restore-keys: |
+            zig-cache-v1-${{ runner.os }}-${{ hashFiles('zig/build.zig', 'zig/build.zig.zon') }}-
 
       - name: Setup Python for run-config resolution
         uses: actions/setup-python@v5
@@ -712,6 +788,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Cache Mojo environment
+        uses: actions/cache@v4
+        with:
+          path: mojo/.pixi
+          key: mojo-pixi-v1-${{ runner.os }}-${{ hashFiles('mojo/pixi.lock', 'mojo/pixi.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            mojo-pixi-v1-${{ runner.os }}-${{ hashFiles('mojo/pixi.lock', 'mojo/pixi.toml') }}-
 
       - name: Install Mojo toolchain
         run: ./scripts/install-host-requirements.sh mojo
@@ -751,6 +835,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+
+      - name: Cache Fortran ADIOS2 and fpm
+        uses: actions/cache@v4
+        with:
+          path: ~/.local
+          key: fortran-adios2-2.10.2-fpm-0.13.0-${{ runner.os }}-2404
 
       - name: Install Fortran compiler and compression libraries
         run: |
