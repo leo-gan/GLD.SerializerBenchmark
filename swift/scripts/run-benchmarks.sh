@@ -64,10 +64,9 @@ done
 export LIBRARY_PATH="${CAPNP_PREFIX}/lib:${CAPNP_PREFIX}/lib64${gcc_lib:+:$gcc_lib}${LIBRARY_PATH:+:$LIBRARY_PATH}"
 
 echo "[INFO] swift build -c release (mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)"
-# One invocation. --show-bin-path prints the directory on stdout and the
-# build log on stderr, so the release compile is not done twice.
-BIN_DIR="$(swift build -c release "${SWIFT_CXX_INCLUDES[@]}" --show-bin-path)"
-BIN="${BIN_DIR}/serializer-benchmark-swift"
+# --show-bin-path does not compile. Build first, then ask for the directory.
+swift build -c release "${SWIFT_CXX_INCLUDES[@]}"
+BIN="$(swift build -c release "${SWIFT_CXX_INCLUDES[@]}" --show-bin-path)/serializer-benchmark-swift"
 echo "[INFO] $BIN ${ARGS[*]}"
 "$BIN" "${ARGS[@]}"
 
