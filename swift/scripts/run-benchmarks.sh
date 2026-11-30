@@ -64,8 +64,8 @@ done
 export LIBRARY_PATH="${CAPNP_PREFIX}/lib:${CAPNP_PREFIX}/lib64${gcc_lib:+:$gcc_lib}${LIBRARY_PATH:+:$LIBRARY_PATH}"
 
 echo "[INFO] swift build -c release (mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)"
-swift build -c release "${SWIFT_CXX_INCLUDES[@]}" 2>&1
-
+# --show-bin-path does not compile. Build first, then ask for the directory.
+swift build -c release "${SWIFT_CXX_INCLUDES[@]}"
 BIN="$(swift build -c release "${SWIFT_CXX_INCLUDES[@]}" --show-bin-path)/serializer-benchmark-swift"
 echo "[INFO] $BIN ${ARGS[*]}"
 "$BIN" "${ARGS[@]}"
