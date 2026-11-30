@@ -75,11 +75,11 @@ def _roundtrip_all(type_id: String) raises:
     if not gldtoml.check(fx, gldtoml.serialize_bytes(fx)):
         raise Error("gld-toml fidelity " + type_id)
     if not gldj.check(fx, gldj.serialize_bytes(fx)):
-        raise Error("mojo-json fidelity " + type_id)
+        raise Error("gld-json fidelity " + type_id)
     if not yaml.check(fx, yaml.serialize_bytes(fx)):
         raise Error("gld-yaml fidelity " + type_id)
     if not msgp.check(fx, msgp.serialize_bytes(fx)):
-        raise Error("mojo-msgpack fidelity " + type_id)
+        raise Error("gld-messagepack fidelity " + type_id)
     if not dagr.check(fx, dagr.serialize_bytes(fx)):
         raise Error("dagr-packed fidelity " + type_id)
     var dagr_regular = DagrRegularSer()
@@ -92,11 +92,11 @@ def _roundtrip_all(type_id: String) raises:
     if not dagr_fp.check(fx, dagr_fp.serialize_bytes(fx)):
         raise Error("dagr-frozen-packed fidelity " + type_id)
     if not bson.check(fx, bson.serialize_bytes(fx)):
-        raise Error("mojo-bson fidelity " + type_id)
+        raise Error("gld-bson fidelity " + type_id)
     if not ion.check(fx, ion.serialize_bytes(fx)):
-        raise Error("mojo-ion fidelity " + type_id)
+        raise Error("gld-ion fidelity " + type_id)
     if not smile.check(fx, smile.serialize_bytes(fx)):
-        raise Error("mojo-smile fidelity " + type_id)
+        raise Error("gld-smile fidelity " + type_id)
     var h5 = Hdf5Ser()
     var nc = NcSer()
     var adios = AdiosSer()

@@ -23,7 +23,7 @@ struct AvroSer:
         self.version = "0.4.0"
 
     def name(self) -> String:
-        return "mojo-avro"
+        return "gld-avro"
 
     def serialize_bytes(self, fx: Fixture) raises -> List[Byte]:
         if fx.type_id == "message":

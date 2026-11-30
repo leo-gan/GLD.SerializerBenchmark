@@ -1,4 +1,4 @@
-"""mojo-flatbuffers (gld-flatbuffers) on the suite tables.
+"""gld-flatbuffers on the suite tables.
 
 Suite values are copied into the generated tables from `gen/fb_v2.mojo`.
 One Builder is kept for the process. Serialize calls generated `pack`, then
@@ -189,7 +189,7 @@ struct FlatBuffersSer:
         self.builder = Builder(65536)
 
     def name(self) -> String:
-        return "mojo-flatbuffers"
+        return "gld-flatbuffers"
 
     def _bytes(mut self, root: Int) raises -> List[Byte]:
         self.builder.finish(root)

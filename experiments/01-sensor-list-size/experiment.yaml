@@ -101,11 +101,11 @@ languages:
     enabled: true
     libraries:
       - {name: EmberJson, writes_named_fields: true, role: JSON — EmberJson}
-      - {name: mojo-json, writes_named_fields: true, role: JSON — mojo-json}
+      - {name: gld-json, writes_named_fields: true, role: JSON — gld-json}
       - {name: ehsanmok-json, writes_named_fields: true, role: JSON — ehsanmok/json}
-      - {name: mojo-cbor, writes_named_fields: true, role: CBOR}
-      - {name: mojo-protobuf, writes_named_fields: true, role: Protocol Buffers}
-      - {name: mojo-flatbuffers, writes_named_fields: true, role: FlatBuffers}
-      - {name: mojo-avro, writes_named_fields: true, role: Avro}
+      - {name: gld-cbor, writes_named_fields: true, role: CBOR}
+      - {name: gld-protobuf, writes_named_fields: true, role: Protocol Buffers}
+      - {name: gld-flatbuffers, writes_named_fields: true, role: FlatBuffers}
+      - {name: gld-avro, writes_named_fields: true, role: Avro}
       - {name: mojo-toml, writes_named_fields: true, role: TOML}
       - {name: gld-kiln, writes_named_fields: false, role: positional binary — no field names}

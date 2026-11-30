@@ -57,7 +57,7 @@ That last FAIL is report-only. The saved Python log also fails `fb-three`: a thr
 
 ## Mojo serializer
 
-`mojo-flatbuffers` 0.2.0 uses three entry points. FlexBuffers cases call `flex_loads`. When the case carries a `decoded` field, the runner compares that value with the tree (integers, strings, the harbor map, the blob, the vector). Table cases call `verify_root`. File-identifier cases call `verify_file_identifier`, which requires eight bytes.
+`gld-flatbuffers` 0.2.0 uses three entry points. FlexBuffers cases call `flex_loads`. When the case carries a `decoded` field, the runner compares that value with the tree (integers, strings, the harbor map, the blob, the vector). Table cases call `verify_root`. File-identifier cases call `verify_file_identifier`, which requires eight bytes.
 
 The 24 catalog cases all passed. That includes the official gold buffer and the two rejects the Python package accepts: `fb-three` and `fb-id-truncated`.
 

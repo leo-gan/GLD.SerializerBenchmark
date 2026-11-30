@@ -56,7 +56,7 @@ or the in-tree Mojo/C/C++/Zig/Swift wire helper).
 | JavaScript | `protobufjs` | `Reader` field decode | proto3 JSON mapper |
 | PHP | `protobuf` | varint / length reader | proto3 JSON mapper |
 | C / C++ / Swift / Zig | `protobuf-wire` | same encoding rules | proto3 JSON mapper |
-| Mojo | `mojo-protobuf` | `WireReader` | EmberJson + int32 rules |
+| Mojo | `gld-protobuf` | `WireReader` | EmberJson + int32 rules |
 
 Typical catalog pattern (report-only): proto2 and proto3 binary cases
 pass on official runtimes. The proto3 JSON column fails if the library

@@ -20,7 +20,7 @@ We do not name a single winner. This sample is one small flat record. A differen
 | php | ok | `json` | — | `json`, `rybakit-msgpack`, `protobuf` | [php/results.md](php/results.md) |
 | cpp | ok | `protobuf-wire` | — | `protobuf-wire` | [cpp/results.md](cpp/results.md) |
 | zig | ok | `flatbuffers` | `serde.msgpack` | `flatbuffers`, `serde.msgpack`, `protobuf` | [zig/results.md](zig/results.md) |
-| mojo | ok | `mojo-avro` | `mojo-json`, `mojo-protobuf` | `mojo-avro` | [mojo/results.md](mojo/results.md) |
+| mojo | ok | `gld-avro` | `gld-json`, `gld-protobuf` | `gld-avro` | [mojo/results.md](mojo/results.md) |
 
 ## In memory, by language
 
@@ -99,11 +99,11 @@ Every listed library (one-language, and libraries other languages can read). Tim
 
 | Library | Write + read (µs) | Size (bytes) | Role | Group |
 |---------|-------------------|--------------|------|-------|
-| mojo-avro | 2.73 | 114 | Avro | fastest |
-| mojo-json | 3.08 | 448 | JSON — mojo-json | close |
-| mojo-protobuf | 3.17 | 155 | Protocol Buffers | close |
-| mojo-flatbuffers | 5.07 | 408 | FlatBuffers | slower |
-| mojo-cbor | 5.27 | 332 | CBOR | slower |
+| gld-avro | 2.73 | 114 | Avro | fastest |
+| gld-json | 3.08 | 448 | JSON — gld-json | close |
+| gld-protobuf | 3.17 | 155 | Protocol Buffers | close |
+| gld-flatbuffers | 5.07 | 408 | FlatBuffers | slower |
+| gld-cbor | 5.27 | 332 | CBOR | slower |
 | EmberJson | 7.20 | 448 | JSON — EmberJson | slower |
 | ehsanmok-json | 10.1 | 448 | JSON — ehsanmok/json | slower |
 | mojo-toml | 79.9 | 485 | TOML | slower |

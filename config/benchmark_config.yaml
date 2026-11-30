@@ -1812,12 +1812,12 @@ languages:
         package: ehsanmok/json
         rationale: "High-performance Mojo JSON (SIMD CPU parser; official loads/dumps Value API)"
         optimal_api: "dumps(Value) / loads(text) — reflection does not cover Int32 or List[struct]"
-      - name: mojo-json
+      - name: gld-json
         category: json
         package: leo-gan/gld-json
         rationale: "Pure-Mojo JSON (RFC 8259) via typed WireWriter / WireReader"
         optimal_api: "gldjson WireWriter / WireReader on suite types (vendored as gldjson)"
-      - name: mojo-cbor
+      - name: gld-cbor
         category: binary
         package: leo-gan/gld-cbor
         rationale: "Pure-Mojo CBOR (RFC 8949) via CborDatum encode / decode"
@@ -1827,17 +1827,17 @@ languages:
         package: leo-gan/gld-kiln
         rationale: "Positional little-endian codec generated from the Mojo struct at compile time"
         optimal_api: "kiln.encode into a reused Writer / kiln.decode on suite structs"
-      - name: mojo-protobuf
+      - name: gld-protobuf
         category: schema
         package: leo-gan/gld-protobuf
         rationale: "Pure-Mojo Protocol Buffers generated from the suite .proto"
         optimal_api: "Message.encode / Message.decode (domain convert untimed)"
-      - name: mojo-flatbuffers
+      - name: gld-flatbuffers
         category: schema
         package: leo-gan/gld-flatbuffers
         rationale: "Pure-Mojo FlatBuffers generated from cpp/schemas/benchmark.fbs"
         optimal_api: "Reused Builder.clear + generated pack/finish; unpack back to the suite value"
-      - name: mojo-avro
+      - name: gld-avro
         category: schema
         package: leo-gan/gld-avro
         rationale: "Pure-Mojo Apache Avro binary via AvroDatum encode / decode"
@@ -1857,7 +1857,7 @@ languages:
         package: https://github.com/leo-gan/gld-yaml
         rationale: "Pure-Mojo YAML 1.2 (leo-gan/gld-yaml) via YamlDatum encode / decode"
         optimal_api: "yaml.encode / yaml.decode on suite types (vendored as yaml_*)"
-      - name: mojo-msgpack
+      - name: gld-messagepack
         category: binary
         package: leo-gan/gld-messagepack
         rationale: "Pure-Mojo MessagePack via WireWriter / WireReader"
@@ -1882,17 +1882,17 @@ languages:
         package: dagr (generator 2026.10.1, https://codeberg.org/mzaks/dagr)
         rationale: "Dagr, frozen+packed layout — <Type>FrozenPackedGraph from schemas/v2/dagr/schema.py"
         optimal_api: "Direct value structs → write_{root}_graph_direct into one reused Builder; lazy {Node}Accessor decode"
-      - name: mojo-bson
+      - name: gld-bson
         category: binary
         package: leo-gan/gld-bson
         rationale: "Pure-Mojo BSON via WireWriter / WireReader"
         optimal_api: "bson WireWriter / WireReader on suite types (vendored as bson_*)"
-      - name: mojo-ion
+      - name: gld-ion
         category: binary
         package: leo-gan/gld-ion
         rationale: "Pure-Mojo Amazon Ion 1.0 binary via document encode / decode"
         optimal_api: "ion.encode / ion.decode on an IonDoc built from the suite value (vendored as ion_*)"
-      - name: mojo-smile
+      - name: gld-smile
         category: binary
         package: leo-gan/gld-smile
         rationale: "Pure-Mojo Smile 1.0 via document encode / decode"

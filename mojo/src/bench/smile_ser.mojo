@@ -1,4 +1,4 @@
-"""mojo-smile (gld-smile) cursor on suite types."""
+"""gld-smile cursor on suite types."""
 
 from std.collections import List
 
@@ -273,7 +273,7 @@ struct SmileSer:
         self.version = "0.2.0"
 
     def name(self) -> String:
-        return "mojo-smile"
+        return "gld-smile"
 
     def serialize_bytes(self, fx: Fixture) raises -> List[Byte]:
         var cap = 256

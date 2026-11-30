@@ -87,7 +87,7 @@ Before publishing results for any new or modified adapter, verify four invariant
 | [Kotlin: `FlatBuffers` vs. `protobuf`](call-sites/kotlin-flatbuffers-vs-protobuf.md) | Both time suite `Document` → bytes → suite `Document` | Honest (symmetric suite boundary) |
 | [Kotlin: `kotlinx-json` vs. `Moshi`](call-sites/kotlin-kotlinx-json-vs-moshi.md) | Both encode/decode suite `Document` as named JSON | Honest |
 | [Kotlin: `Protostuff` vs. `protobuf`](call-sites/kotlin-protostuff-vs-protobuf.md) | Both time suite `Document` → bytes → suite `Document` | Honest (symmetric suite boundary) |
-| [Mojo: `EmberJson` vs. `mojo-avro`](call-sites/mojo-emberjson-vs-avro.md) | Both time suite `Document` (`serialize`/`deserialize` vs. `AvroDatum`) | Honest |
+| [Mojo: `EmberJson` vs. `gld-avro`](call-sites/mojo-emberjson-vs-avro.md) | Both time suite `Document` (`serialize`/`deserialize` vs. `AvroDatum`) | Honest |
 | [PHP: `json` vs. `protobuf`](call-sites/php-json-vs-protobuf.md) | Both time suite arrays ↔ bytes (`protobuf` maps message internally) | Honest (symmetric suite boundary) |
 | [Python: `msgspec` JSON vs. MessagePack](call-sites/python-msgspec-json-vs-msgpack.md) | Same `msgspec.Struct`, two wire encoders | Honest |
 | [Python: `orjson` vs. stdlib `json`](call-sites/python-orjson-vs-json.md) | Both dump/load prepared `dict` (stdlib note flags uncached `JSONEncoder`) | Honest (caveat disclosed) |

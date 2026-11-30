@@ -1,4 +1,4 @@
-"""mojo-json (gld-json) generated-path style encode/decode on suite types."""
+"""gld-json generated-path style encode/decode on suite types."""
 
 from std.collections import List
 from gldjson import (
@@ -365,7 +365,7 @@ struct GldJsonSer:
         self.version = "0.5.0"
 
     def name(self) -> String:
-        return "mojo-json"
+        return "gld-json"
 
     def serialize_bytes(self, fx: Fixture) raises -> List[Byte]:
         var cap = 1024

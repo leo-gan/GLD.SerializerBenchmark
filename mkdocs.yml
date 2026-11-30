@@ -269,7 +269,7 @@ nav:
           - "Kotlin: FlatBuffers vs protobuf": analysis/call-sites/kotlin-flatbuffers-vs-protobuf.md
           - "Kotlin: kotlinx-json vs Moshi": analysis/call-sites/kotlin-kotlinx-json-vs-moshi.md
           - "Kotlin: Protostuff vs protobuf": analysis/call-sites/kotlin-protostuff-vs-protobuf.md
-          - "Mojo: EmberJson vs mojo-avro": analysis/call-sites/mojo-emberjson-vs-avro.md
+          - "Mojo: EmberJson vs gld-avro": analysis/call-sites/mojo-emberjson-vs-avro.md
           - "PHP: JSON vs protobuf": analysis/call-sites/php-json-vs-protobuf.md
           - "Python: msgspec JSON vs MessagePack": analysis/call-sites/python-msgspec-json-vs-msgpack.md
           - "Python: orjson vs json": analysis/call-sites/python-orjson-vs-json.md
