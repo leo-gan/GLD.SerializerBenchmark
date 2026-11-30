@@ -1,4 +1,4 @@
-"""mojo-msgpack (gld-messagepack) — WireWriter / WireReader on suite types."""
+"""gld-messagepack — WireWriter / WireReader on suite types."""
 
 from std.collections import List
 from msgpack import DecodeError, WireReader, WireWriter
@@ -288,7 +288,7 @@ struct MsgpackSer:
         self.version = "0.4.0"
 
     def name(self) -> String:
-        return "mojo-msgpack"
+        return "gld-messagepack"
 
     def serialize_bytes(self, fx: Fixture) raises -> List[Byte]:
         var cap = 1024

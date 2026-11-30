@@ -477,11 +477,11 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
 | gld-kiln | 1.05 | 57 | fastest |
-| mojo-avro | 1.20 | 44 | close |
-| mojo-protobuf | 1.36 | 50 | close |
-| mojo-json | 2.15 | 164 | slower |
-| mojo-flatbuffers | 2.50 | 104 | slower |
-| mojo-cbor | 2.66 | 124 | slower |
+| gld-avro | 1.20 | 44 | close |
+| gld-protobuf | 1.36 | 50 | close |
+| gld-json | 2.15 | 164 | slower |
+| gld-flatbuffers | 2.50 | 104 | slower |
+| gld-cbor | 2.66 | 124 | slower |
 | EmberJson | 4.90 | 168 | slower |
 | ehsanmok-json | 6.46 | 168 | slower |
 | mojo-toml | 20.5 | 167 | slower |
@@ -491,12 +491,12 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
 | gld-kiln | 2.14 | 436 | fastest |
-| mojo-json | 4.45 | 411 | slower |
-| mojo-protobuf | 4.53 | 368 | slower |
-| mojo-cbor | 4.80 | 345 | slower |
-| mojo-avro | 5.83 | 338 | slower |
+| gld-json | 4.45 | 411 | slower |
+| gld-protobuf | 4.53 | 368 | slower |
+| gld-cbor | 4.80 | 345 | slower |
+| gld-avro | 5.83 | 338 | slower |
 | EmberJson | 5.95 | 411 | slower |
-| mojo-flatbuffers | 7.28 | 660 | slower |
+| gld-flatbuffers | 7.28 | 660 | slower |
 | ehsanmok-json | 9.52 | 411 | slower |
 | mojo-toml | 43.8 | 441 | slower |
 
@@ -505,11 +505,11 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
 | gld-kiln | 1.90 | 1073 | fastest |
-| mojo-protobuf | 3.96 | 1061 | slower |
-| mojo-avro | 4.06 | 1059 | slower |
-| mojo-flatbuffers | 5.39 | 1128 | slower |
-| mojo-cbor | 6.96 | 1211 | slower |
-| mojo-json | 11.7 | 1716 | slower |
+| gld-protobuf | 3.96 | 1061 | slower |
+| gld-avro | 4.06 | 1059 | slower |
+| gld-flatbuffers | 5.39 | 1128 | slower |
+| gld-cbor | 6.96 | 1211 | slower |
+| gld-json | 11.7 | 1716 | slower |
 | EmberJson | 16.6 | 2407 | slower |
 | ehsanmok-json | 41.7 | 2407 | slower |
 | mojo-toml | 210 | 2534 | slower |

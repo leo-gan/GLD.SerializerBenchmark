@@ -35,7 +35,7 @@ test('All-languages heatmap keeps one row per language × serializer', () => {
     cell('python', 'protobuf', JSON_MAP, 12),
     cell('csharp', 'Google.Protobuf', JSON_MAP, 12),
     cell('javascript', 'protobufjs', JSON_MAP, 12),
-    cell('mojo', 'mojo-protobuf', JSON_MAP, 12, 8),
+    cell('mojo', 'gld-protobuf', JSON_MAP, 12, 8),
     cell('rust', 'prost', JSON_MAP, 12),
   ];
   const { rows } = heatmapFromMatrix(matrix, { format: 'protobuf' });

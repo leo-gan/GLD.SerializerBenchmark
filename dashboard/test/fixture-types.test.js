@@ -325,7 +325,7 @@ test('HDF5, NetCDF, and ADIOS2 open Array and leave suite-typed rows out of Suit
       arrayRow(standard, arrayName),
       { ...arrayRow(standard, arrayName), test_data: 'grid_window@n=1' },
       suiteRow(standard, suiteName),
-      { standard: 'json', serializer: 'mojo-json', data_set: 'suite', test_data: 'message@n=1', data_type_instance_count: 1 },
+      { standard: 'json', serializer: 'gld-json', data_set: 'suite', test_data: 'message@n=1', data_type_instance_count: 1 },
     ];
     const resolved = resolveStandardDataSet({
       groups,

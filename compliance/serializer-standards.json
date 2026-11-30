@@ -1095,19 +1095,19 @@
       "ehsanmok-json": [
         "json"
       ],
-      "mojo-json": [
+      "gld-json": [
         "json"
       ],
-      "mojo-cbor": [
+      "gld-cbor": [
         "cbor"
       ],
-      "mojo-protobuf": [
+      "gld-protobuf": [
         "protobuf"
       ],
-      "mojo-flatbuffers": [
+      "gld-flatbuffers": [
         "flatbuffers"
       ],
-      "mojo-avro": [
+      "gld-avro": [
         "avro"
       ],
       "mojo-toml": [
@@ -1116,16 +1116,16 @@
       "gld-toml": [
         "toml"
       ],
-      "mojo-msgpack": [
+      "gld-messagepack": [
         "msgpack"
       ],
-      "mojo-bson": [
+      "gld-bson": [
         "bson"
       ],
-      "mojo-ion": [
+      "gld-ion": [
         "ion"
       ],
-      "mojo-smile": [
+      "gld-smile": [
         "smile"
       ],
       "gld-kiln": [

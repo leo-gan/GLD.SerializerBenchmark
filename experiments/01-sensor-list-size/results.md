@@ -78,11 +78,11 @@ Bytes written. Lower is smaller. Marks: 128 B, 512 B.
 | Library | 8 nums | 32 nums | 128 nums | 512 nums | vs 128 / 512 at 512 nums | Role |
 |---------|--------|--------|--------|--------|--------------------------|------|
 | gld-kiln | 107 | 303 | 1073 | 4140 | >128, >512 | positional binary — no field names |
-| mojo-avro | 92 | 288 | 1059 | 4126 | >128, >512 | Avro |
-| mojo-protobuf | 94 | 291 | 1061 | 4128 | >128, >512 | Protocol Buffers |
-| mojo-cbor | 124 | 345 | 1211 | 4663 | >128, >512 | CBOR |
-| mojo-json | 177 | 486 | 1716 | 6621 | >128, >512 | JSON — mojo-json |
-| mojo-flatbuffers | 160 | 352 | 1128 | 4192 | >128, >512 | FlatBuffers |
+| gld-avro | 92 | 288 | 1059 | 4126 | >128, >512 | Avro |
+| gld-protobuf | 94 | 291 | 1061 | 4128 | >128, >512 | Protocol Buffers |
+| gld-cbor | 124 | 345 | 1211 | 4663 | >128, >512 | CBOR |
+| gld-json | 177 | 486 | 1716 | 6621 | >128, >512 | JSON — gld-json |
+| gld-flatbuffers | 160 | 352 | 1128 | 4192 | >128, >512 | FlatBuffers |
 | EmberJson | 220 | 663 | 2407 | 9363 | >128, >512 | JSON — EmberJson |
 | ehsanmok-json | 220 | 663 | 2407 | 9363 | >128, >512 | JSON — ehsanmok/json |
 | mojo-toml | 227 | 694 | 2534 | 9874 | >128, >512 | TOML |
@@ -339,30 +339,30 @@ Write + read middle values in microseconds. Lower is better **inside that langua
 
 ### mojo
 
-**8 numbers** — not clearly slower: `gld-kiln`, `mojo-avro`. Small gap: —.
+**8 numbers** — not clearly slower: `gld-kiln`, `gld-avro`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
 | gld-kiln | 2.03 | 107 | fastest |
-| mojo-avro | 2.28 | 92 | similar |
-| mojo-protobuf | 3.46 | 94 | slower |
-| mojo-cbor | 3.51 | 124 | slower |
-| mojo-json | 4.78 | 177 | slower |
-| mojo-flatbuffers | 5.30 | 160 | slower |
+| gld-avro | 2.28 | 92 | similar |
+| gld-protobuf | 3.46 | 94 | slower |
+| gld-cbor | 3.51 | 124 | slower |
+| gld-json | 4.78 | 177 | slower |
+| gld-flatbuffers | 5.30 | 160 | slower |
 | EmberJson | 7.62 | 220 | slower |
 | ehsanmok-json | 15.2 | 220 | slower |
 | mojo-toml | 39.9 | 227 | slower |
 
-**32 numbers** — not clearly slower: `gld-kiln`. Small gap: `mojo-avro`.
+**32 numbers** — not clearly slower: `gld-kiln`. Small gap: `gld-avro`.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
 | gld-kiln | 1.68 | 303 | fastest |
-| mojo-avro | 2.49 | 288 | close |
-| mojo-protobuf | 2.99 | 291 | slower |
-| mojo-cbor | 3.48 | 345 | slower |
-| mojo-flatbuffers | 4.23 | 352 | slower |
-| mojo-json | 5.11 | 486 | slower |
+| gld-avro | 2.49 | 288 | close |
+| gld-protobuf | 2.99 | 291 | slower |
+| gld-cbor | 3.48 | 345 | slower |
+| gld-flatbuffers | 4.23 | 352 | slower |
+| gld-json | 5.11 | 486 | slower |
 | EmberJson | 8.21 | 663 | slower |
 | ehsanmok-json | 18.8 | 663 | slower |
 | mojo-toml | 70.4 | 694 | slower |
@@ -372,11 +372,11 @@ Write + read middle values in microseconds. Lower is better **inside that langua
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
 | gld-kiln | 3.02 | 1073 | fastest |
-| mojo-avro | 4.52 | 1059 | slower |
-| mojo-protobuf | 5.15 | 1061 | slower |
-| mojo-cbor | 7.31 | 1211 | slower |
-| mojo-flatbuffers | 7.70 | 1128 | slower |
-| mojo-json | 13.3 | 1716 | slower |
+| gld-avro | 4.52 | 1059 | slower |
+| gld-protobuf | 5.15 | 1061 | slower |
+| gld-cbor | 7.31 | 1211 | slower |
+| gld-flatbuffers | 7.70 | 1128 | slower |
+| gld-json | 13.3 | 1716 | slower |
 | EmberJson | 18.7 | 2407 | slower |
 | ehsanmok-json | 48.4 | 2407 | slower |
 | mojo-toml | 228 | 2534 | slower |
@@ -386,11 +386,11 @@ Write + read middle values in microseconds. Lower is better **inside that langua
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
 | gld-kiln | 3.30 | 4140 | fastest |
-| mojo-protobuf | 6.79 | 4128 | slower |
-| mojo-flatbuffers | 9.73 | 4192 | slower |
-| mojo-avro | 10.4 | 4126 | slower |
-| mojo-cbor | 18.5 | 4663 | slower |
-| mojo-json | 36.3 | 6621 | slower |
+| gld-protobuf | 6.79 | 4128 | slower |
+| gld-flatbuffers | 9.73 | 4192 | slower |
+| gld-avro | 10.4 | 4126 | slower |
+| gld-cbor | 18.5 | 4663 | slower |
+| gld-json | 36.3 | 6621 | slower |
 | EmberJson | 49.9 | 9363 | slower |
 | ehsanmok-json | 145 | 9363 | slower |
 | mojo-toml | 809 | 9874 | slower |

@@ -311,7 +311,7 @@ struct BsonSer:
         self.version = "0.1.0"
 
     def name(self) -> String:
-        return "mojo-bson"
+        return "gld-bson"
 
     def serialize_bytes(self, fx: Fixture) raises -> List[Byte]:
         var w = WireWriter(capacity=4096)

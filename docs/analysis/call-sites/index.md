@@ -18,7 +18,7 @@ For the five canonical conceptual codec labs with exercises and primary referenc
 | **Kotlin** | [`FlatBuffers` vs. `protobuf`](kotlin-flatbuffers-vs-protobuf.md) | `flatbuffers` & `protobuf` | Vtable offset loads (416 B) vs. compact tag-stream decode (155 B) |
 | **Kotlin** | [`kotlinx-json` vs. `Moshi`](kotlin-kotlinx-json-vs-moshi.md) | `json` | Identical 440 B JSON: multi-format `KSerializer` vs. KSP-generated `JsonAdapter` |
 | **Kotlin** | [`Protostuff` vs. `protobuf`](kotlin-protostuff-vs-protobuf.md) | `custom` & `protobuf` | Identical 155 B output in Kotlin; why `protobuf-kotlin` tracks `protobuf-java` |
-| **Mojo** | [`EmberJson` vs. `mojo-avro`](mojo-emberjson-vs-avro.md) | `json` & `avro` | Reflection named JSON text (448 B) vs. schema-ordered Avro binary datum (114 B) |
+| **Mojo** | [`EmberJson` vs. `gld-avro`](mojo-emberjson-vs-avro.md) | `json` & `avro` | Reflection named JSON text (448 B) vs. schema-ordered Avro binary datum (114 B) |
 | **PHP** | [`json` vs. `google/protobuf`](php-json-vs-protobuf.md) | `json` & `protobuf` | Built-in C `ext-json` engine (454 B) vs. userland PHP Protobuf runtime (160 B) |
 | **Python** | [`msgspec` JSON vs. MessagePack](python-msgspec-json-vs-msgpack.md) | `json` & `msgpack` | Holding the C library and `array_like` Struct constant (192 B vs. 129 B) |
 | **Python** | [`orjson` vs. stdlib `json`](python-orjson-vs-json.md) | `json` | Identical 448 B JSON: direct Rust UTF-8 vs. CPython `str` round trip and uncached `JSONEncoder` |

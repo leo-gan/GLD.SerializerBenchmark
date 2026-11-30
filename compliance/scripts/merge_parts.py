@@ -116,7 +116,7 @@ def record_mojo_timeout(chunk_path: Path, out_path: Path, standards_path: Path) 
                     "id": case.get("id") or "",
                     "language": "mojo",
                     "serializer": name,
-                    "serializer_version": "0.2.0" if name == "mojo-smile" else "",
+                    "serializer_version": "0.2.0" if name == "gld-smile" else "",
                     "format": fmt,
                     "standard": suite.get("standard") or "",
                     "standard_url": suite.get("standard_url") or "",

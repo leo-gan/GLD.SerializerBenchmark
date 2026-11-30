@@ -1,4 +1,4 @@
-"""mojo-ion (gld-ion) binary cursor on suite types."""
+"""gld-ion binary cursor on suite types."""
 
 from std.collections import List
 
@@ -333,7 +333,7 @@ struct IonSer:
         self.version = "0.2.0"
 
     def name(self) -> String:
-        return "mojo-ion"
+        return "gld-ion"
 
     def serialize_bytes(self, fx: Fixture) raises -> List[Byte]:
         var cap = 256

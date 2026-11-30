@@ -10,7 +10,7 @@ is emitted for packed-rooted graphs only), so each instance is copied into a fre
 generated **arena** and written with `write_<root>_graph(b, arena)` into one builder
 per graph that is kept for the process and `reset()` per instance. The arena build stays
 inside the timer, matching the `dagr-packed` row (conversion inside the timer, like the
-mojo-protobuf peer). Every field is set.
+gld-protobuf peer). Every field is set.
 
 Deserialize (timed): the generated **lazy reader** (`read_<root>_root(bytes)`),
 materialised into the owned suite value for the fidelity check.

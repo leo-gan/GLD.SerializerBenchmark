@@ -6,7 +6,7 @@ hide:
   - title
 ---
 
-Compare **200+** serialization libraries across **14 languages** with fair
+Compare **400+** serialization libraries across **14 languages** with fair
 within-language rankings—not marketing microbenchmarks.
 
 [Open live Dashboard](dashboard/index.html){ .md-button .md-button--primary }
@@ -41,7 +41,7 @@ The live **Dashboard** is the published home for measured numbers. Pick a
 language, a standard, and a data type, then read speed vs size and the ranking. Language
 indexes list the roster and caveats.
 
-[![Live Dashboard: language and data-type filters, speed vs size scatter, and throughput ranking](assets/dashboard-overview.jpg){ width="780" }](dashboard/index.html)
+[![Live Dashboard: language and data-type filters, speed vs size scatter, and throughput ranking](assets/dashboard.dark.jpg){ width="780" }](dashboard/index.html)
 
 ---
 

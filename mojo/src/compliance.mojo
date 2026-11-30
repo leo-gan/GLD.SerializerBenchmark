@@ -1037,7 +1037,7 @@ def main() raises:
                 vers.append("0.3.4")
                 sers.append("ehsanmok-json")
                 vers.append("0.4.0")
-                sers.append("mojo-json")
+                sers.append("gld-json")
                 vers.append("0.5.0")
             elif fmt == "yaml":
                 sers.append("gld-yaml")
@@ -1048,28 +1048,28 @@ def main() raises:
                 sers.append("gld-toml")
                 vers.append("0.1.0")
             elif fmt == "cbor":
-                sers.append("mojo-cbor")
+                sers.append("gld-cbor")
                 vers.append("0.8.0")
             elif fmt == "msgpack":
-                sers.append("mojo-msgpack")
+                sers.append("gld-messagepack")
                 vers.append("0.4.0")
             elif fmt == "bson":
-                sers.append("mojo-bson")
+                sers.append("gld-bson")
                 vers.append("0.1.0")
             elif fmt == "protobuf":
-                sers.append("mojo-protobuf")
+                sers.append("gld-protobuf")
                 vers.append("0.7.0")
             elif fmt == "avro":
-                sers.append("mojo-avro")
+                sers.append("gld-avro")
                 vers.append("0.4.0")
             elif fmt == "flatbuffers":
-                sers.append("mojo-flatbuffers")
+                sers.append("gld-flatbuffers")
                 vers.append("0.4.0")
             elif fmt == "ion":
-                sers.append("mojo-ion")
+                sers.append("gld-ion")
                 vers.append("0.2.0")
             elif fmt == "smile":
-                sers.append("mojo-smile")
+                sers.append("gld-smile")
                 vers.append("0.2.0")
             elif fmt == "arrow":
                 sers.append("arrow-ipc")
