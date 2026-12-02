@@ -18,6 +18,7 @@ import { dagrSerializers } from './dagr.js';
 import { columnarSerializers } from './columnar.js';
 import { hdf5Serializers } from './hdf5.js';
 import { forySer } from './fory.js';
+import { safetensorsSerializers } from './safetensors.js';
 
 export const ALL_SERIALIZERS = [
   forySer,
@@ -33,6 +34,7 @@ export const ALL_SERIALIZERS = [
   ...dagrSerializers(),
   ...columnarSerializers(),
   ...hdf5Serializers(),
+  ...safetensorsSerializers(),
 ];
 
 export { deepEqual, performance };

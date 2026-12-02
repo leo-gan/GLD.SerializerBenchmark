@@ -198,6 +198,9 @@
       ],
       "ctoon": [
         "toon"
+      ],
+      "safetensors": [
+        "safetensors"
       ]
     },
     "javascript": {
@@ -290,6 +293,9 @@
       "dagr-frozen-packed": [],
       "toon": [
         "toon"
+      ],
+      "safetensors": [
+        "safetensors"
       ]
     },
     "go": {
@@ -392,9 +398,6 @@
       "jackson": [
         "json"
       ],
-      "fory-json": [
-        "json"
-      ],
       "jackson-yaml": [
         "yaml"
       ],
@@ -443,6 +446,9 @@
       "java-serialization": [],
       "kryo": [],
       "fory": [],
+      "fory-json": [
+        "json"
+      ],
       "hessian": [],
       "protostuff": [],
       "arrow-ipc": [
@@ -568,11 +574,11 @@
       "sbe": [
         "sbe"
       ],
-      "ktoon": [
-        "toon"
-      ],
       "gld-kiln-asm": [
         "kiln"
+      ],
+      "ktoon": [
+        "toon"
       ]
     },
     "csharp": {
@@ -789,6 +795,9 @@
       ],
       "tru": [
         "toon"
+      ],
+      "safetensors": [
+        "safetensors"
       ]
     },
     "cpp": {
@@ -899,7 +908,10 @@
       "dagr-packed": [],
       "dagr-regular": [],
       "dagr-frozen": [],
-      "dagr-frozen-packed": []
+      "dagr-frozen-packed": [],
+      "safetensors": [
+        "safetensors"
+      ]
     },
     "swift": {
       "Foundation.JSONEncoder": [

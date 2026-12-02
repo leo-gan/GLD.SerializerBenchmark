@@ -27,6 +27,10 @@
     "python/dill": "https://github.com/uqfoundation/dill",
     "python/tomllib": "https://github.com/python/cpython/tree/main/Lib/tomllib",
     "python/amazon-ion": "https://github.com/amazon-ion/ion-python",
+    "python/safetensors": "https://github.com/huggingface/safetensors",
+    "rust/safetensors": "https://github.com/huggingface/safetensors",
+    "javascript/safetensors": "https://github.com/tigthor/tensorfile",
+    "cpp/safetensors": "https://github.com/syoyo/safetensors-cpp",
     "javascript/ion-js": "https://github.com/amazon-ion/ion-js",
     "go/ion-go": "https://github.com/amazon-ion/ion-go",
     "csharp/Amazon.IonDotnet": "https://github.com/amazon-ion/ion-dotnet",
@@ -450,6 +454,10 @@
     "javascript/h5wasm": "h5wasm",
     "rust/hdf5-metno": "hdf5-metno",
     "python/h5py": "h5py",
+    "python/safetensors": "safetensors",
+    "rust/safetensors": "safetensors",
+    "javascript/safetensors": "safetensors",
+    "cpp/safetensors": "safetensors",
     "python/netCDF4": "netCDF4",
     "python/adios2": "adios2-python",
     "python/yaml": "pyyaml",
@@ -1173,7 +1181,8 @@
     "gld-avro-swift": "gld-avro-swift (leo-gan) is a pure-Swift Apache Avro binary codec that parses `.avsc` schemas in `prepare` and times `encodeGeneric` and `decodeGeneric`.",
     "gld-ion-swift": "gld-ion-swift (leo-gan) is a pure-Swift Amazon Ion 1.0 binary encoder and decoder timing `encode` and `decodeBinary`.",
     "gld-avro-zig": "gld-avro-zig (leo-gan) is a pure-Zig Apache Avro binary codec that parses `.avsc` schemas once in `prepare` and times `Datum.encodeTo` and `decodeBin`.",
-    "gld-arrow-zig": "gld-arrow-zig (leo-gan) is a pure-Zig Apache Arrow IPC stream codec supporting the five suite data types, decoding back via `rowsFromBatch`."
+    "gld-arrow-zig": "gld-arrow-zig (leo-gan) is a pure-Zig Apache Arrow IPC stream codec supporting the five suite data types, decoding back via `rowsFromBatch`.",
+    "safetensors": "Safetensors stores named tensors. It was created so model weights could be saved without running pickle. A JSON header names each tensor, and the tensor bytes follow. This row times that bytes path on the tensor data set."
   },
   "extra": {
     "python/fory": "This row uses pyfory in native mode on registered dataclasses.",
@@ -1281,6 +1290,10 @@
     "zig/serde.json.borrowed": "Uses borrowed string views (`fromSliceBorrowed`) on decode instead of copying unescaped strings; encode uses the same comptime `toWriter` path as `serde.json`.",
     "zig/std.json.borrowed": "Uses `parseFromSliceLeaky` with `.allocate = .alloc_if_needed` so unescaped strings are decoded as borrowed slices into the input buffer rather than copied; encode matches `std.json`.",
     "python/py3amf-amf0": "Uses AMF0 (RTMP command encoding), where every number is written as an IEEE 754 double.",
-    "python/py3amf-amf3": "Uses AMF3, which encodes small integers compactly and supports reference sharing for repeated strings and objects."
+    "python/py3amf-amf3": "Uses AMF3, which encodes small integers compactly and supports reference sharing for repeated strings and objects.",
+    "python/safetensors": "Times safetensors.numpy save and load. load copies the array, so tensor_view is not timed. request is not timed.",
+    "rust/safetensors": "Times serialize and SafeTensors::deserialize. tensor_view borrows the payload. request is not timed.",
+    "javascript/safetensors": "Times tensorfile write and read. tensor_view keeps a subarray of the payload. request is not timed.",
+    "cpp/safetensors": "Times save_to_memory and load_from_memory from syoyo/safetensors-cpp at af90b6c. tensor_view uses mmap_from_memory. request is not timed."
   }
 }

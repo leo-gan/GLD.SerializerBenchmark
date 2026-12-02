@@ -105,17 +105,6 @@ plugins:
         'theory/401/rust-speedy-vs-postcard.md': 'analysis/call-sites/rust-speedy-vs-postcard.md'
         'theory/401/swift-flatbuffers-vs-protobuf.md': 'analysis/call-sites/swift-flatbuffers-vs-protobuf.md'
         'theory/401/zig-std-json-vs-serde-json.md': 'analysis/call-sites/zig-std-json-vs-serde-json.md'
-        # Consolidated single-version / catalog-only compliance pages.
-        'compliance/bebop.md': 'compliance/catalog-only.md'
-        'compliance/bond.md': 'compliance/catalog-only.md'
-        'compliance/capnp.md': 'compliance/catalog-only.md'
-        'compliance/hocon.md': 'compliance/catalog-only.md'
-        'compliance/orc.md': 'compliance/catalog-only.md'
-        'compliance/parquet.md': 'compliance/catalog-only.md'
-        'compliance/plist.md': 'compliance/catalog-only.md'
-        'compliance/sbe.md': 'compliance/catalog-only.md'
-        'compliance/thrift.md': 'compliance/catalog-only.md'
-        'compliance/zon.md': 'compliance/catalog-only.md'
 
 markdown_extensions:
   - attr_list
@@ -285,8 +274,10 @@ nav:
       - compliance/index.md
       - Text & Config:
           - JSON: compliance/json.md
+          - HOCON: compliance/hocon.md
           - TOML: compliance/toml.md
           - YAML: compliance/yaml.md
+          - ZON: compliance/zon.md
           - TOON: compliance/toon.md
       - Schemaless Binary:
           - Amazon Ion: compliance/ion.md
@@ -295,16 +286,25 @@ nav:
           - BSON: compliance/bson.md
           - CBOR: compliance/cbor.md
           - MessagePack: compliance/msgpack.md
+          - Property List: compliance/plist.md
           - Smile: compliance/smile.md
           - UBJSON: compliance/ubjson.md
       - Schema-Driven:
           - Avro: compliance/avro.md
+          - Bebop: compliance/bebop.md
+          - Bond: compliance/bond.md
+          - Cap'n Proto: compliance/capnp.md
           - FlatBuffers: compliance/flatbuffers.md
           - Protocol Buffers: compliance/protobuf.md
+          - SBE: compliance/sbe.md
+          - Thrift: compliance/thrift.md
       - Columnar & Scientific:
           - ADIOS2: compliance/adios2.md
           - Arrow IPC: compliance/arrow.md
+          - ORC: compliance/orc.md
+          - Parquet: compliance/parquet.md
           - HDF5: compliance/hdf5.md
+          - Safetensors: compliance/safetensors.md
           - Kiln: compliance/kiln.md
           - NetCDF: compliance/netcdf.md
       - Reference:

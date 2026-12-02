@@ -1,6 +1,6 @@
 # JavaScript (Node.js) Serializer Benchmark
 
-## Serializers (34 with optional simdjson, 33 without)
+## Serializers (35 with optional simdjson, 34 without)
 
 JSON: `JSON.stringify`, `fast-json-stringify`, `simdjson` (optional)  
 Binary: `msgpackr`, `@msgpack/msgpack`, `json-pack-msgpack`, `cbor-x`, `cbor`, `amf-codec`, `biorate-amf`, `bson`, `bser`, `sia`, `ion-js`, `fory`, `gld-kiln`  

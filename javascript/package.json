@@ -44,7 +44,8 @@
     "ion-js": "^5.2.1",
     "js-yaml": "^4.3.1",
     "msgpackr": "^1.11.0",
-    "protobufjs": "^7.4.0"
+    "protobufjs": "^7.4.0",
+    "tensorfile": "^0.1.0"
   },
   "optionalDependencies": {
     "simdjson": "^0.9.2"

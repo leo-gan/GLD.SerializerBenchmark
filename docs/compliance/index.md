@@ -42,6 +42,7 @@ The catalog covers every standard in this table.
 | Property List | XML, binary | `plistlib` |
 | Protocol Buffers | proto2, proto3, proto3 JSON | `protobuf` (every language runner now has a Doc adapter) |
 | SBE | 1.0 | `sbe` |
+| Safetensors | header plus one tensor | `safetensors` |
 | Smile | 1.0, 1.0 shared names, 1.0.4 | `newsmile` |
 | Thrift | binary, compact | (catalog; Python adapter not wired) |
 | TOML | 0.5.0, 1.0.0, 1.1.0 | `tomllib` (1.0) |

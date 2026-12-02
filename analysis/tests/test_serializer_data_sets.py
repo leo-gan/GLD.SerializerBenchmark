@@ -45,6 +45,7 @@ _EXPECTED = {
         "adios2": ("array",),
         "gld-kiln": ("suite", "tensor"),
         "gld-kiln-asm": ("suite", "columnar", "array", "tensor"),
+        "safetensors": ("tensor",),
     },
     "cpp": {
         "arrow-ipc": ("columnar",),
@@ -62,6 +63,7 @@ _EXPECTED = {
         "highfive": ("array",),
         "gld-kiln": ("suite", "tensor"),
         "gld-kiln-asm": ("suite", "columnar", "array", "tensor"),
+        "safetensors": ("tensor",),
     },
     "csharp": {
         "arrow-ipc": ("columnar",),
@@ -128,6 +130,7 @@ _EXPECTED = {
         "h5wasm": ("array",),
         "gld-kiln": ("suite", "tensor"),
         "gld-kiln-asm": ("suite", "columnar", "array", "tensor"),
+        "safetensors": ("tensor",),
     },
     "rust": {
         "arrow-ipc": ("columnar",),
@@ -142,6 +145,7 @@ _EXPECTED = {
         "hdf5-metno": ("array",),
         "gld-kiln": ("suite", "tensor"),
         "gld-kiln-asm": ("suite", "columnar", "array", "tensor"),
+        "safetensors": ("tensor",),
     },
     "mojo": {
         "arrow-ipc": ("columnar",),
