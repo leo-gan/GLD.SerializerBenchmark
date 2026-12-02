@@ -138,6 +138,10 @@ def main():
             existing_stats = load_json_gz(dest_stats_gz_path)
         _carry_spliced_groups(lang, existing_stats, stats_data)
         _refuse_splice_loss(lang, existing_stats, stats_data)
+        if stats_data.get("groups"):
+            from benchmark_analysis.stats import round_published_tree
+
+            stats_data = round_published_tree(stats_data)
         if stats_data:
             print(f"Writing gzipped stats to: {dest_stats_gz_path}")
             write_json_gz(dest_stats_gz_path, stats_data)
