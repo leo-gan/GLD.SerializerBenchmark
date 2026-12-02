@@ -18,6 +18,7 @@ from .binary_amf import PyAmf0Serializer, PyAmf3Serializer
 from .binary_cbor2 import Cbor2Serializer
 from .binary_ion import AmazonIonSerializer
 from .binary_kiln import KilnSerializer
+from .binary_safetensors import SafetensorsSerializer
 from .binary_kiln_asm import KilnAsmSerializer
 from .schema_protobuf import ProtobufSerializer
 from .schema_avro import AvroSerializer
@@ -47,6 +48,7 @@ __all__ = [
     "PyAmf3Serializer",
     "AmazonIonSerializer",
     "KilnSerializer",
+    "SafetensorsSerializer",
     "KilnAsmSerializer",
     "ProtobufSerializer",
     "AvroSerializer",

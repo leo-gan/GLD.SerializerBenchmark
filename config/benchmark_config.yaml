@@ -171,6 +171,7 @@ serializer_data_sets:
     adios2: [array]
     gld-kiln: [suite, tensor]
     gld-kiln-asm: [suite, columnar, array, tensor]
+    safetensors: [tensor]
   cpp:
     arrow-ipc: [columnar]
     parquet: [columnar]
@@ -187,6 +188,7 @@ serializer_data_sets:
     highfive: [array]
     gld-kiln: [suite, tensor]
     gld-kiln-asm: [suite, columnar, array, tensor]
+    safetensors: [tensor]
   csharp:
     arrow-ipc: [columnar]
     parquet: [columnar]
@@ -248,6 +250,7 @@ serializer_data_sets:
     h5wasm: [array]
     gld-kiln: [suite, tensor]
     gld-kiln-asm: [suite, columnar, array, tensor]
+    safetensors: [tensor]
   rust:
     arrow-ipc: [columnar]
     parquet: [columnar]
@@ -261,6 +264,7 @@ serializer_data_sets:
     hdf5-metno: [array]
     gld-kiln: [suite, tensor]
     gld-kiln-asm: [suite, columnar, array, tensor]
+    safetensors: [tensor]
   mojo:
     arrow-ipc: [columnar]
     parquet: [columnar]

@@ -156,6 +156,15 @@ standards:
       and messaging. After the first message, repeated field names can be
       shortened.
 
+  safetensors:
+    label: Safetensors
+    explanation: >-
+      Safetensors is a file of named tensors. It was created so model weights
+      could be stored without running the code that Python pickle can run. A
+      JSON header names each tensor, and the tensor bytes follow. Typical uses
+      are training checkpoints and model files. A reader can take one tensor
+      from the file without copying the rest.
+
   kiln:
     label: Kiln
     explanation: >-

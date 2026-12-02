@@ -49,6 +49,7 @@ SerializerPtr make_dagr_frozen_packed();
 SerializerPtr make_highfive();
 SerializerPtr make_gld_kiln();
 SerializerPtr make_gld_kiln_asm();
+SerializerPtr make_safetensors();
 
 static void add(std::vector<SerializerPtr>& v, SerializerPtr p) {
   if (p) v.push_back(std::move(p));
@@ -103,6 +104,7 @@ std::vector<SerializerPtr> all_serializers() {
   add(v, make_highfive());
   add(v, make_gld_kiln());
   add(v, make_gld_kiln_asm());
+  add(v, make_safetensors());
   return v;
 }
 

@@ -147,6 +147,7 @@ export const CATALOG = [
   { language: "java", name: "java-serialization", formats: [], docs: "https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/", evidence: "Java Object Serialization: Java-only stream." },
   { language: "java", name: "kryo", formats: [], docs: "https://github.com/EsotericSoftware/kryo", evidence: "Kryo: Java binary graph serializer; no public interchange spec." },
   { language: "java", name: "fory", formats: [], docs: "https://fory.apache.org/", evidence: "Apache Fory: cross-language but not a cited RFC/IDL in this catalog." },
+  { language: "java", name: "fory-json", formats: ["json"], docs: "https://fory.apache.org/", evidence: "Apache Fory JSON mode. The timed row is fory-json." },
   { language: "java", name: "hessian", formats: [], docs: "http://hessian.caucho.com/", evidence: "Caucho Hessian: RPC binary protocol, not in the Compliance catalog." },
   { language: "java", name: "protostuff", formats: [], docs: "https://github.com/protostuff/protostuff", evidence: "protostuff-runtime: schema-from-class binary; not the protobuf wire spec." },
   { language: "java", name: "arrow-ipc", formats: ["arrow"], docs: "https://arrow.apache.org/docs/java/", evidence: "Apache Arrow Java IPC stream writer and reader. This row times the Arrow IPC stream, not the Arrow file format. Validity cases live in compliance/data/arrow/. This library's own reader decodes them." },
@@ -464,6 +465,10 @@ export const CATALOG = [
   { language: "csharp", name: "ToonNet", formats: ["toon"], docs: "https://github.com/selcukgural/ToonNet", evidence: "ToonNet.Core: Serialize and Deserialize of a type." },
   { language: "csharp", name: "Corvus.Toon", formats: ["toon"], docs: "https://github.com/corvus-dotnet/Corvus.JsonSchema", evidence: "Corvus.Toon.SystemTextJson: ConvertToToonString and ConvertToJsonString." },
   { language: "java", name: "json-io", formats: ["toon"], docs: "https://github.com/jdereg/json-io", evidence: "json-io: JsonIo.toToon and JsonIo.fromToon. Decode returns a JSON tree." },
+  { language: "python", name: "safetensors", formats: ["safetensors"], docs: "https://huggingface.co/docs/safetensors", evidence: "safetensors 0.8.0 numpy save and load. The compliance cases are one valid header and one truncated header." },
+  { language: "rust", name: "safetensors", formats: ["safetensors"], docs: "https://github.com/huggingface/safetensors", evidence: "safetensors 0.8.0 serialize and SafeTensors::deserialize. The timed row is the tensor data set." },
+  { language: "javascript", name: "safetensors", formats: ["safetensors"], docs: "https://github.com/tigthor/tensorfile", evidence: "tensorfile 0.1.0 write and read. The row name is safetensors." },
+  { language: "cpp", name: "safetensors", formats: ["safetensors"], docs: "https://github.com/syoyo/safetensors-cpp", evidence: "syoyo/safetensors-cpp commit af90b6c save_to_memory and load_from_memory." },
 ];
 
 /** @type {Map<string, CatalogEntry>} */

@@ -47,6 +47,7 @@ mod kiln_ser;
 mod kinded;
 mod prost_ser;
 mod sbe_ser;
+mod safetensors_ser;
 mod ctoon;
 mod toon;
 mod tru_toon;
@@ -258,6 +259,7 @@ pub fn all_serializers() -> Vec<Box<dyn BenchSerializer>> {
         Box::new(ParquetSer::uncompressed()),
         Box::new(SbeSer::default()),
         Box::new(Hdf5Metno::default()),
+        Box::new(safetensors_ser::SafetensorsSer::default()),
     ]
 }
 
@@ -319,7 +321,7 @@ mod tests {
         let mut ok = 0;
         let all = all_serializers();
         let extra = usize::from(cfg!(has_kiln_asm));
-        assert_eq!(all.len(), 33 + extra);
+        assert_eq!(all.len(), 34 + extra);
         for mut ser in all_serializers() {
             if !ser.supports("message") {
                 continue;

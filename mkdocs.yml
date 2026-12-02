@@ -305,6 +305,7 @@ nav:
           - ADIOS2: compliance/adios2.md
           - Arrow IPC: compliance/arrow.md
           - HDF5: compliance/hdf5.md
+          - Safetensors: compliance/safetensors.md
           - Kiln: compliance/kiln.md
           - NetCDF: compliance/netcdf.md
       - Reference:

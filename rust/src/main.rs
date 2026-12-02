@@ -140,7 +140,7 @@ mod tests {
         assert!(!serializer_selected("parquet-uncompressed", Some("parquet,")));
         assert!(serializer_selected("sbe", Some("SBE, arrow-ipc")));
         assert!(!serializer_selected("simd-json", Some("serde_json,prost")));
-        let expected_total = 33 + usize::from(cfg!(has_kiln_asm));
+        let expected_total = 34 + usize::from(cfg!(has_kiln_asm));
         assert_eq!(
             all_serializers()
                 .iter()

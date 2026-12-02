@@ -160,6 +160,19 @@ set(FLATBUFFERS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(FLATBUFFERS_INSTALL OFF CACHE BOOL "" FORCE)
 set(FLATBUFFERS_BUILD_FLATC ON CACHE BOOL "" FORCE)
 
+# Header-only Safetensors reader/writer. No release tag; pin the commit.
+set(SAFETENSORS_CPP_TAG "af90b6c3006cdcecf8b7d7254f5f32d301728acc")
+FetchContent_Declare(safetensors_cpp
+  GIT_REPOSITORY https://github.com/syoyo/safetensors-cpp.git
+  GIT_TAG ${SAFETENSORS_CPP_TAG}
+  GIT_SHALLOW FALSE
+  SOURCE_DIR ${CPP_TP}/safetensors-cpp
+)
+FetchContent_GetProperties(safetensors_cpp)
+if(NOT safetensors_cpp_POPULATED)
+  FetchContent_Populate(safetensors_cpp)
+endif()
+
 message(STATUS "Fetching C++ serializer dependencies (first run may take several minutes)...")
 FetchContent_MakeAvailable(
   nlohmann_json rapidjson simdjson ArduinoJson yyjson msgpack cereal bitsery zpp_bits jsoncons yas cista flatbuffers
@@ -276,6 +289,7 @@ set(BENCH_SOURCES
   src/serializers/ser_highfive.cpp
   src/serializers/ser_kiln.cpp
   src/serializers/ser_kiln_asm.cpp
+  src/serializers/ser_safetensors.cpp
 )
 
 # ---- Optional: official Google libprotobuf (suite sysroot or system) ----
@@ -364,6 +378,7 @@ set_source_files_properties(src/serializers/ser_sbe.cpp PROPERTIES COMPILE_OPTIO
 target_include_directories(serializer_benchmark_cpp PRIVATE ${DAGR_GEN_INCLUDE})
 target_compile_definitions(serializer_benchmark_cpp PRIVATE DAGR_TOOL_VERSION="${DAGR_TOOL_VERSION}")
 target_include_directories(serializer_benchmark_cpp BEFORE PRIVATE
+  ${CPP_TP}/safetensors-cpp
   ${CPP_TP}/flatbuffers/include
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/gen/sbe
@@ -466,6 +481,7 @@ set(TEST_SOURCES
   src/serializers/ser_highfive.cpp
   src/serializers/ser_kiln.cpp
   src/serializers/ser_kiln_asm.cpp
+  src/serializers/ser_safetensors.cpp
 )
 if(BENCH_HAS_LIBPROTOBUF)
   list(APPEND TEST_SOURCES src/serializers/ser_protobuf_lib.cpp ${PB_GEN_CC})
@@ -476,6 +492,7 @@ add_executable(cpp_serializer_tests ${TEST_SOURCES})
 target_include_directories(cpp_serializer_tests PRIVATE ${DAGR_GEN_INCLUDE})
 target_compile_definitions(cpp_serializer_tests PRIVATE DAGR_TOOL_VERSION="${DAGR_TOOL_VERSION}")
 target_include_directories(cpp_serializer_tests BEFORE PRIVATE
+  ${CPP_TP}/safetensors-cpp
   ${CPP_TP}/flatbuffers/include
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/gen/sbe

@@ -356,6 +356,16 @@ def _write_temp(data: bytes, suffix: str) -> str:
     return path
 
 
+def _safetensors_decode(data: bytes) -> Any:
+    """Accept a buffer the safetensors deserializer can open."""
+    from safetensors import deserialize
+
+    loaded = deserialize(data)
+    if not loaded:
+        raise ValueError("safetensors document has no tensors")
+    return loaded
+
+
 def _h5py_decode(data: bytes) -> Any:
     """Accept only what h5py.is_hdf5 accepts. Not a hand-rolled magic check."""
     import os
@@ -519,6 +529,7 @@ def builtin_adapters() -> list[Adapter]:
         ("orc", "orc", _orc_decode, None, "pyarrow ORC reader", "pyarrow"),
         ("orc-uncompressed", "orc", _orc_decode, None, "pyarrow ORC reader", "pyarrow"),
         ("h5py", "hdf5", _h5py_decode, None, "h5py.is_hdf5", "h5py"),
+        ("safetensors", "safetensors", _safetensors_decode, None, "safetensors.deserialize", "safetensors"),
         ("netCDF4", "netcdf", _netcdf4_decode, None, "netCDF4.Dataset open", "netCDF4"),
         ("adios2", "adios2", _adios2_decode, None, "adios2.Stream BP5 write then read", "adios2"),
         (

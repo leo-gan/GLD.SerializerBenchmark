@@ -1,6 +1,6 @@
 {
   "schema": "gld.dashboard.experiments/1",
-  "generated_at": "2026-11-12T23:40:44Z",
+  "generated_at": "2026-12-02T22:47:10Z",
   "count": 4,
   "with_results": 4,
   "experiments": [
@@ -793,7 +793,7 @@
           "rows": 36
         }
       ],
-      "source_bytes": 183041
+      "source_bytes": 183008
     },
     {
       "id": "02-compression-size",
@@ -1061,7 +1061,7 @@
           "rows": 12
         }
       ],
-      "source_bytes": 158629
+      "source_bytes": 158599
     },
     {
       "id": "03-memory-vs-stream",
@@ -1148,7 +1148,7 @@
           "rows": 8
         }
       ],
-      "source_bytes": 38420
+      "source_bytes": 38404
     },
     {
       "id": "04-fortran-ffi-tax",

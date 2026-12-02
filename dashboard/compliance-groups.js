@@ -63,6 +63,7 @@ export const FORMAT_LABELS = {
   amf3: 'AMF3',
   smile: 'Smile',
   kiln: 'Kiln',
+  safetensors: 'Safetensors',
   thrift: 'Thrift',
   capnp: "Cap'n Proto",
   bond: 'Bond',
