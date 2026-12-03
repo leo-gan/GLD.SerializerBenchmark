@@ -1,7 +1,8 @@
 """Safetensors on the tensor data set.
 
 The timed calls are ``safetensors.numpy.save`` and ``load``. ``prepare_data``
-builds the named contiguous arrays. ``load`` copies into a new array, so
+builds the named contiguous arrays. ``load`` copies into a new array and the
+returned matrix keeps that array, so the clock is the library copy.
 ``tensor_view`` is not this row. ``request`` is not a tensor document.
 """
 
@@ -32,14 +33,13 @@ def _i64(values: list[int], shape: tuple[int, ...]) -> np.ndarray:
     return np.frombuffer(raw, dtype="<i8").reshape(shape).copy()
 
 
-def _flat_f32(arr: np.ndarray) -> list[float]:
-    raw = np.ascontiguousarray(arr, dtype="<f4").tobytes()
-    return [struct.unpack("<f", raw[i : i + 4])[0] for i in range(0, len(raw), 4)]
-
-
-def _flat_i64(arr: np.ndarray) -> list[int]:
-    raw = np.ascontiguousarray(arr, dtype="<i8").tobytes()
-    return [struct.unpack("<q", raw[i : i + 8])[0] for i in range(0, len(raw), 8)]
+def _kept(arr: np.ndarray, dtype: str) -> np.ndarray:
+    """The array ``load`` already copied. Do not walk it into Python scalars."""
+    out = np.asarray(arr)
+    want = np.dtype(dtype)
+    if out.dtype != want or not out.flags.c_contiguous:
+        return np.ascontiguousarray(out, dtype=want)
+    return out
 
 
 def native_tensors(obj: Any, type_id: str) -> dict[str, np.ndarray]:
@@ -73,33 +73,40 @@ def native_tensors(obj: Any, type_id: str) -> dict[str, np.ndarray]:
 
 
 def domain_tensors(loaded: dict[str, np.ndarray], type_id: str) -> Any:
-    """Rebuild the harness value from arrays ``load`` returned."""
+    """Wrap the arrays ``load`` returned. The copy already happened in ``load``."""
     if type_id == "tensor":
-        values = loaded["values"]
-        rows, cols = (int(values.shape[0]), int(values.shape[1])) if values.ndim == 2 else (1, int(values.size))
-        return TensorMatrix(rows=rows, cols=cols, values=_flat_f32(values))
+        values = _kept(loaded["values"], "<f4")
+        if values.ndim != 2:
+            values = values.reshape(1, -1)
+        return TensorMatrix(rows=int(values.shape[0]), cols=int(values.shape[1]), values=values)
     if type_id == "prompt":
-        ids = loaded["input_ids"]
-        batch, seq = int(ids.shape[0]), int(ids.shape[1])
+        ids = _kept(loaded["input_ids"], "<i8")
+        mask = _kept(loaded["attention_mask"], "<i8")
+        pos = _kept(loaded["position_ids"], "<i8")
+        if ids.ndim != 2:
+            raise ValueError("safetensors prompt rank")
         return Prompt(
-            batch=batch,
-            seq=seq,
-            input_ids=_flat_i64(ids),
-            attention_mask=_flat_i64(loaded["attention_mask"]),
-            position_ids=_flat_i64(loaded["position_ids"]),
+            batch=int(ids.shape[0]),
+            seq=int(ids.shape[1]),
+            input_ids=ids,
+            attention_mask=mask,
+            position_ids=pos,
         )
     if type_id == "shard":
-        tok = loaded["tok_emb"]
-        attn = loaded["attn"]
-        ffn = loaded["ffn"]
+        tok = _kept(loaded["tok_emb"], "<f4")
+        attn = _kept(loaded["attn"], "<f4")
+        ffn = _kept(loaded["ffn"], "<f4")
+        norm = _kept(loaded["norm"], "<f4")
+        if tok.ndim != 2 or ffn.ndim != 2:
+            raise ValueError("safetensors shard rank")
         return Shard(
             vocab=int(tok.shape[0]),
             hidden=int(tok.shape[1]),
             ffn=int(ffn.shape[0]),
-            tok_emb=_flat_f32(tok),
-            attn=_flat_f32(attn),
-            ffn_weight=_flat_f32(ffn),
-            norm=_flat_f32(loaded["norm"]),
+            tok_emb=tok,
+            attn=attn,
+            ffn_weight=ffn,
+            norm=norm,
         )
     raise TypeError(f"safetensors has no domain form for {type_id}")
 

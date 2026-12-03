@@ -246,6 +246,51 @@ def _as_sequence(value: Any) -> list[Any] | None:
     return None
 
 
+# Same Python float list is compared on every repetition. Pack its float32
+# bits once. ``np.asarray(..., dtype="<f4")`` keeps -0 and the quiet-NaN payload.
+_f32_list_bytes: dict[int, bytes] = {}
+_f32_list_ref: dict[int, list[Any]] = {}
+
+
+def _f32_ndarray_bytes(value: Any) -> bytes | None:
+    if np is None or not isinstance(value, np.ndarray):
+        return None
+    if value.dtype != np.dtype("<f4") and value.dtype != np.float32:
+        return None
+    flat = np.ascontiguousarray(value, dtype="<f4").reshape(-1)
+    return flat.tobytes()
+
+
+def _list_f32_bytes(value: Any) -> bytes | None:
+    if np is None or not isinstance(value, list) or not value:
+        return None
+    first = value[0]
+    if isinstance(first, bool) or not isinstance(first, float):
+        return None
+    key = id(value)
+    if _f32_list_ref.get(key) is value:
+        return _f32_list_bytes[key]
+    packed = np.asarray(value, dtype="<f4").tobytes()
+    _f32_list_ref[key] = value
+    _f32_list_bytes[key] = packed
+    return packed
+
+
+def _f32_payload_eq(expected: Any, actual: Any) -> bool | None:
+    """Byte compare when one side is the float32 array ``load`` returned."""
+    left = _f32_ndarray_bytes(expected)
+    right = _f32_ndarray_bytes(actual)
+    if left is None and right is None:
+        return None
+    if left is None:
+        left = _list_f32_bytes(expected)
+    if right is None:
+        right = _list_f32_bytes(actual)
+    if left is None or right is None:
+        return False
+    return left == right
+
+
 def _as_record(value: Any) -> dict[str, Any] | None:
     if is_dataclass(value) and not isinstance(value, type):
         return {item.name: getattr(value, item.name) for item in fields(value)}
@@ -262,6 +307,9 @@ def _tensor_eq(expected: Any, actual: Any) -> bool:
         if left is None or right is None or set(left) != set(right):
             return False
         return all(_tensor_eq(left[key], right[key]) for key in left)
+    payload = _f32_payload_eq(expected, actual)
+    if payload is not None:
+        return payload
     left_seq = _as_sequence(expected)
     right_seq = _as_sequence(actual)
     if left_seq is not None or right_seq is not None:

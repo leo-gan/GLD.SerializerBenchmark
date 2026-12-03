@@ -4,7 +4,7 @@
 //! `tensor_view` keeps that borrow. `request` is not a tensor document.
 
 use super::{ver, BenchSerializer, NativeKind, StreamMode};
-use crate::data::{Fixture, F32Payload, Prompt, Shard, TensorMatrix};
+use crate::data::{F32Payload, Fixture, Prompt, Shard, TensorMatrix};
 use anyhow::{bail, Result};
 use safetensors::tensor::{serialize, Dtype, SafeTensors, TensorView};
 use std::collections::HashMap;
@@ -48,28 +48,37 @@ fn i64_le(values: &[i64]) -> Vec<u8> {
     out
 }
 
-fn f32s(data: &[u8]) -> Result<Vec<f32>> {
-    if data.len() % 4 != 0 {
-        bail!("safetensors f32 width");
+fn copy_le_pod<T: Copy>(data: &[u8], what: &str) -> Result<Vec<T>> {
+    let width = std::mem::size_of::<T>();
+    if width == 0 || data.len() % width != 0 {
+        bail!("safetensors {what} width");
     }
-    Ok(data
-        .chunks_exact(4)
-        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect())
+    let n = data.len() / width;
+    // The file is little-endian. One copy fills the owned tensor. Do not zero it first.
+    if cfg!(target_endian = "little") {
+        let mut out = Vec::<T>::with_capacity(n);
+        if n != 0 {
+            // Safety: capacity is `n` elements. Every byte is written before `set_len`.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    data.as_ptr(),
+                    out.as_mut_ptr().cast::<u8>(),
+                    data.len(),
+                );
+                out.set_len(n);
+            }
+        }
+        return Ok(out);
+    }
+    bail!("safetensors {what} needs a little-endian host");
+}
+
+fn f32s(data: &[u8]) -> Result<Vec<f32>> {
+    copy_le_pod(data, "f32")
 }
 
 fn i64s(data: &[u8]) -> Result<Vec<i64>> {
-    if data.len() % 8 != 0 {
-        bail!("safetensors i64 width");
-    }
-    Ok(data
-        .chunks_exact(8)
-        .map(|chunk| {
-            i64::from_le_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ])
-        })
-        .collect())
+    copy_le_pod(data, "i64")
 }
 
 fn prepare_native(fixture: &Fixture) -> Result<(&'static str, Vec<Named>)> {
@@ -222,8 +231,14 @@ impl BenchSerializer for SafetensorsSer {
             views.push((item.name, view));
         }
         let metadata: Option<HashMap<String, String>> = None;
-        let bytes = serialize(views, metadata).map_err(|err| anyhow::anyhow!("safetensors: {err}"))?;
-        out.extend_from_slice(&bytes);
+        // `serialize` already allocated the file. Move it. A second copy of the tensor is not the format.
+        let bytes =
+            serialize(views, metadata).map_err(|err| anyhow::anyhow!("safetensors: {err}"))?;
+        if out.is_empty() {
+            *out = bytes;
+        } else {
+            out.extend_from_slice(&bytes);
+        }
         Ok(())
     }
 
@@ -243,7 +258,9 @@ impl BenchSerializer for SafetensorsSer {
                 )))
             }
             "tensor_view" => {
-                let tensor = st.tensor("values").map_err(|err| anyhow::anyhow!("{err}"))?;
+                let tensor = st
+                    .tensor("values")
+                    .map_err(|err| anyhow::anyhow!("{err}"))?;
                 if tensor.dtype() != Dtype::F32 || tensor.shape().len() != 2 {
                     bail!("safetensors tensor_view");
                 }
