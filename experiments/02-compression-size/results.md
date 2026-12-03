@@ -1,7 +1,7 @@
 # Does squeezing the bytes make JSON small enough?
 
 **Question:** After gzip or zstd, does JSON stay larger than a dense binary format?
-**Date:** 2026-11-12
+**Date:** 2026-12-03
 **Sample:** `['strings', 'telemetry', 'message']`, 1 record(s) per write · [`sample.json`](sample.json)
 **Settings:** [`experiment.yaml`](experiment.yaml)
 **Machine-readable file:** [`results.json`](results.json)
@@ -22,7 +22,7 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 | c | — | protobuf-wire | protobuf-wire | — | protobuf-wire | no | [c/results.md](c/results.md) |
 | cpp | — | gld-kiln | gld-kiln | — | gld-kiln | no | [cpp/results.md](cpp/results.md) |
 | csharp | — | gld-kiln | gld-kiln | — | gld-kiln | no | [csharp/results.md](csharp/results.md) |
-| swift | — | SwiftProtobuf | SwiftProtobuf | — | SwiftProtobuf | no | [swift/results.md](swift/results.md) |
+| swift | — | gld-kiln | gld-kiln | — | gld-kiln | no | [swift/results.md](swift/results.md) |
 | zig | — | comptime-bin | comptime-bin | — | comptime-bin | no | [zig/results.md](zig/results.md) |
 | mojo | — | gld-kiln | gld-kiln | — | gld-kiln | no | [mojo/results.md](mojo/results.md) |
 | fortran | — | custom-binary | custom-binary | — | custom-binary | no | [fortran/results.md](fortran/results.md) |
@@ -61,9 +61,9 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 | csharp | B (flat) | gld-kiln | — | no |
 | csharp | C (sensor) | gld-kiln | — | no |
 | csharp | E (words) | gld-kiln | — | no |
-| swift | B (flat) | SwiftProtobuf | — | no |
-| swift | C (sensor) | SwiftProtobuf | — | no |
-| swift | E (words) | SwiftProtobuf | — | no |
+| swift | B (flat) | gld-kiln | — | no |
+| swift | C (sensor) | gld-kiln | — | no |
+| swift | E (words) | gld-kiln | — | no |
 | zig | B (flat) | comptime-bin | — | no |
 | zig | C (sensor) | comptime-bin | — | no |
 | zig | E (words) | comptime-bin | — | no |
@@ -101,31 +101,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| msgspec-msgpack | 2.66 | 52 | fastest |
-| orjson | 4.26 | 168 | slower |
-| protobuf | 5.92 | 50 | slower |
-| json | 17.8 | 168 | slower |
-| gld-kiln | 18.0 | 57 | slower |
+| msgspec-msgpack | 2.35 | 52 | fastest |
+| orjson | 3.64 | 168 | slower |
+| protobuf | 5.20 | 50 | slower |
+| gld-kiln | 5.89 | 57 | slower |
+| json | 16.7 | 168 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| msgspec-msgpack | 5.08 | 339 | fastest |
-| orjson | 5.51 | 410 | similar |
-| protobuf | 9.84 | 367 | slower |
-| json | 22.6 | 410 | slower |
-| gld-kiln | 49.8 | 435 | slower |
+| msgspec-msgpack | 4.46 | 339 | fastest |
+| orjson | 5.03 | 410 | close |
+| protobuf | 7.61 | 367 | slower |
+| gld-kiln | 13.8 | 435 | slower |
+| json | 20.1 | 410 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| msgspec-msgpack | 9.62 | 1190 | fastest |
-| orjson | 12.5 | 2407 | slower |
-| protobuf | 15.0 | 1061 | slower |
-| gld-kiln | 34.2 | 1073 | slower |
-| json | 93.5 | 2407 | slower |
+| msgspec-msgpack | 6.71 | 1190 | fastest |
+| protobuf | 9.65 | 1061 | slower |
+| orjson | 10.6 | 2407 | slower |
+| gld-kiln | 11.5 | 1073 | slower |
+| json | 84.6 | 2407 | slower |
 
 ### go
 
@@ -406,31 +406,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| SwiftProtobuf | 4.64 | 50 | fastest |
-| gld-kiln | 7.08 | 57 | slower |
-| IkigaJSON | 21.5 | 168 | slower |
-| Foundation.JSONEncoder | 22.8 | 168 | slower |
-| SwiftMsgpack | 28.3 | 124 | slower |
+| gld-kiln | 2.02 | 57 | fastest |
+| SwiftProtobuf | 4.21 | 50 | slower |
+| IkigaJSON | 20.4 | 168 | slower |
+| Foundation.JSONEncoder | 21.0 | 168 | slower |
+| SwiftMsgpack | 26.0 | 124 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| SwiftProtobuf | 5.94 | 368 | fastest |
-| gld-kiln | 9.86 | 436 | slower |
-| IkigaJSON | 33.6 | 411 | slower |
-| Foundation.JSONEncoder | 38.1 | 411 | slower |
-| SwiftMsgpack | 57.0 | 346 | slower |
+| gld-kiln | 3.94 | 436 | fastest |
+| SwiftProtobuf | 5.70 | 368 | slower |
+| IkigaJSON | 32.9 | 411 | slower |
+| Foundation.JSONEncoder | 37.3 | 411 | slower |
+| SwiftMsgpack | 55.1 | 346 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| SwiftProtobuf | 11.7 | 1061 | fastest |
-| gld-kiln | 12.2 | 1073 | close |
-| IkigaJSON | 141 | 2407 | slower |
-| Foundation.JSONEncoder | 155 | 2407 | slower |
-| SwiftMsgpack | 189 | 1212 | slower |
+| gld-kiln | 4.15 | 1073 | fastest |
+| SwiftProtobuf | 9.00 | 1061 | slower |
+| IkigaJSON | 133 | 2407 | slower |
+| Foundation.JSONEncoder | 140 | 2407 | slower |
+| SwiftMsgpack | 175 | 1212 | slower |
 
 ### zig
 

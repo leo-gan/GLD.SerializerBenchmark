@@ -1,7 +1,7 @@
 # Experiment 9 results — swift
 
-**Date:** 2026-11-12
-**Raw file:** `experiments/02-compression-size/swift/logs/swift/2026-11-12-163820.csv`
+**Date:** 2026-12-03
+**Raw file:** `experiments/02-compression-size/swift/logs/swift/2026-12-03-124649.csv`
 **Language:** swift
 **Sample:** A–E (`document`, `message`, `telemetry`, `event`, `strings`), 1 and 100 records
 **Cleaning:** first trial dropped; default stall filter (same as the project)
@@ -12,11 +12,11 @@ Times are middle values in microseconds (µs). Lower time is better **inside thi
 
 | Library | Version | Write (µs) | Read (µs) | Write + read (µs) | Size (bytes) | Size after gzip (bytes) | Role | Group | Same information? | Trials kept |
 |---------|---------|------------|-----------|-------------------|--------------|-------------------------|------|-------|-------------------|-------------|
-| SwiftProtobuf | 1.38.1 | 2.50 | 2.16 | 4.64 | 50 | 71 | Protocol Buffers | fastest | yes | 86 |
-| gld-kiln | 0.2.0 | 4.37 | 2.70 | 7.08 | 57 | 72 | positional binary — no field names | slower | yes | 87 |
-| IkigaJSON | 2.5.4 | 8.40 | 13.1 | 21.5 | 168 | 138 | JSON — fast writer fast named JSON | slower | yes | 83 |
-| Foundation.JSONEncoder | Foundation | 9.43 | 13.4 | 22.8 | 168 | 140 | JSON — ships with Swift | slower | yes | 75 |
-| SwiftMsgpack | 1.2.1 | 16.8 | 11.4 | 28.3 | 124 | 124 | MessagePack | slower | yes | 82 |
+| gld-kiln | 0.2.1 | 1.45 | 0.58 | 2.02 | 57 | 72 | positional binary — no field names | fastest | yes | 86 |
+| SwiftProtobuf | 1.38.1 | 2.25 | 1.96 | 4.21 | 50 | 71 | Protocol Buffers | slower | yes | 80 |
+| IkigaJSON | 2.5.4 | 8.04 | 12.4 | 20.4 | 168 | 138 | JSON — fast writer fast named JSON | slower | yes | 80 |
+| Foundation.JSONEncoder | Foundation | 8.92 | 12.1 | 21.0 | 168 | 139 | JSON — ships with Swift | slower | yes | 82 |
+| SwiftMsgpack | 1.2.1 | 15.6 | 10.6 | 26.0 | 124 | 124 | MessagePack | slower | yes | 89 |
 
 ## In memory — sample E (words), 1 record(s) per write
 
@@ -24,11 +24,11 @@ Times are middle values in microseconds (µs). Lower time is better **inside thi
 
 | Library | Version | Write (µs) | Read (µs) | Write + read (µs) | Size (bytes) | Size after gzip (bytes) | Role | Group | Same information? | Trials kept |
 |---------|---------|------------|-----------|-------------------|--------------|-------------------------|------|-------|-------------------|-------------|
-| SwiftProtobuf | 1.38.1 | 2.45 | 3.46 | 5.94 | 368 | 278 | Protocol Buffers | fastest | yes | 79 |
-| gld-kiln | 0.2.0 | 6.05 | 3.75 | 9.86 | 436 | 300 | positional binary — no field names | slower | yes | 86 |
-| IkigaJSON | 2.5.4 | 13.8 | 19.6 | 33.6 | 411 | 281 | JSON — fast writer fast named JSON | slower | yes | 85 |
-| Foundation.JSONEncoder | Foundation | 20.8 | 17.2 | 38.1 | 411 | 281 | JSON — ships with Swift | slower | yes | 88 |
-| SwiftMsgpack | 1.2.1 | 31.3 | 25.9 | 57.0 | 346 | 274 | MessagePack | slower | yes | 85 |
+| gld-kiln | 0.2.1 | 2.25 | 1.67 | 3.94 | 436 | 300 | positional binary — no field names | fastest | yes | 88 |
+| SwiftProtobuf | 1.38.1 | 2.27 | 3.42 | 5.70 | 368 | 278 | Protocol Buffers | slower | yes | 81 |
+| IkigaJSON | 2.5.4 | 13.8 | 19.1 | 32.9 | 411 | 281 | JSON — fast writer fast named JSON | slower | yes | 85 |
+| Foundation.JSONEncoder | Foundation | 20.2 | 16.8 | 37.3 | 411 | 281 | JSON — ships with Swift | slower | yes | 85 |
+| SwiftMsgpack | 1.2.1 | 30.3 | 24.8 | 55.1 | 346 | 274 | MessagePack | slower | yes | 86 |
 
 ## In memory — sample C (sensor), 1 record(s) per write
 
@@ -36,19 +36,19 @@ Times are middle values in microseconds (µs). Lower time is better **inside thi
 
 | Library | Version | Write (µs) | Read (µs) | Write + read (µs) | Size (bytes) | Size after gzip (bytes) | Role | Group | Same information? | Trials kept |
 |---------|---------|------------|-----------|-------------------|--------------|-------------------------|------|-------|-------------------|-------------|
-| SwiftProtobuf | 1.38.1 | 6.18 | 5.43 | 11.7 | 1061 | 1080 | Protocol Buffers | fastest | yes | 87 |
-| gld-kiln | 0.2.0 | 8.18 | 4.05 | 12.2 | 1073 | 1089 | positional binary — no field names | close | yes | 89 |
-| IkigaJSON | 2.5.4 | 73.0 | 68.7 | 141 | 2407 | 1317 | JSON — fast writer fast named JSON | slower | yes | 93 |
-| Foundation.JSONEncoder | Foundation | 83.7 | 70.8 | 155 | 2407 | 1320 | JSON — ships with Swift | slower | yes | 90 |
-| SwiftMsgpack | 1.2.1 | 106 | 83.3 | 189 | 1212 | 1172 | MessagePack | slower | yes | 89 |
+| gld-kiln | 0.2.1 | 2.67 | 1.48 | 4.15 | 1073 | 1089 | positional binary — no field names | fastest | yes | 95 |
+| SwiftProtobuf | 1.38.1 | 4.47 | 4.31 | 9.00 | 1061 | 1080 | Protocol Buffers | slower | yes | 98 |
+| IkigaJSON | 2.5.4 | 68.3 | 63.5 | 133 | 2407 | 1317 | JSON — fast writer fast named JSON | slower | yes | 93 |
+| Foundation.JSONEncoder | Foundation | 76.4 | 63.3 | 140 | 2407 | 1318 | JSON — ships with Swift | slower | yes | 97 |
+| SwiftMsgpack | 1.2.1 | 97.7 | 76.9 | 175 | 1212 | 1172 | MessagePack | slower | yes | 93 |
 
 ## Libraries that belong in the conversation
 
 We do not name a single winner. Groups are separate for each sample and each number of records. Named JSON only.
 
-**sample B (flat), N = 1, memory** — not clearly slower: `SwiftProtobuf`. Small gap: —. Time/size front: `SwiftProtobuf`.
+**sample B (flat), N = 1, memory** — not clearly slower: `gld-kiln`. Small gap: —. Time/size front: `gld-kiln`, `SwiftProtobuf`.
 
-**sample E (words), N = 1, memory** — not clearly slower: `SwiftProtobuf`. Small gap: —. Time/size front: `SwiftProtobuf`, `SwiftMsgpack`.
+**sample E (words), N = 1, memory** — not clearly slower: `gld-kiln`. Small gap: —. Time/size front: `gld-kiln`, `SwiftProtobuf`, `SwiftMsgpack`.
 
-**sample C (sensor), N = 1, memory** — not clearly slower: `SwiftProtobuf`. Small gap: `gld-kiln`. Time/size front: `SwiftProtobuf`.
+**sample C (sensor), N = 1, memory** — not clearly slower: `gld-kiln`. Small gap: —. Time/size front: `gld-kiln`, `SwiftProtobuf`.
 

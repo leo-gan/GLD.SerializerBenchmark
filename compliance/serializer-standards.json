@@ -917,6 +917,9 @@
       "Foundation.JSONEncoder": [
         "json"
       ],
+      "Foundation.JSONSerialization": [
+        "json"
+      ],
       "IkigaJSON": [
         "json"
       ],

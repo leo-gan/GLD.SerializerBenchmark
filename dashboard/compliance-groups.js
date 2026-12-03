@@ -40,7 +40,6 @@ export const SERIALIZER_ALIASES = {
   javascript: { 'JSON.parse': 'JSON.stringify' },
   python: { fastavro: 'avro' },
   swift: {
-    'Foundation.JSONSerialization': 'Foundation.JSONEncoder',
     'Foundation.PropertyListSerialization': 'Foundation.PropertyListEncoder',
   },
   mojo: { 'mojo-yaml': 'gld-yaml' },

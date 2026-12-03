@@ -105,6 +105,8 @@ optional `encode`).
 
 ## One row, one library
 
+Swift `Foundation.JSONEncoder` compliance calls `JSONDecoder`. `Foundation.JSONSerialization` calls `JSONSerialization.jsonObject` with default options. Those are different parsers, so they are different rows.
+
 A row is a claim about the library it names, so its decode must go through
 that library's own API. Two rows that share a decoder are one measurement
 published twice, and a reader comparing them sees agreement the catalog

@@ -118,7 +118,6 @@ SERIALIZER_ALIASES = {
     ("csharp", "protobuf-net"): "ProtoBuf",
     ("javascript", "JSON.parse"): "JSON.stringify",
     ("python", "fastavro"): "avro",
-    ("swift", "Foundation.JSONSerialization"): "Foundation.JSONEncoder",
     ("swift", "Foundation.PropertyListSerialization"): "Foundation.PropertyListEncoder",
     ("mojo", "mojo-yaml"): "gld-yaml",
 }

@@ -12,7 +12,6 @@ FORBIDDEN_ADAPTER_NAMES = {
     "fastavro",  # bench name is avro
     "protobuf-net",  # C# bench name is ProtoBuf
     "JSON.parse",  # JS bench name is JSON.stringify
-    "Foundation.JSONSerialization",  # Swift bench name is Foundation.JSONEncoder
 }
 
 

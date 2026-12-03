@@ -351,6 +351,31 @@ private struct TOMLAny: Decodable {
     }
 }
 
+/// Schemaless JSON value so JSONDecoder can accept or reject a fixture.
+/// The decoded value is discarded. Bool is tried before Double so `true`
+/// stays a boolean. Default JSONDecoder accepts a top-level fragment.
+private struct JSONTree: Decodable {
+    init(from decoder: Swift.Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if single.decodeNil() { return }
+        if (try? single.decode(Bool.self)) != nil { return }
+        if (try? single.decode(Double.self)) != nil { return }
+        if (try? single.decode(String.self)) != nil { return }
+        if (try? single.decode([JSONTree].self)) != nil { return }
+        if (try? single.decode([String: JSONTree].self)) != nil { return }
+        throw DecodingError.dataCorruptedError(in: single, debugDescription: "JSON value")
+    }
+}
+
+func decodeJSONDecoder(_ data: Data) throws {
+    _ = try JSONDecoder().decode(JSONTree.self, from: data)
+}
+
+func decodeJSONSerialization(_ data: Data) throws {
+    // Default options. fragmentsAllowed is an opt-in this row does not pass.
+    _ = try JSONSerialization.jsonObject(with: data)
+}
+
 func schemaText(_ raw: Any?) -> String {
     if let text = raw as? String { return text }
     guard let raw, JSONSerialization.isValidJSONObject(raw),
@@ -369,7 +394,10 @@ func avroSchemaJSON(_ schema: String) throws -> String {
 func adapters() -> [Adapter] {
     [
         Adapter(name: "Foundation.JSONEncoder", format: "json") { data, _ in
-            try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+            try decodeJSONDecoder(data)
+        },
+        Adapter(name: "Foundation.JSONSerialization", format: "json") { data, _ in
+            try decodeJSONSerialization(data)
         },
         Adapter(name: "IkigaJSON", format: "json") { data, _ in
             try IkigaJSONDecoder().decode(AnyValue.self, from: data)
