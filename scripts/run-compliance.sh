@@ -269,6 +269,9 @@ NLOHMANN="$PROJECT_ROOT/cpp/third_party/nlohmann_json/include"
 if want_lang cpp && command -v g++ >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/cpp/src/compliance.cpp" && -d "$NLOHMANN" ]]; then
     CPP_BIN="$LOG_DIR/compliance-cpp"
     CPP_INC=(-I"$NLOHMANN" -I"$PROJECT_ROOT/cpp/gen/sbe")
+    if [[ -f "$PROJECT_ROOT/cpp/third_party/safetensors-cpp/safetensors.hh" ]]; then
+        CPP_INC+=(-I"$PROJECT_ROOT/cpp/third_party/safetensors-cpp")
+    fi
     CPP_DEFS=()
     CPP_LINK=()
     CPP_LIBS=()
