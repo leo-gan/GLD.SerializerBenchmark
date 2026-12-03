@@ -1,13 +1,15 @@
 // Header-only safetensors reader and writer (syoyo/safetensors-cpp).
-// save_to_memory and load_from_memory are the bytes path. tensor_view uses
-// mmap_from_memory so the float span stays inside the encoded buffer.
-// request is not a tensor document.
+// save_to_memory writes the bytes. Reads use mmap_from_memory, which parses
+// the header and borrows the payload. tensor copies those bytes out once.
+// tensor_view keeps the borrow. request is not a tensor document.
 
 #define SAFETENSORS_CPP_IMPLEMENTATION
 #include "safetensors.hh"
 
 #include "bench/serializer.hpp"
 
+#include <bit>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
@@ -42,28 +44,31 @@ void append_i64(std::vector<uint8_t>& out, const std::vector<int64_t>& values) {
   }
 }
 
-std::vector<float> read_f32(const uint8_t* data, size_t nbytes) {
-  if (nbytes % 4 != 0) throw std::runtime_error("safetensors f32 width");
-  std::vector<float> out(nbytes / 4);
-  for (size_t i = 0; i < out.size(); ++i) {
-    const uint32_t bits = static_cast<uint32_t>(data[i * 4]) |
-                          (static_cast<uint32_t>(data[i * 4 + 1]) << 8) |
-                          (static_cast<uint32_t>(data[i * 4 + 2]) << 16) |
-                          (static_cast<uint32_t>(data[i * 4 + 3]) << 24);
-    std::memcpy(&out[i], &bits, sizeof(bits));
+// One copy into an owned vector. resize() would zero the buffer first.
+template <typename T>
+std::vector<T> copy_le(const uint8_t* data, size_t nbytes, const char* what) {
+  static_assert(std::endian::native == std::endian::little, "safetensors file is little-endian");
+  if (nbytes % sizeof(T) != 0) throw std::runtime_error(std::string("safetensors ") + what + " width");
+  const size_t n = nbytes / sizeof(T);
+  std::vector<T> out;
+  if (n == 0) return out;
+  if ((reinterpret_cast<uintptr_t>(data) % alignof(T)) != 0) {
+    out.resize(n);
+    std::memcpy(out.data(), data, nbytes);
+    return out;
   }
+  out.reserve(n);
+  const T* first = reinterpret_cast<const T*>(data);
+  out.insert(out.end(), first, first + n);
   return out;
 }
 
+std::vector<float> read_f32(const uint8_t* data, size_t nbytes) {
+  return copy_le<float>(data, nbytes, "f32");
+}
+
 std::vector<int64_t> read_i64(const uint8_t* data, size_t nbytes) {
-  if (nbytes % 8 != 0) throw std::runtime_error("safetensors i64 width");
-  std::vector<int64_t> out(nbytes / 8);
-  for (size_t i = 0; i < out.size(); ++i) {
-    uint64_t bits = 0;
-    for (int b = 0; b < 8; ++b) bits |= static_cast<uint64_t>(data[i * 8 + b]) << (8 * b);
-    out[i] = static_cast<int64_t>(bits);
-  }
-  return out;
+  return copy_le<int64_t>(data, nbytes, "i64");
 }
 
 void add_tensor(safetensors::safetensors_t& doc, const std::string& key, safetensors::dtype dtype,
@@ -221,11 +226,13 @@ class SafetensorsSerializer : public ISerializer {
 
   Value deserialize_bytes(const std::vector<uint8_t>& data) override {
     std::string err;
+    safetensors::safetensors_t doc;
+    // mmap parses the header and borrows the payload. load_from_memory also
+    // zero-fills a second copy of the whole file before the owned matrix exists.
+    if (!safetensors::mmap_from_memory(data.data(), data.size(), "", &doc, nullptr, &err)) {
+      throw std::runtime_error("safetensors load: " + err);
+    }
     if (type_id_ == "tensor_view") {
-      safetensors::safetensors_t doc;
-      if (!safetensors::mmap_from_memory(data.data(), data.size(), "", &doc, nullptr, &err)) {
-        throw std::runtime_error("safetensors view: " + err);
-      }
       const auto tensor = must_tensor(doc, "values");
       if (tensor.shape.size() != 2) throw std::runtime_error("safetensors tensor_view rank");
       const uint8_t* bytes = tensor_bytes(doc, tensor);
@@ -238,10 +245,6 @@ class SafetensorsSerializer : public ISerializer {
       out.cols = static_cast<int32_t>(tensor.shape[1]);
       out.values = std::span<const uint8_t>(bytes, nbytes);
       return out;
-    }
-    safetensors::safetensors_t doc;
-    if (!safetensors::load_from_memory(data.data(), data.size(), "", &doc, nullptr, &err)) {
-      throw std::runtime_error("safetensors load: " + err);
     }
     if (type_id_ == "tensor") return read_matrix(doc);
     if (type_id_ == "prompt") return read_prompt(doc);

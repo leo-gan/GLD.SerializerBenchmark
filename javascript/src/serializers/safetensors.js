@@ -1,7 +1,7 @@
 /**
  * tensorfile reads and writes Safetensors bytes.
  * prepare builds the named tensors. serialize calls write. deserialize calls read.
- * tensor_view keeps the Float32Array only when it is a subarray of the payload.
+ * tensor and shard copy the tensor bytes. tensor_view keeps a subarray of the payload.
  * request is not a tensor document.
  */
 
@@ -55,12 +55,23 @@ function nativeOf(typeId, value) {
   throw new Error(`safetensors has no native form for ${typeId}`);
 }
 
-function asF32View(bytes, length) {
+function f32Span(bytes, length) {
   if (!(bytes instanceof Uint8Array) || bytes.length < length * 4) {
     throw new Error('safetensors f32 width');
   }
+  return bytes.subarray(0, length * 4);
+}
+
+function asF32View(bytes, length) {
   // The byte span may start off a 4-byte boundary. Fidelity reads it as bytes.
-  return { f32Bytes: bytes.subarray(0, length * 4), length };
+  return { f32Bytes: f32Span(bytes, length), length };
+}
+
+function ownedF32(bytes, length) {
+  const span = f32Span(bytes, length);
+  const copy = new Uint8Array(span.length);
+  copy.set(span);
+  return { f32Bytes: copy, length };
 }
 
 function i64List(bytes, length) {
@@ -76,13 +87,14 @@ function domainOf(typeId, model, payload) {
     const count = tensor.shape[0] * tensor.shape[1];
     const raw = tensor.bytes instanceof Uint8Array ? tensor.bytes : tensor.view;
     if (!(raw instanceof Uint8Array)) throw new Error('safetensors values');
-    if (typeId === 'tensor_view') {
-      if (raw.buffer !== payload.buffer) throw new Error('safetensors tensor_view copied the matrix');
+    const values = typeId === 'tensor_view' ? asF32View(raw, count) : ownedF32(raw, count);
+    if (typeId === 'tensor_view' && values.f32Bytes.buffer !== payload.buffer) {
+      throw new Error('safetensors tensor_view copied the matrix');
     }
     return {
       rows: tensor.shape[0],
       cols: tensor.shape[1],
-      values: asF32View(raw, count),
+      values,
     };
   }
   if (typeId === 'prompt') {
@@ -106,10 +118,10 @@ function domainOf(typeId, model, payload) {
     vocab: tok.shape[0],
     hidden: tok.shape[1],
     ffn: ffn.shape[0],
-    tok_emb: asF32View(tok.bytes, tok.shape[0] * tok.shape[1]),
-    attn: asF32View(attn.bytes, attn.shape[0] * attn.shape[1]),
-    ffn_weight: asF32View(ffn.bytes, ffn.shape[0] * ffn.shape[1]),
-    norm: asF32View(norm.bytes, norm.shape[0]),
+    tok_emb: ownedF32(tok.bytes, tok.shape[0] * tok.shape[1]),
+    attn: ownedF32(attn.bytes, attn.shape[0] * attn.shape[1]),
+    ffn_weight: ownedF32(ffn.bytes, ffn.shape[0] * ffn.shape[1]),
+    norm: ownedF32(norm.bytes, norm.shape[0]),
   };
 }
 

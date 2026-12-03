@@ -1293,7 +1293,7 @@
     "python/py3amf-amf3": "Uses AMF3, which encodes small integers compactly and supports reference sharing for repeated strings and objects.",
     "python/safetensors": "Times safetensors.numpy save and load. load copies the array, so tensor_view is not timed. request is not timed.",
     "rust/safetensors": "Times serialize and SafeTensors::deserialize. tensor_view borrows the payload. request is not timed.",
-    "javascript/safetensors": "Times tensorfile write and read. tensor_view keeps a subarray of the payload. request is not timed.",
-    "cpp/safetensors": "Times save_to_memory and load_from_memory from syoyo/safetensors-cpp at af90b6c. tensor_view uses mmap_from_memory. request is not timed."
+    "javascript/safetensors": "Times tensorfile write and read. tensor and shard copy the tensor bytes. tensor_view keeps a subarray of the payload. request is not timed.",
+    "cpp/safetensors": "Times save_to_memory and mmap_from_memory from syoyo/safetensors-cpp at af90b6c. tensor, prompt, and shard copy the borrowed bytes once. tensor_view keeps that borrow. request is not timed."
   }
 }
