@@ -1,6 +1,6 @@
 {
   "schema": "gld.dashboard.experiments/1",
-  "generated_at": "2026-12-03T19:48:02Z",
+  "generated_at": "2026-12-03T22:44:04Z",
   "count": 4,
   "with_results": 4,
   "experiments": [
@@ -756,7 +756,7 @@
       ],
       "has_results": true,
       "payload": "experiments/01-sensor-list-size.json.gz",
-      "generated_at": "2026-11-12T23:37:23Z",
+      "generated_at": "2026-12-03T22:30:03Z",
       "sample": {
         "kind": "telemetry",
         "n": 1
@@ -793,7 +793,7 @@
           "rows": 36
         }
       ],
-      "source_bytes": 183008
+      "source_bytes": 182722
     },
     {
       "id": "02-compression-size",
@@ -980,7 +980,7 @@
       ],
       "has_results": true,
       "payload": "experiments/02-compression-size.json.gz",
-      "generated_at": "2026-12-03T19:47:16Z",
+      "generated_at": "2026-12-03T22:31:23Z",
       "sample": {
         "kind": [
           "strings",
@@ -1061,7 +1061,7 @@
           "rows": 12
         }
       ],
-      "source_bytes": 158530
+      "source_bytes": 158328
     },
     {
       "id": "03-memory-vs-stream",
@@ -1106,7 +1106,7 @@
       ],
       "has_results": true,
       "payload": "experiments/03-memory-vs-stream.json.gz",
-      "generated_at": "2026-11-12T23:39:03Z",
+      "generated_at": "2026-12-03T22:33:12Z",
       "sample": {
         "kind": "document",
         "n": 1
@@ -1135,7 +1135,7 @@
         {
           "id": "cpp",
           "status": "ok",
-          "rows": 8
+          "rows": 4
         },
         {
           "id": "zig",
@@ -1148,7 +1148,7 @@
           "rows": 8
         }
       ],
-      "source_bytes": 38404
+      "source_bytes": 36037
     },
     {
       "id": "04-fortran-ffi-tax",
@@ -1193,7 +1193,7 @@
       ],
       "has_results": true,
       "payload": "experiments/04-fortran-ffi-tax.json.gz",
-      "generated_at": "2026-10-11T22:14:06Z",
+      "generated_at": "2026-12-03T22:32:10Z",
       "sample": {
         "kind": "document",
         "n": 1
@@ -1210,7 +1210,7 @@
           "rows": 10
         }
       ],
-      "source_bytes": 13846
+      "source_bytes": 13787
     }
   ]
 }

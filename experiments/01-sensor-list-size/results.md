@@ -1,7 +1,7 @@
 # When is JSON too big for a sensor?
 
 **Question:** As a list of sensor numbers grows, when does JSON no longer fit a small radio packet?
-**Date:** 2026-11-12
+**Date:** 2026-12-03
 **Sample:** `telemetry`, one record, list lengths [8, 32, 128, 512] · [`sample.json`](sample.json)
 **Settings:** [`experiment.yaml`](experiment.yaml)
 **Machine-readable file:** [`results.json`](results.json)
@@ -23,20 +23,20 @@ Bytes written. Lower is smaller. Marks: 128 B, 512 B.
 | prost | 94 | 290 | 1054 | 4131 | >128, >512 | Protocol Buffers |
 | rmp-serde | 135 | 356 | 1216 | 4677 | >128, >512 | MessagePack |
 | ciborium | 135 | 355 | 1215 | 4677 | >128, >512 | CBOR |
-| serde_json | 234 | 672 | 2420 | 9415 | >128, >512 | JSON — usual Rust library |
 | sonic-rs | 234 | 672 | 2420 | 9415 | >128, >512 | JSON — fast writer fast named JSON |
+| serde_json | 234 | 672 | 2420 | 9415 | >128, >512 | JSON — usual Rust library |
 
 ### c
 
 | Library | 8 nums | 32 nums | 128 nums | 512 nums | vs 128 / 512 at 512 nums | Role |
 |---------|--------|--------|--------|--------|--------------------------|------|
-| protobuf-wire | 105 | 317 | 1187 | 4640 | >128, >512 | Protocol Buffers — in-tree wire helper |
-| nanopb | 105 | 317 | 1187 | 4640 | >128, >512 | Protocol Buffers — nanopb (read the C page before quoting) |
 | gld-kiln | 112 | 300 | 1074 | 4143 | >128, >512 | positional binary — no field names |
+| nanopb | 105 | 317 | 1187 | 4640 | >128, >512 | Protocol Buffers — nanopb (read the C page before quoting) |
+| protobuf-wire | 105 | 317 | 1187 | 4640 | >128, >512 | Protocol Buffers — in-tree wire helper |
 | mpack | 129 | 343 | 1213 | 4666 | >128, >512 | MessagePack |
 | tinycbor | 129 | 342 | 1212 | 4666 | >128, >512 | CBOR — Intel tinycbor |
-| yyjson | 226 | 661 | 2418 | 9371 | >128, >512 | JSON — fast writer fast named JSON |
 | qcbor | 129 | 342 | 1212 | 4666 | >128, >512 | CBOR — small-device writer |
+| yyjson | 226 | 661 | 2418 | 9371 | >128, >512 | JSON — fast writer fast named JSON |
 | zcbor | 132 | 344 | 1214 | 4667 | >128, >512 | CBOR — structured (zcbor) |
 | cJSON | 226 | 667 | 2448 | 9482 | >128, >512 | JSON — common C library |
 
@@ -93,157 +93,157 @@ Write + read middle values in microseconds. Lower is better **inside that langua
 
 ### rust
 
-**8 numbers** — not clearly slower: `gld-kiln`. Small gap: `postcard`.
+**8 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.83 | 107 | fastest |
-| postcard | 0.99 | 91 | close |
-| prost | 1.02 | 94 | slower |
-| rmp-serde | 1.83 | 135 | slower |
-| ciborium | 2.62 | 135 | slower |
-| serde_json | 2.78 | 234 | slower |
-| sonic-rs | 3.04 | 234 | slower |
+| gld-kiln | 0.66 | 107 | fastest |
+| postcard | 0.79 | 91 | slower |
+| prost | 0.88 | 94 | slower |
+| rmp-serde | 1.43 | 135 | slower |
+| ciborium | 2.40 | 135 | slower |
+| sonic-rs | 2.56 | 234 | slower |
+| serde_json | 2.56 | 234 | slower |
 
 **32 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.75 | 302 | fastest |
-| postcard | 0.95 | 286 | slower |
-| prost | 1.14 | 290 | slower |
-| rmp-serde | 1.93 | 356 | slower |
-| ciborium | 3.02 | 355 | slower |
-| sonic-rs | 4.01 | 672 | slower |
-| serde_json | 4.02 | 672 | slower |
+| gld-kiln | 0.65 | 302 | fastest |
+| postcard | 0.88 | 286 | slower |
+| prost | 1.15 | 290 | slower |
+| rmp-serde | 1.68 | 356 | slower |
+| ciborium | 2.99 | 355 | slower |
+| sonic-rs | 3.79 | 672 | slower |
+| serde_json | 3.85 | 672 | slower |
 
 **128 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.85 | 1066 | fastest |
-| postcard | 1.23 | 1051 | slower |
-| prost | 1.59 | 1054 | slower |
-| rmp-serde | 2.40 | 1216 | slower |
-| ciborium | 4.69 | 1215 | slower |
-| serde_json | 9.16 | 2420 | slower |
-| sonic-rs | 9.37 | 2420 | slower |
+| gld-kiln | 0.70 | 1066 | fastest |
+| postcard | 1.16 | 1051 | slower |
+| prost | 1.68 | 1054 | slower |
+| rmp-serde | 2.20 | 1216 | slower |
+| ciborium | 4.63 | 1215 | slower |
+| serde_json | 8.79 | 2420 | slower |
+| sonic-rs | 9.11 | 2420 | slower |
 
 **512 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 1.11 | 4143 | fastest |
-| postcard | 2.16 | 4128 | slower |
-| prost | 2.92 | 4131 | slower |
-| rmp-serde | 4.40 | 4677 | slower |
-| ciborium | 12.1 | 4677 | slower |
-| serde_json | 28.5 | 9415 | slower |
-| sonic-rs | 29.3 | 9415 | slower |
+| gld-kiln | 0.94 | 4143 | fastest |
+| postcard | 2.05 | 4128 | slower |
+| prost | 2.83 | 4131 | slower |
+| rmp-serde | 3.93 | 4677 | slower |
+| ciborium | 11.6 | 4677 | slower |
+| serde_json | 26.9 | 9415 | slower |
+| sonic-rs | 27.9 | 9415 | slower |
 
 ### c
 
-**8 numbers** — not clearly slower: `protobuf-wire`. Small gap: —.
+**8 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf-wire | 0.49 | 105 | fastest |
-| nanopb | 0.55 | 105 | slower |
-| gld-kiln | 1.17 | 112 | slower |
-| mpack | 1.61 | 129 | slower |
-| tinycbor | 2.34 | 129 | slower |
-| yyjson | 2.78 | 226 | slower |
-| qcbor | 2.85 | 129 | slower |
-| zcbor | 3.56 | 132 | slower |
-| cJSON | 13.2 | 226 | slower |
+| gld-kiln | 0.38 | 112 | fastest |
+| nanopb | 0.46 | 105 | slower |
+| protobuf-wire | 0.49 | 105 | slower |
+| mpack | 1.45 | 129 | slower |
+| tinycbor | 2.07 | 129 | slower |
+| qcbor | 2.52 | 129 | slower |
+| yyjson | 2.53 | 226 | slower |
+| zcbor | 2.94 | 132 | slower |
+| cJSON | 11.3 | 226 | slower |
 
-**32 numbers** — not clearly slower: `protobuf-wire`. Small gap: —.
-
-| Library | Write + read (µs) | Size (bytes) | Group |
-|---------|-------------------|--------------|-------|
-| protobuf-wire | 0.56 | 317 | fastest |
-| nanopb | 0.64 | 317 | slower |
-| gld-kiln | 1.18 | 300 | slower |
-| mpack | 1.97 | 343 | slower |
-| yyjson | 4.46 | 661 | slower |
-| tinycbor | 8.16 | 342 | slower |
-| qcbor | 9.02 | 342 | slower |
-| zcbor | 10.0 | 344 | slower |
-| cJSON | 35.6 | 667 | slower |
-
-**128 numbers** — not clearly slower: `protobuf-wire`. Small gap: —.
+**32 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf-wire | 0.88 | 1187 | fastest |
-| nanopb | 0.96 | 1187 | slower |
-| gld-kiln | 1.41 | 1074 | slower |
-| mpack | 3.12 | 1213 | slower |
-| yyjson | 10.4 | 2418 | slower |
-| tinycbor | 90.2 | 1212 | slower |
-| qcbor | 91.9 | 1212 | slower |
-| zcbor | 102 | 1214 | slower |
-| cJSON | 135 | 2448 | slower |
+| gld-kiln | 0.40 | 300 | fastest |
+| protobuf-wire | 0.58 | 317 | slower |
+| nanopb | 0.58 | 317 | slower |
+| mpack | 1.92 | 343 | slower |
+| yyjson | 4.25 | 661 | slower |
+| tinycbor | 7.25 | 342 | slower |
+| qcbor | 7.98 | 342 | slower |
+| zcbor | 8.60 | 344 | slower |
+| cJSON | 32.6 | 667 | slower |
 
-**512 numbers** — not clearly slower: `protobuf-wire`, `nanopb`. Small gap: —.
+**128 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf-wire | 2.34 | 4640 | fastest |
-| nanopb | 2.38 | 4640 | similar |
-| gld-kiln | 3.48 | 4143 | slower |
-| mpack | 8.63 | 4666 | slower |
-| yyjson | 35.8 | 9371 | slower |
-| cJSON | 641 | 9482 | slower |
-| tinycbor | 1422 | 4666 | slower |
-| qcbor | 1423 | 4666 | slower |
-| zcbor | 1558 | 4667 | slower |
+| gld-kiln | 0.52 | 1074 | fastest |
+| nanopb | 0.86 | 1187 | slower |
+| protobuf-wire | 0.86 | 1187 | slower |
+| mpack | 2.93 | 1213 | slower |
+| yyjson | 9.65 | 2418 | slower |
+| tinycbor | 76.9 | 1212 | slower |
+| qcbor | 79.1 | 1212 | slower |
+| zcbor | 83.7 | 1214 | slower |
+| cJSON | 118 | 2448 | slower |
+
+**512 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
+
+| Library | Write + read (µs) | Size (bytes) | Group |
+|---------|-------------------|--------------|-------|
+| gld-kiln | 0.84 | 4143 | fastest |
+| protobuf-wire | 1.85 | 4640 | slower |
+| nanopb | 2.09 | 4640 | slower |
+| mpack | 7.36 | 4666 | slower |
+| yyjson | 30.7 | 9371 | slower |
+| cJSON | 559 | 9482 | slower |
+| tinycbor | 1186 | 4666 | slower |
+| qcbor | 1188 | 4666 | slower |
+| zcbor | 1246 | 4667 | slower |
 
 ### kotlin
 
-**8 numbers** — not clearly slower: `moshi-codegen`. Small gap: `protobuf`.
+**8 numbers** — not clearly slower: `moshi-codegen`, `protobuf`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| moshi-codegen | 47.4 | 220 | fastest |
-| protobuf | 57.8 | 94 | close |
-| kotlinx-cbor | 78.7 | 127 | slower |
-| kotlinx-json | 116 | 220 | slower |
-| jackson-cbor | 141 | 125 | slower |
-| msgpack | 155 | 124 | slower |
+| moshi-codegen | 48.7 | 220 | fastest |
+| protobuf | 59.0 | 94 | similar |
+| kotlinx-cbor | 86.1 | 127 | slower |
+| kotlinx-json | 115 | 220 | slower |
+| jackson-cbor | 129 | 125 | slower |
+| msgpack | 145 | 124 | slower |
 
 **32 numbers** — not clearly slower: `protobuf`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf | 35.4 | 291 | fastest |
-| moshi-codegen | 46.0 | 663 | slower |
-| kotlinx-cbor | 51.7 | 347 | slower |
-| jackson-cbor | 87.3 | 346 | slower |
-| kotlinx-json | 89.5 | 663 | slower |
-| msgpack | 95.6 | 346 | slower |
+| protobuf | 37.0 | 291 | fastest |
+| moshi-codegen | 49.5 | 663 | slower |
+| kotlinx-cbor | 61.9 | 347 | slower |
+| jackson-cbor | 91.5 | 346 | slower |
+| kotlinx-json | 100 | 663 | slower |
+| msgpack | 103 | 346 | slower |
 
 **128 numbers** — not clearly slower: `protobuf`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf | 26.6 | 1061 | fastest |
-| kotlinx-cbor | 37.1 | 1213 | slower |
-| msgpack | 56.6 | 1212 | slower |
-| jackson-cbor | 57.8 | 1212 | slower |
-| moshi-codegen | 61.6 | 2407 | slower |
-| kotlinx-json | 92.2 | 2407 | slower |
+| protobuf | 26.8 | 1061 | fastest |
+| kotlinx-cbor | 36.3 | 1213 | slower |
+| jackson-cbor | 57.7 | 1212 | slower |
+| moshi-codegen | 59.1 | 2407 | slower |
+| msgpack | 60.2 | 1212 | slower |
+| kotlinx-json | 88.8 | 2407 | slower |
 
 **512 numbers** — not clearly slower: `protobuf`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf | 29.7 | 4128 | fastest |
-| kotlinx-cbor | 59.1 | 4664 | slower |
-| jackson-cbor | 67.8 | 4664 | slower |
-| msgpack | 69.2 | 4663 | slower |
-| kotlinx-json | 185 | 9363 | slower |
-| moshi-codegen | 187 | 9363 | slower |
+| protobuf | 30.6 | 4128 | fastest |
+| kotlinx-cbor | 61.6 | 4664 | slower |
+| jackson-cbor | 75.5 | 4664 | slower |
+| msgpack | 85.3 | 4663 | slower |
+| moshi-codegen | 180 | 9363 | slower |
+| kotlinx-json | 183 | 9363 | slower |
 
 ### php
 
@@ -251,37 +251,37 @@ Write + read middle values in microseconds. Lower is better **inside that langua
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| json | 8.31 | 217 | fastest |
-| rybakit-msgpack | 11.2 | 121 | slower |
-| cbor | 55.6 | 121 | slower |
-| protobuf | 68.4 | 91 | slower |
+| json | 7.74 | 217 | fastest |
+| rybakit-msgpack | 10.9 | 121 | slower |
+| cbor | 54.5 | 121 | slower |
+| protobuf | 65.7 | 91 | slower |
 
 **32 numbers** — not clearly slower: `rybakit-msgpack`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| rybakit-msgpack | 20.5 | 339 | fastest |
-| json | 24.9 | 654 | slower |
-| cbor | 101 | 338 | slower |
-| protobuf | 115 | 284 | slower |
+| rybakit-msgpack | 19.2 | 339 | fastest |
+| json | 22.9 | 654 | slower |
+| cbor | 94.7 | 338 | slower |
+| protobuf | 107 | 284 | slower |
 
 **128 numbers** — not clearly slower: `rybakit-msgpack`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| rybakit-msgpack | 53.3 | 1203 | fastest |
-| json | 87.9 | 2406 | slower |
-| cbor | 270 | 1202 | slower |
-| protobuf | 291 | 1052 | slower |
+| rybakit-msgpack | 53.2 | 1203 | fastest |
+| json | 83.8 | 2406 | slower |
+| cbor | 264 | 1202 | slower |
+| protobuf | 284 | 1052 | slower |
 
 **512 numbers** — not clearly slower: `rybakit-msgpack`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| rybakit-msgpack | 185 | 4659 | fastest |
-| json | 338 | 9380 | slower |
-| cbor | 948 | 4659 | slower |
-| protobuf | 1006 | 4124 | slower |
+| rybakit-msgpack | 174 | 4659 | fastest |
+| json | 323 | 9380 | slower |
+| cbor | 912 | 4659 | slower |
+| protobuf | 947 | 4124 | slower |
 
 ### zig
 

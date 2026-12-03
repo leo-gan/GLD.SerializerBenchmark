@@ -1,7 +1,7 @@
-# Experiment 3 results — cpp
+# Experiment 11 results — cpp
 
-**Date:** 2026-09-04
-**Raw file:** `experiments/03-memory-vs-stream/cpp/logs/cpp/2026-09-04-111847.csv`
+**Date:** 2026-12-03
+**Raw file:** `experiments/03-memory-vs-stream/cpp/logs/cpp/2026-12-03-153123.csv`
 **Language:** cpp
 **Sample:** one flat record (`message`), 1 record per write
 **Cleaning:** first trial dropped; default stall filter (same as the project)
@@ -12,19 +12,10 @@ Times are middle values in microseconds (µs). Lower time is better **inside thi
 
 | Library | Version | Write (µs) | Read (µs) | Write + read (µs) | Size (bytes) | Size after gzip (bytes) | Role | Group | Same information? | Trials kept |
 |---------|---------|------------|-----------|-------------------|--------------|-------------------------|------|-------|-------------------|-------------|
-| protobuf-wire | wire-v2 | 5.39 | 2.44 | 8.22 | 164 | 182 | Protocol Buffers — wire helper | fastest | yes | 97 |
-| msgpack | msgpack-cxx | 3.68 | 6.02 | 9.84 | 332 | 228 | MessagePack | slower | yes | 96 |
-| simdjson | 3.10.1 | 7.26 | 17.2 | 24.7 | 458 | 238 | JSON — fast read | slower | yes | 95 |
-| nlohmann_json | 3.11.3 | 7.16 | 21.2 | 28.1 | 458 | 238 | JSON | slower | yes | 91 |
-
-## Stream call (side note)
-
-| Library | N | Write (µs) | Read (µs) | Write + read (µs) | How the stream path works |
-|---------|---|------------|-----------|-------------------|---------------------------|
-| protobuf-wire | 1 | 3.88 | 2.00 | 5.93 | copied |
-| msgpack | 1 | 2.26 | 4.55 | 6.84 | real |
-| simdjson | 1 | 5.28 | 12.1 | 17.5 | copied |
-| nlohmann_json | 1 | 6.83 | 18.0 | 24.9 | real |
+| protobuf-wire | wire-v2 | 2.06 | 1.05 | 3.08 | 164 | 182 | Protocol Buffers — wire helper | fastest | yes | 94 |
+| msgpack | msgpack-cxx | 1.48 | 2.02 | 3.51 | 332 | 228 | MessagePack | slower | yes | 90 |
+| simdjson | 3.13.0 | 2.70 | 6.81 | 9.53 | 458 | 238 | JSON — fast read | slower | yes | 93 |
+| nlohmann_json | 3.12.0 | 2.86 | 9.76 | 12.6 | 458 | 238 | JSON | slower | yes | 92 |
 
 ## Libraries that belong in the conversation
 

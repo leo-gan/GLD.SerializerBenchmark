@@ -8,7 +8,7 @@ module ser_msgpack
   public :: mp_name, mp_version, mp_write, mp_read
 
   character(len=*), parameter :: mp_name = "fortran-messagepack"
-  character(len=*), parameter :: mp_version = "0.3.1"
+  character(len=*), parameter :: mp_version = "0.3.2"
 
 contains
 

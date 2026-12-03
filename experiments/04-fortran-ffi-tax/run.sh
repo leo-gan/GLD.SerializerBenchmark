@@ -42,7 +42,7 @@ run_c() {
       echo "[exp-04] c $name failed" >&2
       return 1
     fi
-    part="$(ls -1t "$one"/*.csv 2>/dev/null | head -n1 || true)"
+    part="$(ls -1t "$one"/*.csv 2>/dev/null | grep -v '\.errors\.csv$' | head -n1 || true)"
     if [[ -z "$part" ]]; then
       echo "[exp-04] c $name: no CSV" >&2
       return 1

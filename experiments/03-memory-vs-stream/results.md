@@ -1,7 +1,7 @@
 # Does writing to a file change the ranking?
 
 **Question:** When we write as if to a file, which libraries really write as they go, and does the ranking change?
-**Date:** 2026-11-12
+**Date:** 2026-12-03
 **Sample:** `document`, 1 record(s) per write · [`sample.json`](sample.json)
 **Settings:** [`experiment.yaml`](experiment.yaml)
 **Machine-readable file:** [`results.json`](results.json)
@@ -16,7 +16,7 @@ We do not name a single winner. This sample is one small flat record. A differen
 |----------|--------|--------------------|-----------|-----------------|------------|
 | go | ok | `goccy/go-json`, `protobuf` | — | `goccy/go-json`, `protobuf` | [go/results.md](go/results.md) |
 | java | ok | `jsoniter` | — | `jsoniter`, `protobuf` | [java/results.md](java/results.md) |
-| kotlin | ok | `moshi-codegen` | `protobuf` | `moshi-codegen`, `protobuf` | [kotlin/results.md](kotlin/results.md) |
+| kotlin | ok | `moshi-codegen` | — | `moshi-codegen`, `protobuf` | [kotlin/results.md](kotlin/results.md) |
 | php | ok | `json` | — | `json`, `rybakit-msgpack`, `protobuf` | [php/results.md](php/results.md) |
 | cpp | ok | `protobuf-wire` | — | `protobuf-wire` | [cpp/results.md](cpp/results.md) |
 | zig | ok | `flatbuffers` | `serde.msgpack` | `flatbuffers`, `serde.msgpack`, `protobuf` | [zig/results.md](zig/results.md) |
@@ -32,10 +32,10 @@ Every listed library (one-language, and libraries other languages can read). Tim
 
 | Library | Write + read (µs) | Size (bytes) | Role | Group |
 |---------|-------------------|--------------|------|-------|
-| goccy/go-json | 4.82 | 448 | JSON | fastest |
-| protobuf | 4.98 | 155 | Protocol Buffers | similar |
-| vmihailenco/msgpack | 7.51 | 405 | MessagePack | slower |
-| encoding/json | 9.29 | 448 | JSON — stdlib | slower |
+| goccy/go-json | 4.80 | 448 | JSON | fastest |
+| protobuf | 4.95 | 155 | Protocol Buffers | similar |
+| vmihailenco/msgpack | 7.63 | 405 | MessagePack | slower |
+| encoding/json | 9.84 | 448 | JSON — stdlib | slower |
 
 ### java
 
@@ -43,10 +43,10 @@ Every listed library (one-language, and libraries other languages can read). Tim
 
 | Library | Write + read (µs) | Size (bytes) | Role | Group |
 |---------|-------------------|--------------|------|-------|
-| jsoniter | 53.5 | 440 | JSON | fastest |
-| protobuf | 101 | 155 | Protocol Buffers | slower |
+| jsoniter | 58.1 | 440 | JSON | fastest |
 | jackson | 108 | 440 | JSON — common default | slower |
-| msgpack | 131 | 317 | MessagePack | slower |
+| protobuf | 112 | 155 | Protocol Buffers | slower |
+| msgpack | 160 | 317 | MessagePack | slower |
 
 ### kotlin
 
@@ -54,10 +54,10 @@ Every listed library (one-language, and libraries other languages can read). Tim
 
 | Library | Write + read (µs) | Size (bytes) | Role | Group |
 |---------|-------------------|--------------|------|-------|
-| moshi-codegen | 60.4 | 440 | JSON | fastest |
-| protobuf | 68.9 | 155 | Protocol Buffers | close |
-| jackson | 194 | 440 | JSON — common default | slower |
-| msgpack | 199 | 317 | MessagePack | slower |
+| moshi-codegen | 53.9 | 440 | JSON | fastest |
+| protobuf | 85.8 | 155 | Protocol Buffers | slower |
+| jackson | 203 | 440 | JSON — common default | slower |
+| msgpack | 236 | 317 | MessagePack | slower |
 
 ### php
 
@@ -65,9 +65,9 @@ Every listed library (one-language, and libraries other languages can read). Tim
 
 | Library | Write + read (µs) | Size (bytes) | Role | Group |
 |---------|-------------------|--------------|------|-------|
-| json | 6.39 | 454 | JSON | fastest |
-| rybakit-msgpack | 22.4 | 335 | MessagePack | slower |
-| protobuf | 205 | 160 | Protocol Buffers | slower |
+| json | 6.24 | 454 | JSON | fastest |
+| rybakit-msgpack | 22.3 | 335 | MessagePack | slower |
+| protobuf | 204 | 160 | Protocol Buffers | slower |
 
 ### cpp
 
@@ -75,10 +75,10 @@ Every listed library (one-language, and libraries other languages can read). Tim
 
 | Library | Write + read (µs) | Size (bytes) | Role | Group |
 |---------|-------------------|--------------|------|-------|
-| protobuf-wire | 8.22 | 164 | Protocol Buffers — wire helper | fastest |
-| msgpack | 9.84 | 332 | MessagePack | slower |
-| simdjson | 24.7 | 458 | JSON — fast read | slower |
-| nlohmann_json | 28.1 | 458 | JSON | slower |
+| protobuf-wire | 3.08 | 164 | Protocol Buffers — wire helper | fastest |
+| msgpack | 3.51 | 332 | MessagePack | slower |
+| simdjson | 9.53 | 458 | JSON — fast read | slower |
+| nlohmann_json | 12.6 | 458 | JSON | slower |
 
 ### zig
 

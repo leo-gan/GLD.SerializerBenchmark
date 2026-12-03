@@ -7,7 +7,7 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath("org.apache.avro:avro-compiler:1.12.1")
+        classpath("org.apache.avro:avro-compiler:1.12.2")
     }
 }
 
@@ -26,19 +26,19 @@ version = "1.0.0-SNAPSHOT"
 
 val kotlinVersion = "2.3.20"
 val kotlinxSerialization = "1.12.0"
-val jackson = "2.22.4"
+val jackson = "2.23.0"
 val protobuf = "4.36.2"
 val avro = "1.12.2"
 val moshi = "1.15.2"
 val kryo = "5.7.1"
-val fory = "1.7.7"
+val fory = "1.7.8"
 val protostuff = "1.8.0"
 val gson = "2.15.0"
-val avro4k = "2.9.0"
+val avro4k = "2.13.0"
 val kbson = "0.5.0"
 val obor = "2.1.3"
 val tomlkt = "0.5.0"
-val ionJava = "1.12.1"
+val ionJava = "1.12.2"
 val thrift = "0.21.0"
 val kaml = "0.72.0"
 val ktoon = "6.0.0"
@@ -46,11 +46,11 @@ val msgpack = "0.9.12"
 val flatbuffers = "24.3.25"
 val capnproto = "0.1.16"
 val arrow = "19.0.0"
-val parquet = "1.18.1"
+val parquet = "1.18.2"
 val orc = "2.3.1"
 val orcFormat = "1.1.1"
 val sbeToolVersion = "1.40.2"
-val agrona = "2.7.0"
+val agrona = "2.7.2"
 val junit = "5.11.4"
 
 java {
@@ -129,7 +129,7 @@ dependencies {
         exclude(group = "org.jetbrains.kotlinx")
         exclude(group = "org.jetbrains.kotlin")
     }
-    implementation("org.mongodb:bson:5.5.1")
+    implementation("org.mongodb:bson:5.16.0")
     implementation("net.orandja.obor:obor:$obor")
     implementation("net.peanuuutz.tomlkt:tomlkt:$tomlkt")
     implementation("com.amazon.ion:ion-java:$ionJava")

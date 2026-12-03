@@ -13,12 +13,13 @@ Fetched by CMake `FetchContent` into `cpp/third_party/` (gitignored except this 
 | msgpack-c (cpp) | cpp-6.1.1 | MessagePack C++ API |
 | cereal | v1.3.2 | C++ binary archives |
 | bitsery | v5.2.5 | Binary schema codec |
-| zpp_bits | v4.7.6 | Ultra-fast binary |
+| zpp_bits | v4.7.7 | Ultra-fast binary |
+| fory | v1.7.8 | Apache Fory C++ (`SOURCE_SUBDIR cpp`) |
 | YAS | 7.1.0 | Ultra-fast binary archives |
 | Cista++ | v0.15 | Offset / zero-copy oriented binary |
 | jsoncons | v0.177.0 | CBOR / BSON / MessagePack |
 | flatbuffers | v24.3.25 | FlatBuffers + FlexBuffers |
-| gld-kiln-cpp | 0.2.0 | Positional Kiln wire (`gld-kiln`) |
+| gld-kiln-cpp | 0.2.1 | Positional Kiln wire (`gld-kiln`) |
 | gld-kiln-asm | 0.2.0 | Pure x86-64 Assembly Kiln v2 C-ABI (`gld-kiln-asm`, built via `scripts/build-kiln-asm-bench.sh` into `build/kiln-asm/libkiln_asm_bench.a`) |
 
 Official Protobuf C++ (local sysroot, not FetchContent):
