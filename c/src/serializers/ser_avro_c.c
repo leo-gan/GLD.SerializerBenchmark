@@ -85,7 +85,7 @@ static int de(const uint8_t *buf, size_t len, test_fixture_t *out, test_data_kin
 }
 
 void bench_register_avro_c(serializer_t *o, int *c) {
-    BENCH_ADD(o, c, "avro-c", "1.11.3", "schema", prep, ser, de, fidelity_fx);
+    BENCH_ADD(o, c, "avro-c", "1.12.2", "schema", prep, ser, de, fidelity_fx);
 }
 
 /* gld-ffi-export */

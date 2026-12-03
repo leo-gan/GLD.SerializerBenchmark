@@ -146,13 +146,13 @@ void gld_ffi_version(const char *name, char *dst, int cap) {
     if (strcmp(name, "tinycbor") == 0) v = "0.6.1";
 #endif
 #ifdef HAS_NANOPB
-    if (strcmp(name, "nanopb") == 0) v = "0.4.9.2";
+    if (strcmp(name, "nanopb") == 0) v = "0.4.93";
 #endif
 #ifdef HAS_AVRO_C
-    if (strcmp(name, "avro-c") == 0) v = "1.11.3";
+    if (strcmp(name, "avro-c") == 0) v = "1.12.2";
 #endif
 #ifdef HAS_LIBYAML
-    if (strcmp(name, "libyaml") == 0) v = "0.2.5";
+    if (strcmp(name, "libyaml") == 0) v = "0.2.7";
 #endif
 #ifdef HAS_LIBBSON
     if (strcmp(name, "libbson") == 0) v = BSON_VERSION_S;

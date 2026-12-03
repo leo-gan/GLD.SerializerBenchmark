@@ -14,12 +14,12 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 |----------|---------|--------|----------|---------|---------|------------|------------|
 | python | — | msgspec-msgpack | msgspec-msgpack | — | msgspec-msgpack | no | [python/results.md](python/results.md) |
 | go | — | gld-kiln | gld-kiln | — | gld-kiln | no | [go/results.md](go/results.md) |
-| java | — | jsoniter | gld-kiln | — | jsoniter | no | [java/results.md](java/results.md) |
+| java | — | gld-kiln | gld-kiln | — | gld-kiln | no | [java/results.md](java/results.md) |
 | kotlin | — | protobuf | protobuf | — | moshi-codegen | no | [kotlin/results.md](kotlin/results.md) |
 | php | — | json | rybakit-msgpack | — | json | no | [php/results.md](php/results.md) |
-| javascript | — | JSON.stringify | msgpackr | — | JSON.stringify | no | [javascript/results.md](javascript/results.md) |
+| javascript | — | JSON.stringify | gld-kiln | — | JSON.stringify | no | [javascript/results.md](javascript/results.md) |
 | rust | — | gld-kiln | gld-kiln | — | gld-kiln | no | [rust/results.md](rust/results.md) |
-| c | — | protobuf-wire | protobuf-wire | — | protobuf-wire | no | [c/results.md](c/results.md) |
+| c | — | gld-kiln | gld-kiln | — | protobuf-wire | no | [c/results.md](c/results.md) |
 | cpp | — | gld-kiln | gld-kiln | — | gld-kiln | no | [cpp/results.md](cpp/results.md) |
 | csharp | — | gld-kiln | gld-kiln | — | gld-kiln | no | [csharp/results.md](csharp/results.md) |
 | swift | — | gld-kiln | gld-kiln | — | gld-kiln | no | [swift/results.md](swift/results.md) |
@@ -37,9 +37,9 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 | go | B (flat) | gld-kiln | — | no |
 | go | C (sensor) | gld-kiln | — | no |
 | go | E (words) | gld-kiln | — | no |
-| java | B (flat) | jsoniter | — | no |
+| java | B (flat) | gld-kiln | — | no |
 | java | C (sensor) | gld-kiln | — | no |
-| java | E (words) | jsoniter | — | no |
+| java | E (words) | gld-kiln | — | no |
 | kotlin | B (flat) | protobuf | — | no |
 | kotlin | C (sensor) | protobuf | — | no |
 | kotlin | E (words) | moshi-codegen | — | no |
@@ -47,13 +47,13 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 | php | C (sensor) | rybakit-msgpack | — | no |
 | php | E (words) | json | — | no |
 | javascript | B (flat) | JSON.stringify | — | no |
-| javascript | C (sensor) | msgpackr | — | no |
+| javascript | C (sensor) | gld-kiln | — | no |
 | javascript | E (words) | JSON.stringify | — | no |
 | rust | B (flat) | gld-kiln | — | no |
 | rust | C (sensor) | gld-kiln | — | no |
 | rust | E (words) | gld-kiln | — | no |
-| c | B (flat) | protobuf-wire | — | no |
-| c | C (sensor) | protobuf-wire | — | no |
+| c | B (flat) | gld-kiln | — | no |
+| c | C (sensor) | gld-kiln | — | no |
 | c | E (words) | protobuf-wire | — | no |
 | cpp | B (flat) | gld-kiln | — | no |
 | cpp | C (sensor) | gld-kiln | — | no |
@@ -101,31 +101,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| msgspec-msgpack | 2.35 | 52 | fastest |
-| orjson | 3.64 | 168 | slower |
-| protobuf | 5.20 | 50 | slower |
-| gld-kiln | 5.89 | 57 | slower |
-| json | 16.7 | 168 | slower |
+| msgspec-msgpack | 2.55 | 52 | fastest |
+| orjson | 3.69 | 168 | slower |
+| protobuf | 5.44 | 50 | slower |
+| gld-kiln | 6.30 | 57 | slower |
+| json | 17.3 | 168 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| msgspec-msgpack | 4.46 | 339 | fastest |
-| orjson | 5.03 | 410 | close |
-| protobuf | 7.61 | 367 | slower |
-| gld-kiln | 13.8 | 435 | slower |
-| json | 20.1 | 410 | slower |
+| msgspec-msgpack | 4.32 | 339 | fastest |
+| orjson | 5.08 | 410 | slower |
+| protobuf | 7.24 | 367 | slower |
+| gld-kiln | 14.0 | 435 | slower |
+| json | 19.3 | 410 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| msgspec-msgpack | 6.71 | 1190 | fastest |
-| protobuf | 9.65 | 1061 | slower |
-| orjson | 10.6 | 2407 | slower |
-| gld-kiln | 11.5 | 1073 | slower |
-| json | 84.6 | 2407 | slower |
+| msgspec-msgpack | 7.75 | 1190 | fastest |
+| orjson | 11.2 | 2407 | slower |
+| protobuf | 11.9 | 1061 | slower |
+| gld-kiln | 12.6 | 1073 | slower |
+| json | 90.2 | 2407 | slower |
 
 ### go
 
@@ -133,31 +133,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 1.56 | 57 | fastest |
-| protobuf | 2.16 | 50 | slower |
-| goccy/go-json | 2.81 | 168 | slower |
-| vmihailenco/msgpack | 3.51 | 128 | slower |
-| encoding/json | 4.32 | 168 | slower |
+| gld-kiln | 0.63 | 57 | fastest |
+| protobuf | 2.28 | 50 | slower |
+| goccy/go-json | 2.90 | 168 | slower |
+| vmihailenco/msgpack | 3.43 | 128 | slower |
+| encoding/json | 4.46 | 168 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 2.98 | 436 | fastest |
-| goccy/go-json | 3.73 | 411 | slower |
-| vmihailenco/msgpack | 4.01 | 346 | slower |
-| protobuf | 4.03 | 368 | slower |
-| encoding/json | 6.14 | 411 | slower |
+| gld-kiln | 1.25 | 436 | fastest |
+| goccy/go-json | 3.20 | 411 | slower |
+| vmihailenco/msgpack | 3.43 | 346 | slower |
+| protobuf | 3.48 | 368 | slower |
+| encoding/json | 5.20 | 411 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 2.44 | 1073 | fastest |
-| protobuf | 3.10 | 1061 | slower |
+| gld-kiln | 1.11 | 1073 | fastest |
+| protobuf | 3.20 | 1061 | slower |
 | vmihailenco/msgpack | 10.6 | 1212 | slower |
-| goccy/go-json | 21.3 | 2407 | slower |
-| encoding/json | 26.4 | 2407 | slower |
+| goccy/go-json | 22.1 | 2407 | slower |
+| encoding/json | 28.0 | 2407 | slower |
 
 ### java
 
@@ -165,31 +165,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| jsoniter | 23.5 | 150 | fastest |
-| gld-kiln | 25.8 | 57 | close |
-| protobuf | 30.2 | 50 | slower |
-| msgpack | 52.2 | 114 | slower |
-| jackson | 52.9 | 158 | slower |
+| gld-kiln | 14.0 | 57 | fastest |
+| jsoniter | 31.1 | 150 | slower |
+| protobuf | 37.2 | 50 | slower |
+| jackson | 61.5 | 158 | slower |
+| msgpack | 65.2 | 114 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| jsoniter | 31.2 | 411 | fastest |
-| gld-kiln | 44.4 | 436 | slower |
-| jackson | 58.3 | 411 | slower |
-| protobuf | 58.5 | 368 | slower |
-| msgpack | 73.8 | 346 | slower |
+| gld-kiln | 21.8 | 436 | fastest |
+| jsoniter | 41.1 | 411 | slower |
+| jackson | 69.8 | 411 | slower |
+| protobuf | 71.3 | 368 | slower |
+| msgpack | 95.0 | 346 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 50.0 | 1073 | fastest |
-| jsoniter | 68.5 | 1328 | slower |
-| protobuf | 105 | 1061 | slower |
-| msgpack | 116 | 1212 | slower |
-| jackson | 176 | 2407 | slower |
+| gld-kiln | 24.3 | 1073 | fastest |
+| jsoniter | 64.6 | 1328 | slower |
+| msgpack | 94.1 | 1212 | slower |
+| protobuf | 99.8 | 1061 | slower |
+| jackson | 157 | 2407 | slower |
 
 ### kotlin
 
@@ -197,28 +197,28 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf | 19.9 | 50 | fastest |
-| moshi-codegen | 22.9 | 158 | close |
-| msgpack | 80.5 | 114 | slower |
-| jackson | 83.6 | 158 | slower |
+| protobuf | 18.9 | 50 | fastest |
+| moshi-codegen | 21.0 | 158 | similar |
+| msgpack | 74.1 | 114 | slower |
+| jackson | 74.4 | 158 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| moshi-codegen | 41.4 | 411 | fastest |
-| protobuf | 46.1 | 368 | similar |
-| jackson | 111 | 411 | slower |
-| msgpack | 128 | 346 | slower |
+| moshi-codegen | 40.9 | 411 | fastest |
+| protobuf | 44.6 | 368 | similar |
+| jackson | 110 | 411 | slower |
+| msgpack | 119 | 346 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf | 73.5 | 1061 | fastest |
-| moshi-codegen | 96.9 | 2407 | slower |
-| msgpack | 135 | 1212 | slower |
-| jackson | 204 | 2407 | slower |
+| protobuf | 70.6 | 1061 | fastest |
+| moshi-codegen | 102 | 2407 | slower |
+| msgpack | 139 | 1212 | slower |
+| jackson | 214 | 2407 | slower |
 
 ### php
 
@@ -226,25 +226,25 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| json | 3.44 | 168 | fastest |
-| rybakit-msgpack | 9.60 | 126 | slower |
-| protobuf | 53.6 | 54 | slower |
+| json | 3.28 | 168 | fastest |
+| rybakit-msgpack | 9.84 | 126 | slower |
+| protobuf | 54.7 | 54 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| json | 3.87 | 326 | fastest |
-| rybakit-msgpack | 14.0 | 261 | slower |
-| protobuf | 126 | 283 | slower |
+| json | 3.71 | 326 | fastest |
+| rybakit-msgpack | 13.4 | 261 | slower |
+| protobuf | 125 | 283 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| rybakit-msgpack | 54.9 | 1203 | fastest |
-| json | 89.2 | 2406 | slower |
-| protobuf | 299 | 1052 | slower |
+| rybakit-msgpack | 53.1 | 1203 | fastest |
+| json | 88.2 | 2406 | slower |
+| protobuf | 294 | 1052 | slower |
 
 ### javascript
 
@@ -252,28 +252,28 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| JSON.stringify | 5.53 | 168 | fastest |
-| msgpackr | 14.3 | 126 | slower |
-| gld-kiln | 15.2 | 57 | slower |
-| protobuf-es | 17.2 | 50 | slower |
+| JSON.stringify | 6.17 | 168 | fastest |
+| gld-kiln | 6.19 | 57 | similar |
+| msgpackr | 16.0 | 126 | slower |
+| protobuf-es | 19.5 | 50 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| JSON.stringify | 7.48 | 411 | fastest |
-| msgpackr | 14.4 | 348 | slower |
-| protobuf-es | 23.4 | 368 | slower |
-| gld-kiln | 32.5 | 436 | slower |
+| JSON.stringify | 8.05 | 411 | fastest |
+| gld-kiln | 8.14 | 436 | close |
+| msgpackr | 13.5 | 348 | slower |
+| protobuf-es | 19.4 | 368 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| msgpackr | 18.2 | 1214 | fastest |
-| gld-kiln | 21.1 | 1073 | close |
-| JSON.stringify | 24.2 | 2407 | slower |
-| protobuf-es | 32.0 | 1061 | slower |
+| gld-kiln | 10.0 | 1073 | fastest |
+| msgpackr | 18.0 | 1214 | slower |
+| JSON.stringify | 24.1 | 2407 | slower |
+| protobuf-es | 30.7 | 1061 | slower |
 
 ### rust
 
@@ -281,31 +281,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.36 | 60 | fastest |
-| prost | 0.65 | 55 | slower |
-| rmp-serde | 1.66 | 136 | slower |
-| sonic-rs | 1.93 | 182 | slower |
-| serde_json | 2.21 | 182 | slower |
+| gld-kiln | 0.41 | 60 | fastest |
+| prost | 0.64 | 55 | slower |
+| rmp-serde | 1.56 | 136 | slower |
+| sonic-rs | 2.01 | 182 | slower |
+| serde_json | 2.08 | 182 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 1.24 | 403 | fastest |
-| rmp-serde | 2.75 | 322 | slower |
-| prost | 2.77 | 335 | slower |
-| sonic-rs | 2.87 | 390 | slower |
-| serde_json | 3.68 | 390 | slower |
+| gld-kiln | 1.30 | 403 | fastest |
+| rmp-serde | 2.64 | 322 | slower |
+| sonic-rs | 2.77 | 390 | slower |
+| prost | 2.82 | 335 | slower |
+| serde_json | 3.63 | 390 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.71 | 1066 | fastest |
-| prost | 1.58 | 1054 | slower |
+| gld-kiln | 0.70 | 1066 | fastest |
+| prost | 1.63 | 1054 | slower |
 | rmp-serde | 2.19 | 1216 | slower |
-| serde_json | 8.89 | 2420 | slower |
-| sonic-rs | 8.98 | 2420 | slower |
+| serde_json | 9.03 | 2420 | slower |
+| sonic-rs | 9.19 | 2420 | slower |
 
 ### c
 
@@ -313,31 +313,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf-wire | 0.51 | 56 | fastest |
-| gld-kiln | 0.98 | 61 | slower |
-| mpack | 1.50 | 128 | slower |
-| yyjson | 2.44 | 171 | slower |
-| cJSON | 5.95 | 172 | slower |
+| gld-kiln | 0.33 | 61 | fastest |
+| protobuf-wire | 0.58 | 56 | slower |
+| mpack | 1.74 | 128 | slower |
+| yyjson | 2.57 | 171 | slower |
+| cJSON | 6.13 | 172 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf-wire | 0.91 | 356 | fastest |
-| gld-kiln | 2.00 | 424 | slower |
-| mpack | 2.15 | 334 | slower |
-| yyjson | 4.04 | 399 | slower |
-| cJSON | 9.34 | 399 | slower |
+| protobuf-wire | 0.88 | 356 | fastest |
+| gld-kiln | 1.14 | 424 | slower |
+| mpack | 2.06 | 334 | slower |
+| yyjson | 3.83 | 399 | slower |
+| cJSON | 8.69 | 399 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| protobuf-wire | 0.92 | 1181 | fastest |
-| gld-kiln | 1.60 | 1068 | slower |
-| mpack | 3.30 | 1207 | slower |
-| yyjson | 11.2 | 2409 | slower |
-| cJSON | 141 | 2446 | slower |
+| gld-kiln | 0.48 | 1068 | fastest |
+| protobuf-wire | 0.89 | 1181 | slower |
+| mpack | 2.99 | 1207 | slower |
+| yyjson | 9.99 | 2409 | slower |
+| cJSON | 126 | 2446 | slower |
 
 ### cpp
 
@@ -345,31 +345,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.68 | 57 | fastest |
-| protobuf-wire | 1.15 | 50 | slower |
-| msgpack | 2.38 | 124 | slower |
-| simdjson | 4.92 | 168 | slower |
-| nlohmann_json | 6.49 | 168 | slower |
+| gld-kiln | 0.60 | 57 | fastest |
+| protobuf-wire | 1.14 | 50 | slower |
+| msgpack | 2.23 | 124 | slower |
+| simdjson | 4.57 | 168 | slower |
+| nlohmann_json | 6.36 | 168 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 1.79 | 435 | fastest |
-| protobuf-wire | 2.08 | 367 | slower |
-| msgpack | 2.40 | 345 | slower |
-| simdjson | 6.74 | 410 | slower |
-| nlohmann_json | 8.30 | 410 | slower |
+| gld-kiln | 1.46 | 435 | fastest |
+| protobuf-wire | 1.92 | 367 | slower |
+| msgpack | 2.27 | 345 | slower |
+| simdjson | 6.29 | 410 | slower |
+| nlohmann_json | 7.98 | 410 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 1.44 | 1067 | fastest |
-| msgpack | 5.42 | 1206 | slower |
-| protobuf-wire | 6.02 | 1180 | slower |
-| simdjson | 21.1 | 2400 | slower |
-| nlohmann_json | 41.2 | 2400 | slower |
+| gld-kiln | 1.45 | 1067 | fastest |
+| msgpack | 5.19 | 1206 | slower |
+| protobuf-wire | 5.97 | 1180 | slower |
+| simdjson | 20.9 | 2400 | slower |
+| nlohmann_json | 39.8 | 2400 | slower |
 
 ### csharp
 
@@ -377,28 +377,28 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 9.39 | 57 | fastest |
-| SpanJson | 12.7 | 157 | slower |
-| Google.Protobuf | 15.1 | 50 | slower |
-| System.Text.Json | 28.0 | 157 | slower |
+| gld-kiln | 5.19 | 57 | fastest |
+| SpanJson | 8.36 | 157 | slower |
+| Google.Protobuf | 9.06 | 50 | slower |
+| System.Text.Json | 14.1 | 157 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 12.9 | 435 | fastest |
-| Google.Protobuf | 15.6 | 367 | slower |
-| SpanJson | 21.4 | 410 | slower |
-| System.Text.Json | 35.1 | 410 | slower |
+| gld-kiln | 9.28 | 435 | fastest |
+| Google.Protobuf | 17.2 | 367 | slower |
+| SpanJson | 20.4 | 410 | slower |
+| System.Text.Json | 29.0 | 410 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 13.3 | 1073 | fastest |
-| Google.Protobuf | 19.1 | 1061 | slower |
-| SpanJson | 105 | 2407 | slower |
-| System.Text.Json | 117 | 2407 | slower |
+| gld-kiln | 7.66 | 1073 | fastest |
+| Google.Protobuf | 17.5 | 1061 | slower |
+| System.Text.Json | 97.7 | 2407 | slower |
+| SpanJson | 99.3 | 2407 | slower |
 
 ### swift
 
@@ -406,31 +406,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 2.02 | 57 | fastest |
-| SwiftProtobuf | 4.21 | 50 | slower |
-| IkigaJSON | 20.4 | 168 | slower |
-| Foundation.JSONEncoder | 21.0 | 168 | slower |
-| SwiftMsgpack | 26.0 | 124 | slower |
+| gld-kiln | 2.21 | 57 | fastest |
+| SwiftProtobuf | 4.54 | 50 | slower |
+| IkigaJSON | 21.8 | 168 | slower |
+| Foundation.JSONEncoder | 22.4 | 168 | slower |
+| SwiftMsgpack | 28.2 | 124 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 3.94 | 436 | fastest |
-| SwiftProtobuf | 5.70 | 368 | slower |
-| IkigaJSON | 32.9 | 411 | slower |
-| Foundation.JSONEncoder | 37.3 | 411 | slower |
-| SwiftMsgpack | 55.1 | 346 | slower |
+| gld-kiln | 4.09 | 436 | fastest |
+| SwiftProtobuf | 5.85 | 368 | slower |
+| IkigaJSON | 36.0 | 411 | slower |
+| Foundation.JSONEncoder | 39.6 | 411 | slower |
+| SwiftMsgpack | 59.4 | 346 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 4.15 | 1073 | fastest |
-| SwiftProtobuf | 9.00 | 1061 | slower |
-| IkigaJSON | 133 | 2407 | slower |
-| Foundation.JSONEncoder | 140 | 2407 | slower |
-| SwiftMsgpack | 175 | 1212 | slower |
+| gld-kiln | 4.19 | 1073 | fastest |
+| SwiftProtobuf | 8.52 | 1061 | slower |
+| IkigaJSON | 136 | 2407 | slower |
+| Foundation.JSONEncoder | 148 | 2407 | slower |
+| SwiftMsgpack | 182 | 1212 | slower |
 
 ### zig
 
@@ -520,28 +520,28 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| custom-binary | 1.04 | 44 | fastest |
-| toml-f | 21.2 | 169 | slower |
-| json-fortran | 26.8 | 172 | slower |
-| fortran-messagepack | 30.0 | 120 | slower |
+| custom-binary | 1.02 | 44 | fastest |
+| toml-f | 21.7 | 169 | slower |
+| json-fortran | 27.2 | 172 | slower |
+| fortran-messagepack | 30.2 | 120 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| custom-binary | 1.83 | 383 | fastest |
-| json-fortran | 30.8 | 430 | slower |
-| fortran-messagepack | 45.3 | 362 | slower |
-| toml-f | 49.9 | 462 | slower |
+| custom-binary | 1.93 | 383 | fastest |
+| json-fortran | 30.6 | 430 | slower |
+| fortran-messagepack | 45.9 | 362 | slower |
+| toml-f | 50.1 | 462 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| custom-binary | 2.09 | 1059 | fastest |
-| fortran-messagepack | 67.2 | 1209 | slower |
-| toml-f | 313 | 2758 | slower |
-| json-fortran | 324 | 3008 | slower |
+| custom-binary | 2.02 | 1059 | fastest |
+| fortran-messagepack | 66.2 | 1209 | slower |
+| toml-f | 306 | 2758 | slower |
+| json-fortran | 321 | 3008 | slower |
 
 ## What we saw
 

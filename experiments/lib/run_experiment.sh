@@ -89,7 +89,7 @@ run_one() {
       BENCHMARK_REPO_ROOT="$REPO" BENCHMARK_SEED="${BENCHMARK_SEED}" \
       bash "$script" full; then
     local csv
-    csv="$(ls -1t "$log_dir"/*.csv 2>/dev/null | head -n1 || true)"
+    csv="$(ls -1t "$log_dir"/*.csv 2>/dev/null | grep -v '\.errors\.csv$' | head -n1 || true)"
     if [[ -z "$csv" ]]; then
       echo "$EXP_TAG $lang: runner finished but no CSV" >&2
       return 1

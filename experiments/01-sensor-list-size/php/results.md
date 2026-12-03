@@ -1,7 +1,7 @@
 # Experiment 4 results — php
 
-**Date:** 2026-11-12
-**Raw file:** `experiments/01-sensor-list-size/php/logs/php/2026-11-12-163717.csv`
+**Date:** 2026-12-03
+**Raw file:** `experiments/01-sensor-list-size/php/logs/php/2026-12-03-152954.csv`
 **Language:** php
 **Sample:** one sensor record (`telemetry`), list lengths 8, 32, 128, 512
 **Cleaning:** first trial dropped; default stall filter (same as the project)
@@ -12,10 +12,10 @@ Times are middle values in microseconds (µs). Lower time is better **inside thi
 
 | Library | Version | Write (µs) | Read (µs) | Write + read (µs) | Size (bytes) | Size after gzip (bytes) | Role | Group | Same information? | Trials kept |
 |---------|---------|------------|-----------|-------------------|--------------|-------------------------|------|-------|-------------------|-------------|
-| json | 8.3.19 | 4.84 | 3.46 | 8.31 | 217 | 859 | JSON — stdlib | fastest | yes | 97 |
-| rybakit-msgpack | v0.9.2 | 5.27 | 5.87 | 11.2 | 121 | 758 | MessagePack | slower | yes | 79 |
-| cbor | 3.4.2 | 28.3 | 27.2 | 55.6 | 121 | 757 | CBOR | slower | yes | 84 |
-| protobuf | v4.33.6+php | 42.0 | 26.3 | 68.4 | 91 | 686 | Protocol Buffers | slower | yes | 78 |
+| json | 8.3.19 | 4.58 | 3.13 | 7.74 | 217 | 859 | JSON — stdlib | fastest | yes | 96 |
+| rybakit-msgpack | v0.9.2 | 4.99 | 5.85 | 10.9 | 121 | 758 | MessagePack | slower | yes | 87 |
+| cbor | 3.4.2 | 27.8 | 26.5 | 54.5 | 121 | 757 | CBOR | slower | yes | 87 |
+| protobuf | v4.33.6+php | 40.2 | 25.5 | 65.7 | 91 | 686 | Protocol Buffers | slower | yes | 86 |
 
 ## In memory — 32 numbers in the list
 
@@ -23,10 +23,10 @@ Times are middle values in microseconds (µs). Lower time is better **inside thi
 
 | Library | Version | Write (µs) | Read (µs) | Write + read (µs) | Size (bytes) | Size after gzip (bytes) | Role | Group | Same information? | Trials kept |
 |---------|---------|------------|-----------|-------------------|--------------|-------------------------|------|-------|-------------------|-------------|
-| rybakit-msgpack | v0.9.2 | 9.12 | 11.4 | 20.5 | 339 | 758 | MessagePack | fastest | yes | 87 |
-| json | 8.3.19 | 16.3 | 8.56 | 24.9 | 654 | 859 | JSON — stdlib | slower | yes | 93 |
-| cbor | 3.4.2 | 48.4 | 52.8 | 101 | 338 | 757 | CBOR | slower | yes | 86 |
-| protobuf | v4.33.6+php | 70.7 | 44.2 | 115 | 284 | 686 | Protocol Buffers | slower | yes | 77 |
+| rybakit-msgpack | v0.9.2 | 8.42 | 10.8 | 19.2 | 339 | 758 | MessagePack | fastest | yes | 80 |
+| json | 8.3.19 | 15.2 | 7.64 | 22.9 | 654 | 859 | JSON — stdlib | slower | yes | 91 |
+| cbor | 3.4.2 | 45.3 | 49.3 | 94.7 | 338 | 757 | CBOR | slower | yes | 78 |
+| protobuf | v4.33.6+php | 65.6 | 41.3 | 107 | 284 | 686 | Protocol Buffers | slower | yes | 82 |
 
 ## In memory — 128 numbers in the list
 
@@ -34,10 +34,10 @@ Times are middle values in microseconds (µs). Lower time is better **inside thi
 
 | Library | Version | Write (µs) | Read (µs) | Write + read (µs) | Size (bytes) | Size after gzip (bytes) | Role | Group | Same information? | Trials kept |
 |---------|---------|------------|-----------|-------------------|--------------|-------------------------|------|-------|-------------------|-------------|
-| rybakit-msgpack | v0.9.2 | 21.7 | 31.5 | 53.3 | 1203 | 758 | MessagePack | fastest | yes | 90 |
-| json | 8.3.19 | 60.5 | 27.4 | 87.9 | 2406 | 859 | JSON — stdlib | slower | yes | 89 |
-| cbor | 3.4.2 | 122 | 148 | 270 | 1202 | 757 | CBOR | slower | yes | 94 |
-| protobuf | v4.33.6+php | 179 | 112 | 291 | 1052 | 686 | Protocol Buffers | slower | yes | 92 |
+| rybakit-msgpack | v0.9.2 | 21.6 | 31.5 | 53.2 | 1203 | 758 | MessagePack | fastest | yes | 90 |
+| json | 8.3.19 | 57.7 | 26.0 | 83.8 | 2406 | 859 | JSON — stdlib | slower | yes | 81 |
+| cbor | 3.4.2 | 120 | 142 | 264 | 1202 | 757 | CBOR | slower | yes | 90 |
+| protobuf | v4.33.6+php | 175 | 108 | 284 | 1052 | 686 | Protocol Buffers | slower | yes | 90 |
 
 ## In memory — 512 numbers in the list
 
@@ -45,31 +45,31 @@ Times are middle values in microseconds (µs). Lower time is better **inside thi
 
 | Library | Version | Write (µs) | Read (µs) | Write + read (µs) | Size (bytes) | Size after gzip (bytes) | Role | Group | Same information? | Trials kept |
 |---------|---------|------------|-----------|-------------------|--------------|-------------------------|------|-------|-------------------|-------------|
-| rybakit-msgpack | v0.9.2 | 72.3 | 112 | 185 | 4659 | 758 | MessagePack | fastest | yes | 90 |
-| json | 8.3.19 | 235 | 103 | 338 | 9380 | 859 | JSON — stdlib | slower | yes | 90 |
-| cbor | 3.4.2 | 422 | 529 | 948 | 4659 | 757 | CBOR | slower | yes | 93 |
-| protobuf | v4.33.6+php | 621 | 386 | 1006 | 4124 | 686 | Protocol Buffers | slower | yes | 91 |
+| rybakit-msgpack | v0.9.2 | 68.3 | 106 | 174 | 4659 | 758 | MessagePack | fastest | yes | 91 |
+| json | 8.3.19 | 225 | 97.7 | 323 | 9380 | 859 | JSON — stdlib | slower | yes | 88 |
+| cbor | 3.4.2 | 407 | 506 | 912 | 4659 | 757 | CBOR | slower | yes | 93 |
+| protobuf | v4.33.6+php | 583 | 364 | 947 | 4124 | 686 | Protocol Buffers | slower | yes | 95 |
 
 ## Stream call (side note)
 
 | Library | Points | Write (µs) | Read (µs) | Write + read (µs) | How the stream path works |
 |---------|--------|------------|-----------|-------------------|---------------------------|
-| json | 8 | 4.89 | 3.62 | 8.54 | text_on_stream |
-| rybakit-msgpack | 8 | 5.40 | 6.26 | 11.7 | copied |
-| cbor | 8 | 28.5 | 27.4 | 56.0 | copied |
-| protobuf | 8 | 41.7 | 26.3 | 68.0 | copied |
-| rybakit-msgpack | 32 | 9.20 | 11.7 | 20.8 | copied |
-| json | 32 | 16.5 | 8.96 | 25.5 | text_on_stream |
-| cbor | 32 | 48.0 | 52.4 | 100 | copied |
-| protobuf | 32 | 69.9 | 44.3 | 115 | copied |
-| rybakit-msgpack | 128 | 21.7 | 31.6 | 53.7 | copied |
-| json | 128 | 60.4 | 27.9 | 88.5 | text_on_stream |
-| cbor | 128 | 122 | 148 | 271 | copied |
-| protobuf | 128 | 180 | 113 | 291 | copied |
-| rybakit-msgpack | 512 | 71.0 | 110 | 182 | copied |
-| json | 512 | 233 | 101 | 335 | text_on_stream |
-| cbor | 512 | 420 | 527 | 947 | copied |
-| protobuf | 512 | 615 | 382 | 1001 | copied |
+| json | 8 | 4.83 | 3.47 | 8.29 | text_on_stream |
+| rybakit-msgpack | 8 | 5.34 | 6.25 | 11.7 | copied |
+| cbor | 8 | 28.3 | 27.2 | 55.6 | copied |
+| protobuf | 8 | 41.3 | 26.1 | 67.5 | copied |
+| rybakit-msgpack | 32 | 8.66 | 11.2 | 19.8 | copied |
+| json | 32 | 15.5 | 7.92 | 23.4 | text_on_stream |
+| cbor | 32 | 45.8 | 49.9 | 95.6 | copied |
+| protobuf | 32 | 66.0 | 42.1 | 108 | copied |
+| rybakit-msgpack | 128 | 20.5 | 29.9 | 50.4 | copied |
+| json | 128 | 57.1 | 26.0 | 83.4 | text_on_stream |
+| cbor | 128 | 116 | 140 | 257 | copied |
+| protobuf | 128 | 169 | 106 | 276 | copied |
+| rybakit-msgpack | 512 | 68.0 | 106 | 174 | copied |
+| json | 512 | 226 | 97.5 | 324 | text_on_stream |
+| cbor | 512 | 399 | 507 | 911 | copied |
+| protobuf | 512 | 581 | 365 | 947 | copied |
 
 ## Libraries that belong in the conversation
 

@@ -239,7 +239,7 @@ static int de(const uint8_t *buf, size_t len, test_fixture_t *out, test_data_kin
 }
 
 void bench_register_yaml(serializer_t *o, int *c) {
-    BENCH_ADD(o, c, "libyaml", "0.2.5", "human", prep, ser, de, fidelity_fx);
+    BENCH_ADD(o, c, "libyaml", "0.2.7", "human", prep, ser, de, fidelity_fx);
 }
 
 /* gld-ffi-export */

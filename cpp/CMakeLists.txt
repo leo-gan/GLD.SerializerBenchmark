@@ -26,7 +26,7 @@ endif()
 include(FetchContent)
 FetchContent_Declare(fory
   GIT_REPOSITORY https://github.com/apache/fory.git
-  GIT_TAG v1.7.7
+  GIT_TAG v1.7.8
   GIT_SHALLOW TRUE
   SOURCE_SUBDIR cpp
 )
@@ -119,7 +119,7 @@ FetchContent_Declare(bitsery
 # zpp_bits (header-only single file)
 FetchContent_Declare(zpp_bits
   GIT_REPOSITORY https://github.com/eyalz800/zpp_bits.git
-  GIT_TAG v4.7.6
+  GIT_TAG v4.7.7
   GIT_SHALLOW TRUE
   SOURCE_DIR ${CPP_TP}/zpp_bits
 )
