@@ -1,5 +1,5 @@
 {
-  "originHash" : "e761350ac856751e04381c8d82d2e23203f4d4f48f3bb28b9b858591050213f0",
+  "originHash" : "026a543e4f2ad6c5a7498ecebe7c726499da4876e04b107f83ef43caf3756370",
   "pins" : [
     {
       "identity" : "binarycodable",
@@ -203,8 +203,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mattt/swift-toml.git",
       "state" : {
-        "revision" : "106f2af6c9a1d045c3109afdcbda7a860e8697a1",
-        "version" : "2.3.1"
+        "revision" : "827506c90475e82d5a7f191f950fb3025cbdc0d6",
+        "version" : "2.0.0"
       }
     },
     {
