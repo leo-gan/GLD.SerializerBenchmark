@@ -71,6 +71,19 @@ func decodeProtobuf(_ data: Data, schema: String) throws -> [String: Any] {
     return ["n": n, "s": s, "ok": ok, "tags": tags]
 }
 
+private struct JSONTree: Decodable {
+    init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if single.decodeNil() { return }
+        if (try? single.decode(Bool.self)) != nil { return }
+        if (try? single.decode(Double.self)) != nil { return }
+        if (try? single.decode(String.self)) != nil { return }
+        if (try? single.decode([JSONTree].self)) != nil { return }
+        if (try? single.decode([String: JSONTree].self)) != nil { return }
+        throw DecodingError.dataCorruptedError(in: single, debugDescription: "JSON value")
+    }
+}
+
 func pbInt32(_ raw: Any) throws -> Int {
     if let i = raw as? Int { return i }
     if let s = raw as? String, let i = Int(s) { return i }
@@ -125,7 +138,7 @@ for fmtName in fmts.sorted() {
               let format = suite["format"] as? String else { continue }
         if !formats.isEmpty && !formats.contains(format.lowercased()) { continue }
         var sers: [String]
-        if format == "json" { sers = ["Foundation.JSONEncoder", "IkigaJSON"] }
+        if format == "json" { sers = ["Foundation.JSONEncoder", "Foundation.JSONSerialization", "IkigaJSON"] }
         else if format == "plist" { sers = ["Foundation.PropertyListEncoder"] }
         else if format == "protobuf" { sers = ["protobuf-wire", "SwiftProtobuf"] }
         else {
@@ -186,6 +199,11 @@ for fmtName in fmts.sorted() {
                     got = try PropertyListSerialization.propertyList(from: data, options: [], format: &fmt)
                 } else if format == "protobuf" {
                     got = try decodeProtobuf(data, schema: (c["schema"] as? String) ?? "")
+                } else if ser == "Foundation.JSONEncoder" {
+                    _ = try JSONDecoder().decode(JSONTree.self, from: data)
+                    got = true
+                } else if ser == "Foundation.JSONSerialization" {
+                    got = try JSONSerialization.jsonObject(with: data)
                 } else {
                     got = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
                 }

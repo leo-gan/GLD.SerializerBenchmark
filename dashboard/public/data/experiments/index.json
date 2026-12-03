@@ -1,6 +1,6 @@
 {
   "schema": "gld.dashboard.experiments/1",
-  "generated_at": "2026-12-02T22:47:10Z",
+  "generated_at": "2026-12-03T19:48:02Z",
   "count": 4,
   "with_results": 4,
   "experiments": [
@@ -980,7 +980,7 @@
       ],
       "has_results": true,
       "payload": "experiments/02-compression-size.json.gz",
-      "generated_at": "2026-11-12T23:39:26Z",
+      "generated_at": "2026-12-03T19:47:16Z",
       "sample": {
         "kind": [
           "strings",
@@ -1061,7 +1061,7 @@
           "rows": 12
         }
       ],
-      "source_bytes": 158599
+      "source_bytes": 158530
     },
     {
       "id": "03-memory-vs-stream",

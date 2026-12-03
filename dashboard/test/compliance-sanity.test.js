@@ -139,7 +139,8 @@ test('aliases map compliance adapter names onto Overview names', () => {
   assert.equal(canonicalSerializer('csharp', 'ProtoBuf'), 'ProtoBuf');
   assert.equal(canonicalSerializer('javascript', 'JSON.parse'), 'JSON.stringify');
   assert.equal(canonicalSerializer('python', 'fastavro'), 'avro');
-  assert.equal(canonicalSerializer('swift', 'Foundation.JSONSerialization'), 'Foundation.JSONEncoder');
+  assert.equal(canonicalSerializer('swift', 'Foundation.JSONSerialization'), 'Foundation.JSONSerialization');
+  assert.equal(canonicalSerializer('swift', 'Foundation.JSONEncoder'), 'Foundation.JSONEncoder');
 });
 
 test('C# All is the full language roster, not the scored subset', () => {
