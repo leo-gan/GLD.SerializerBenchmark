@@ -35,6 +35,11 @@
 #if __has_include(<msgpack.hpp>)
 #include <msgpack.hpp>
 #endif
+#if __has_include(<safetensors.hh>)
+#define SAFETENSORS_CPP_IMPLEMENTATION
+#include <safetensors.hh>
+#define COMPLIANCE_WITH_SAFETENSORS 1
+#endif
 #if defined(COMPLIANCE_WITH_ARROW)
 #include <arrow/adapters/orc/adapter.h>
 #include <arrow/api.h>
@@ -556,6 +561,19 @@ int main(int argc, char** argv) {
 #endif
       } else if (fmt == "sbe") {
         ads.push_back({"sbe", decode_sbe, "1.40.2"});
+#if defined(COMPLIANCE_WITH_SAFETENSORS)
+      } else if (fmt == "safetensors") {
+        ads.push_back({"safetensors", [](const std::vector<uint8_t>& raw, const std::string&) -> json {
+          safetensors::safetensors_t doc;
+          std::string err;
+          const uint8_t* addr = raw.empty() ? nullptr : raw.data();
+          if (!safetensors::load_from_memory(addr, raw.size(), "", &doc, nullptr, &err) ||
+              doc.tensors.size() == 0) {
+            throw std::runtime_error(err.empty() ? "safetensors rejected the buffer" : err);
+          }
+          return json("ok");
+        }, "af90b6c"});
+#endif
 #if defined(COMPLIANCE_WITH_HDF5)
       } else if (fmt == "hdf5") {
         ads.push_back({"highfive", decode_hdf5, hdf5_version()});

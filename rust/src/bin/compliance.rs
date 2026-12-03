@@ -213,6 +213,15 @@ fn hex_decode(s: &str) -> Result<Vec<u8>> {
 
 include!(concat!(env!("OUT_DIR"), "/dep_versions.rs"));
 
+fn decode_safetensors(bytes: &[u8], _: &str) -> Result<Value> {
+    let tensors = safetensors::SafeTensors::deserialize(bytes)
+        .map_err(|err| anyhow::anyhow!("safetensors: {err}"))?;
+    if tensors.is_empty() {
+        anyhow::bail!("safetensors document has no tensors");
+    }
+    Ok(Value::Null)
+}
+
 fn builtin() -> Vec<Adapter> {
     vec![
         Adapter {
@@ -400,6 +409,12 @@ fn builtin() -> Vec<Adapter> {
             format: "hdf5",
             version: crate_version("hdf5-metno").to_string(),
             decode: decode_hdf5_metno,
+        },
+        Adapter {
+            name: "safetensors",
+            format: "safetensors",
+            version: crate_version("safetensors").to_string(),
+            decode: decode_safetensors,
         },
         #[cfg(has_kiln_asm)]
         Adapter {

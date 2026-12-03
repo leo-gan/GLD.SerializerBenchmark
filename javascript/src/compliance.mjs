@@ -13,6 +13,7 @@ import { tableFromIPC } from 'apache-arrow';
 import { parquetReadObjects } from 'hyparquet';
 import h5wasm from 'h5wasm';
 import { decode as decodeToon } from '@toon-format/toon';
+import { read as readSafetensors } from 'tensorfile';
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -312,6 +313,12 @@ function makeAdapters() {
     );
   } catch { /* optional */ }
   add('arrow-ipc', 'arrow', (buf) => arrowRows(tableFromIPC(buf)), 'apache-arrow tableFromIPC', 'apache-arrow');
+  add('safetensors', 'safetensors', (buf) => {
+    const model = readSafetensors(buf);
+    const names = model.names;
+    if (!names || names.length === 0) throw new Error('safetensors document has no tensors');
+    return model.get(names[0]).dtype;
+  }, 'tensorfile read', 'tensorfile');
   add('h5wasm', 'hdf5', (buf) => decodeH5wasm(buf), 'h5wasm.File open', 'h5wasm');
   add('parquet', 'parquet', (buf) => parquetRows(buf), 'hyparquet parquetReadObjects', 'hyparquet');
   add('parquet-uncompressed', 'parquet', (buf) => parquetRows(buf), 'hyparquet parquetReadObjects', 'hyparquet');
