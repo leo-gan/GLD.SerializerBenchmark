@@ -1,13 +1,17 @@
 package benchmark;
 
 import benchmark.model.Fixture;
+import benchmark.model.v2.Cells;
 import benchmark.model.v2.Generators;
 import benchmark.model.v2.TensorMatrix;
 import benchmark.serializers.BenchSerializer;
+import benchmark.serializers.ForyJsonSer;
 import benchmark.serializers.KilnSer;
 import benchmark.serializers.Registry;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +51,27 @@ class RoundtripTest {
       assertTrue(
           Fidelity.check(expected, out),
           () -> "fidelity failed for " + ser.name() + " on " + type);
+    }
+  }
+
+  /** n=1 uses the record class; n=100 must keep the element type (TypeRef), not ArrayList.class. */
+  @Test
+  void foryJsonRoundTripsSuiteBatches() throws Exception {
+    BenchSerializer ser = new ForyJsonSer();
+    for (String type : FIXTURES) {
+      for (int n : new int[] {1, 100}) {
+        Cells.WorkItem w = Cells.fixtureFromCell(new Cells.Cell(type, Map.of(), "", n), 42L);
+        Fixture fx = w.fixture();
+        Object expected = Fidelity.expectedForFidelity(fx.name, fx.value);
+        ser.prepare(fx);
+        byte[] buf = ser.serializeBytes(fx);
+        Object out = ser.toDomain(ser.deserializeBytes(buf));
+        assertTrue(Fidelity.check(expected, out), () -> "bytes " + type + " n=" + n);
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        ser.serializeStream(fx, bos);
+        Object streamed = ser.toDomain(ser.deserializeStream(new ByteArrayInputStream(bos.toByteArray())));
+        assertTrue(Fidelity.check(expected, streamed), () -> "stream " + type + " n=" + n);
+      }
     }
   }
 
