@@ -42,44 +42,47 @@ bench_extend_host_path
 # Shared helpers for language runners and host-requirement scripts.
 BENCH_KNOWN_LANGS=(csharp python rust c javascript go java kotlin php cpp swift zig mojo fortran)
 
+# Resolve host-requirement target arguments into the global TARGETS array.
+# Usage: bench_resolve_targets "$@"
 bench_resolve_targets() {
-  local raw=() arg t found k
+  TARGETS=()
   if (($# == 0)); then
-    printf '%s\n' "${BENCH_KNOWN_LANGS[@]}"
+    local enabled
+    enabled="$(bench_read_config --enabled-langs 2>/dev/null || true)"
+    TARGETS=(analysis)
+    if [[ -n "$enabled" ]]; then
+      # shellcheck disable=SC2206
+      TARGETS+=( $enabled )
+    else
+      TARGETS+=("${BENCH_KNOWN_LANGS[@]}")
+    fi
     return 0
   fi
+  local raw=() arg t found k
   for arg in "$@"; do
     case "$arg" in
-      all) raw+=("${BENCH_KNOWN_LANGS[@]}") ;;
+      --all|all) raw+=(analysis "${BENCH_KNOWN_LANGS[@]}") ;;
+      analysis|analyze) raw+=(analysis) ;;
       cs|c-sharp|c#|dotnet) raw+=(csharp) ;;
       py) raw+=(python) ;;
       rs) raw+=(rust) ;;
       js|node|nodejs) raw+=(javascript) ;;
       golang) raw+=(go) ;;
+      native) raw+=(c) ;;
       jvm|jdk) raw+=(java) ;;
       kt) raw+=(kotlin) ;;
-      c++|cxx) raw+=(cpp) ;;
+      c++|cxx|cplusplus) raw+=(cpp) ;;
       f90|gfortran) raw+=(fortran) ;;
       *) raw+=("$arg") ;;
     esac
   done
-  local seen=()
   for t in "${raw[@]}"; do
     found=0
-    for k in "${BENCH_KNOWN_LANGS[@]}"; do
+    for k in "${TARGETS[@]+"${TARGETS[@]}"}"; do
       [[ "$k" == "$t" ]] && found=1 && break
     done
-    if ((!found)); then
-      echo "Unknown language target: $t (known: ${BENCH_KNOWN_LANGS[*]}, all)" >&2
-      return 1
-    fi
-    found=0
-    for k in "${seen[@]}"; do
-      [[ "$k" == "$t" ]] && found=1 && break
-    done
-    ((!found)) && seen+=("$t")
+    ((!found)) && TARGETS+=("$t")
   done
-  printf '%s\n' "${seen[@]}"
 }
 
 # Ensure libkiln_asm_bench artifacts are present (and up to date).

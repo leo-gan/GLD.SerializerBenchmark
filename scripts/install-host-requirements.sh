@@ -429,7 +429,7 @@ for arg in "$@"; do
   fi
 done
 
-bench_resolve_targets "${POS_ARGS[@]}"
+bench_resolve_targets "${POS_ARGS[@]+"${POS_ARGS[@]}"}"
 echo "Installing host requirements for: ${TARGETS[*]}"
 echo
 
