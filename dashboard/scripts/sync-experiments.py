@@ -54,7 +54,9 @@ def _number_and_slug(exp_id: str, folder_name: str):
 def _load_yaml(path: Path) -> dict:
     if yaml is None:
         raise RuntimeError("PyYAML is required to read experiment.yaml")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    with path.open(encoding="utf-8") as fh:
+        data = yaml.load(fh, Loader=loader)
     return data if isinstance(data, dict) else {}
 
 

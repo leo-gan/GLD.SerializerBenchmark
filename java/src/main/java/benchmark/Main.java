@@ -152,6 +152,7 @@ public final class Main {
           byName.put(ser.name(), p);
         }
 
+        Object expected = Fidelity.expectedForFidelity(fx.name, fx.value);
         for (String mode : modes) {
           for (int i = 0; i < repetitions; i++) {
             List<Prepared> order;
@@ -182,8 +183,8 @@ public final class Main {
               try {
                 Measure m =
                     mode.equals("bytes")
-                        ? measureBytes(ser, fx)
-                        : measureStream(ser, fx, p.streamScratch);
+                        ? measureBytes(ser, fx, expected)
+                        : measureStream(ser, fx, expected, p.streamScratch);
                 int ro = -1;
                 int sp = -1;
                 if (recordRO) {
@@ -234,7 +235,8 @@ public final class Main {
     preventDce = o;
   }
 
-  private static Measure measureBytes(BenchSerializer ser, Fixture fx) throws Exception {
+  private static Measure measureBytes(BenchSerializer ser, Fixture fx, Object expected)
+      throws Exception {
     long t0 = System.nanoTime();
     byte[] buf = ser.serializeBytes(fx);
     long serNs = System.nanoTime() - t0;
@@ -244,14 +246,15 @@ public final class Main {
     long deserNs = System.nanoTime() - t0;
     keep(out);
     out = ser.toDomain(out);
-    if (!Fidelity.check(Fidelity.expectedForFidelity(fx.name, fx.value), out)) {
+    if (!Fidelity.check(expected, out)) {
       throw new IllegalStateException("roundtrip fidelity failed for " + ser.name());
     }
     return new Measure(serNs, deserNs, buf.length);
   }
 
   /** Stream measure reuses {@code baos} across reps (caller resets; issue #59). */
-  private static Measure measureStream(BenchSerializer ser, Fixture fx, ByteArrayOutputStream baos)
+  private static Measure measureStream(
+      BenchSerializer ser, Fixture fx, Object expected, ByteArrayOutputStream baos)
       throws Exception {
     baos.reset();
     long t0 = System.nanoTime();
@@ -265,7 +268,7 @@ public final class Main {
     long deserNs = System.nanoTime() - t0;
     keep(out);
     out = ser.toDomain(out);
-    if (!Fidelity.check(Fidelity.expectedForFidelity(fx.name, fx.value), out)) {
+    if (!Fidelity.check(expected, out)) {
       throw new IllegalStateException("stream roundtrip fidelity failed for " + ser.name());
     }
     return new Measure(serNs, deserNs, n > 0 ? n : baos.size());

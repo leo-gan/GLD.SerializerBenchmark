@@ -55,6 +55,8 @@ struct PreparedSer {
     ser_buf: Vec<u8>,
     /// Per-item scratch for N>1 batch framing.
     cell_scratch: Vec<u8>,
+    /// Cached (gzip, zstd) sizes per IO mode (computed once per serializer × cell × mode).
+    compress_cache: HashMap<String, (usize, usize)>,
 }
 
 fn load_cells(run_config: &str, seed: u64) -> Result<(Vec<Cell>, Vec<String>)> {
@@ -401,6 +403,7 @@ pub fn run_v2(
                 name: ser.name().to_string(),
                 ser_buf: Vec::with_capacity(64 * 1024),
                 cell_scratch: Vec::with_capacity(4096),
+                compress_cache: HashMap::new(),
             });
         }
 
@@ -430,7 +433,16 @@ pub fn run_v2(
                         };
                         match measured {
                             Ok((ser_ns, deser_ns, size)) => {
-                                let (gz, zs) = compress_sizes(&prepared[p_i].ser_buf);
+                                let (gz, zs) = {
+                                    let p = &mut prepared[p_i];
+                                    if let Some(&cached) = p.compress_cache.get(*mode) {
+                                        cached
+                                    } else {
+                                        let pair = compress_sizes(&p.ser_buf);
+                                        p.compress_cache.insert((*mode).to_string(), pair);
+                                        pair
+                                    }
+                                };
                                 let (ro, sp) = if record_ro {
                                     let ro = global_run_order;
                                     global_run_order += 1;
@@ -467,6 +479,12 @@ pub fn run_v2(
                 }
             }
         } else {
+            // name → position in `prepared`
+            let name_to_prep: HashMap<String, usize> = prepared
+                .iter()
+                .enumerate()
+                .map(|(pi, p)| (p.name.clone(), pi))
+                .collect();
             // block_shuffle: mode → rep → shuffled serializers
             for mode in &mode_list {
                 for i in 0..repetitions {
@@ -484,12 +502,6 @@ pub fn run_v2(
                         i,
                     );
                     let order_names = fisher_yates(&eligible_names, shuffle_seed);
-                    // name → position in `prepared`
-                    let name_to_prep: HashMap<String, usize> = prepared
-                        .iter()
-                        .enumerate()
-                        .map(|(pi, p)| (p.name.clone(), pi))
-                        .collect();
 
                     for (pos, ser_name) in order_names.iter().enumerate() {
                         if failed.get(ser_name).copied().unwrap_or(false) {
@@ -512,7 +524,16 @@ pub fn run_v2(
                         };
                         match measured {
                             Ok((ser_ns, deser_ns, size)) => {
-                                let (gz, zs) = compress_sizes(&prepared[p_i].ser_buf);
+                                let (gz, zs) = {
+                                    let p = &mut prepared[p_i];
+                                    if let Some(&cached) = p.compress_cache.get(*mode) {
+                                        cached
+                                    } else {
+                                        let pair = compress_sizes(&p.ser_buf);
+                                        p.compress_cache.insert((*mode).to_string(), pair);
+                                        pair
+                                    }
+                                };
                                 let (ro, sp) = if record_ro {
                                     let ro = global_run_order;
                                     global_run_order += 1;

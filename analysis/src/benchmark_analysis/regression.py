@@ -211,9 +211,7 @@ def save_baseline(
     print(f"Baseline saved to: {output_path} ({len(entries)} entries, schema v2)")
 
 
-def _combine_fail(
-    combine: str, practical: bool, statistical: bool, effect: Optional[bool]
-) -> bool:
+def _combine_fail(combine: str, practical: bool, statistical: bool) -> bool:
     c = (combine or "and").strip().lower()
     if c == "or":
         return practical or statistical
@@ -221,7 +219,6 @@ def _combine_fail(
         return practical
     if c == "statistical_only":
         return statistical
-    # default and
     return practical and statistical
 
 
@@ -261,6 +258,8 @@ def check_regression(
     min_delta = float(cliffs_cfg.get("min_delta", 0.147))
     require_effect = bool(cliffs_cfg.get("require_for_fail", False))
 
+    from .stats import cliffs_delta
+
     messages: List[str] = []
     details: List[Dict[str, Any]] = []
     has_regression = False
@@ -290,15 +289,13 @@ def check_regression(
             base_s = base.get("samples_total_ns") or []
             if len(cur_s) >= 2 and len(base_s) >= 2:
                 try:
-                    from .stats import cliffs_delta, cliffs_delta_label
-
                     delta = float(cliffs_delta(cur_s, base_s))
                     effect_slow = delta >= min_delta
                 except Exception:
                     delta = None
                     effect_slow = None
 
-        fail = _combine_fail(combine, practical, statistical, effect_slow)
+        fail = _combine_fail(combine, practical, statistical)
         if require_effect and effect_slow is not None:
             fail = fail and bool(effect_slow)
 

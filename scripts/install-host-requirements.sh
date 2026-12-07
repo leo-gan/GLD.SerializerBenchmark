@@ -419,30 +419,17 @@ install_mojo() {
   echo "[OK] $(cd "$PROJECT_ROOT/mojo" && pixi run mojo --version)"
 }
 
-KNOWN=(analysis csharp python go rust javascript c java kotlin php cpp swift zig mojo fortran)
-
-resolve_targets() {
-  local args=("$@")
-  if [[ ${#args[@]} -eq 0 ]]; then
-    local enabled
-    enabled="$(bench_read_config --enabled-langs 2>/dev/null || true)"
-    TARGETS=(analysis)
-    if [[ -n "$enabled" ]]; then
-      # shellcheck disable=SC2206
-      TARGETS+=( $enabled )
-    else
-      TARGETS+=(csharp python go rust javascript c java kotlin php cpp swift zig mojo fortran)
-    fi
-    return
+SKIP_RECHECK=0
+POS_ARGS=()
+for arg in "$@"; do
+  if [[ "$arg" == "--no-check" ]]; then
+    SKIP_RECHECK=1
+  else
+    POS_ARGS+=("$arg")
   fi
-  if [[ "${args[0]}" == "--all" ]]; then
-    TARGETS=("${KNOWN[@]}")
-    return
-  fi
-  TARGETS=("${args[@]}")
-}
+done
 
-resolve_targets "$@"
+bench_resolve_targets "${POS_ARGS[@]}"
 echo "Installing host requirements for: ${TARGETS[*]}"
 echo
 
@@ -502,8 +489,10 @@ for t in "${TARGETS[@]}"; do
   echo
 done
 
-echo "[INFO] Re-checking..."
-"$PROJECT_ROOT/scripts/check-host-requirements.sh" "${@:-}" || true
+if [[ "$SKIP_RECHECK" -eq 0 ]]; then
+  echo "[INFO] Re-checking..."
+  "$PROJECT_ROOT/scripts/check-host-requirements.sh" "${POS_ARGS[@]}" || true
+fi
 
 echo
 echo "Done. Ensure your shell PATH includes user-local bins, e.g.:"

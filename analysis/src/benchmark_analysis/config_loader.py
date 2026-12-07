@@ -42,17 +42,24 @@ def default_config_path(start: Optional[Path] = None) -> Path:
     return repo_root(start) / "config" / "benchmark_config.yaml"
 
 
+def load_yaml(path: str | Path) -> Any:
+    """Parse a YAML file using PyYAML's C loader when available."""
+    import yaml  # type: ignore
+
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    with open(path, encoding="utf-8") as f:
+        return yaml.load(f, Loader=loader)
+
+
 @lru_cache(maxsize=4)
 def _load_raw(path_str: str) -> Dict[str, Any]:
     path = Path(path_str)
     if not path.is_file():
         return {}
     try:
-        import yaml  # type: ignore
+        data = load_yaml(path) or {}
     except ImportError:
         return {}
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
     return data if isinstance(data, dict) else {}
 
 
@@ -104,6 +111,28 @@ def data_sets(config_path: Optional[str | Path] = None) -> List[Dict[str, Any]]:
     if not isinstance(raw, list):
         return []
     return [row for row in raw if isinstance(row, dict)]
+
+
+def data_set_types(
+    set_id: str,
+    config_path: Optional[str | Path] = None,
+) -> Tuple[str, ...]:
+    """Ordered type ids for one named data set from ``data_sets``."""
+    for row in data_sets(config_path):
+        if row.get("id") == set_id:
+            types = row.get("types") or []
+            return tuple(str(t) for t in types if t)
+    return ()
+
+
+def all_data_set_types(config_path: Optional[str | Path] = None) -> Tuple[str, ...]:
+    """All configured data type ids in publication data-set order."""
+    out: List[str] = []
+    for row in data_sets(config_path):
+        for t in row.get("types") or []:
+            if t:
+                out.append(str(t))
+    return tuple(out)
 
 
 def logs_root(config_path: Optional[str | Path] = None) -> Path:
@@ -161,9 +190,12 @@ def enabled_languages(config_path: Optional[str | Path] = None) -> List[Dict[str
     """Enabled language benchmark-runner descriptors for orchestration.
 
     Each item: ``{id, display_name, runner_dir, runner_script, log_dir, ...}``.
+    Preserves ``languages:`` declaration order (or ``paths.language_log_dirs``
+    when an older custom config supplies it).
     """
+    entries = language_entries(config_path)
     out: List[Dict[str, Any]] = []
-    for lang_id, block in language_entries(config_path).items():
+    for lang_id, block in entries.items():
         if not block.get("enabled", True):
             continue
         item = dict(block)
@@ -173,31 +205,60 @@ def enabled_languages(config_path: Optional[str | Path] = None) -> List[Dict[str
         item.setdefault("log_dir", f"logs/{lang_id}")
         item.setdefault("display_name", lang_id)
         out.append(item)
-    # Stable order: prefer paths.language_log_dirs key order if present, else alpha
     cfg = load_master_config(config_path)
     order = list((cfg.get("paths") or {}).get("language_log_dirs") or {})
     if order:
         rank = {k: i for i, k in enumerate(order)}
         out.sort(key=lambda x: (rank.get(x["id"], 999), x["id"]))
-    else:
-        out.sort(key=lambda x: x["id"])
     return out
 
 
 def language_aliases(config_path: Optional[str | Path] = None) -> Dict[str, str]:
     """Map alias / id -> canonical language id."""
     aliases = dict(_BUILTIN_ALIASES)
-    for lang_id in known_language_ids(config_path):
+    entries = language_entries(config_path)
+    ids = tuple(sorted(entries.keys())) if entries else known_language_ids(config_path)
+    for lang_id in ids:
         aliases[lang_id] = lang_id
         aliases[lang_id.lower()] = lang_id
-        # display_name lowercased without spaces as weak alias
-        block = language_entries(config_path).get(lang_id) or {}
+        block = entries.get(lang_id) or {}
         dn = str(block.get("display_name") or "").strip().lower()
         if dn:
             aliases[dn] = lang_id
             aliases[dn.replace(" ", "")] = lang_id
             aliases[dn.replace(" ", "-")] = lang_id
     return aliases
+
+
+def infer_language_from_path(
+    filepath: str | Path,
+    config_path: Optional[str | Path] = None,
+) -> Optional[str]:
+    """Extract canonical language id from a path (e.g. ``logs/rust/…`` -> ``rust``).
+
+    Checks exact path segments first (preferring longer/more-specific names like
+    ``cpp``/``c-sharp`` before ``c``) so words like ``compat`` never match ``c``.
+    """
+    norm = str(filepath).replace("\\", "/").lower()
+    parts = [p for p in norm.split("/") if p]
+    if not parts:
+        return None
+    aliases = language_aliases(config_path)
+    # Check directory segments (excluding filename) in reverse so the innermost
+    # directory wins (e.g. /repo/c-sharp/logs/csharp/x.csv -> csharp), preferring
+    # multi-char tokens before bare "c".
+    dir_parts = parts[:-1]
+    for seg in reversed(dir_parts):
+        if len(seg) > 1 and seg in aliases:
+            return aliases[seg]
+    for seg in reversed(dir_parts):
+        if seg in aliases:
+            return aliases[seg]
+    # Stem fallback (e.g. rust.csv or /c.csv)
+    stem = parts[-1].rsplit(".", 1)[0]
+    if stem in aliases:
+        return aliases[stem]
+    return None
 
 
 def language_log_dir(lang_id: str, config_path: Optional[str | Path] = None) -> Path:
@@ -234,4 +295,7 @@ def lang_order(config_path: Optional[str | Path] = None) -> List[str]:
     order = list((cfg.get("paths") or {}).get("language_log_dirs") or {})
     if order:
         return order
+    entries = language_entries(config_path)
+    if entries:
+        return list(entries.keys())
     return list(known_language_ids(config_path))

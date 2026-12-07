@@ -9,7 +9,7 @@
  * so the visible name is a link to the library source.
  */
 
-import { CATALOG_BY_KEY } from './compliance-catalog.js';
+import { CATALOG_DOCS_BY_KEY } from './compliance-docs.js';
 import { escapeHtml } from './page.js';
 
 const DATA_URL = 'data/serializer-sources.json';
@@ -44,8 +44,7 @@ export function setSerializerSources(data) {
 }
 
 function catalogDocsUrl(language, name) {
-  const entry = CATALOG_BY_KEY.get(`${language}\0${name}`);
-  const docs = entry && entry.docs;
+  const docs = CATALOG_DOCS_BY_KEY.get(`${language}\0${name}`);
   return typeof docs === 'string' ? docs : '';
 }
 

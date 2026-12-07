@@ -139,6 +139,11 @@ def check_markdown(path: Path) -> list[str]:
 
 def check_language_rosters() -> list[str]:
     errors: list[str] = []
+    roster_path = DASH_DATA / "bench-versions.json"
+    roster: dict = {}
+    if roster_path.is_file():
+        roster = json.loads(roster_path.read_text(encoding="utf-8"))
+
     for doc_dir, lang_id in sorted(LANG_DIRS.items()):
         page = DOCS / doc_dir / "index.md"
         if not page.is_file():
@@ -150,12 +155,16 @@ def check_language_rosters() -> list[str]:
         if f"blob/master/docs/{doc_dir}/index.md" in text:
             errors.append(f"{doc_dir}/index.md: serializer link self-references docs/{doc_dir}/index.md")
 
-        # Roster parity against live packed Dashboard stats
-        stats_path = DASH_DATA / f"stats_{lang_id}_latest.json.gz"
-        if not stats_path.is_file():
-            continue
-        payload = json.loads(gzip.open(stats_path).read())
-        published = {g["serializer"] for g in payload.get("groups") or [] if g.get("serializer")}
+        # Roster parity against live packed Dashboard stats (fast-path via bench-versions.json)
+        if lang_id in roster and isinstance(roster[lang_id], dict):
+            published = set(roster[lang_id].keys())
+        else:
+            stats_path = DASH_DATA / f"stats_{lang_id}_latest.json.gz"
+            if not stats_path.is_file():
+                continue
+            with gzip.open(stats_path, "rt", encoding="utf-8") as fh:
+                payload = json.load(fh)
+            published = {g["serializer"] for g in payload.get("groups") or [] if g.get("serializer")}
         doc_names = set(re.findall(r"^\| \[([^\]]+)\]\(", text, re.M))
         missing = sorted(published - doc_names)
         if missing:

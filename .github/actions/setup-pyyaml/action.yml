@@ -1,0 +1,12 @@
+name: Setup Python with PyYAML
+description: Configure Python 3.12 and install PyYAML for resolve_run_config.py / read-config.py.
+runs:
+  using: composite
+  steps:
+    - name: Setup Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install PyYAML
+      shell: bash
+      run: pip install --disable-pip-version-check -q pyyaml

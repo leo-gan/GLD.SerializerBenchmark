@@ -16,6 +16,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: publish-docs
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -32,11 +36,7 @@ jobs:
       - name: Build Dashboard
         run: |
           cd dashboard
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+          npm ci
           npm run build
 
       - name: Setup Python
@@ -44,23 +44,22 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Cache MkDocs
+      - name: Cache pip and MkDocs
         run: echo "cache_id=$(date --utc '+%V')" >> "$GITHUB_ENV"
 
       - uses: actions/cache@v4
         with:
-          key: mkdocs-material-${{ env.cache_id }}
-          path: .cache
+          key: mkdocs-material-${{ runner.os }}-${{ env.cache_id }}
+          path: |
+            .cache
+            ~/.cache/pip
           restore-keys: |
-            mkdocs-material-
+            mkdocs-material-${{ runner.os }}-
 
       - name: Setup MkDocs
-        run: pip install mkdocs-material mkdocs-redirects
+        run: pip install --disable-pip-version-check -q mkdocs-material mkdocs-redirects
 
-      - name: Check docs quality and strict build
+      - name: Check docs quality and deploy to gh-pages
         run: |
           python3 scripts/check-docs.py
-          mkdocs build --strict
-
-      - name: Deploy Docs to gh-pages
-        run: mkdocs gh-deploy --force
+          mkdocs gh-deploy --strict --force

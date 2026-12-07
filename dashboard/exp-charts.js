@@ -3,7 +3,7 @@
  * Do not import charts.js or main.js.
  */
 import { formatSig, formatIntGrouped, formatRelativeCell, LATENCY_US } from './format.js';
-import { escapeHtml } from './page.js';
+import { escapeHtml, langLabel, unique } from './page.js';
 import { exportChartPngWithBg, isDarkTheme } from './theme.js';
 import {
   compareLabel,
@@ -28,14 +28,6 @@ export const GRAPH_PROTOTYPE_IDS = new Set([
   '03-memory-vs-stream',
   '04-fortran-ffi-tax',
 ]);
-
-const KIND_AXIS = {
-  document: 'one order',
-  message: 'flat record',
-  telemetry: 'sensor readings',
-  event: 'one event',
-  strings: 'list of words',
-};
 
 const SERIES_PALETTE_LIGHT = [
   { fill: '#7eb6ff', ink: '#1565c0', bg: '#e3f2fd' },
@@ -80,105 +72,101 @@ const fontStyle = {
   size: 11,
 };
 
+const EXP_THEME_DARK = {
+  dark: true,
+  gridColor: 'rgba(255, 255, 255, 0.08)',
+  tickColor: '#a8b0be',
+  valueLabelColor: '#e8eaed',
+  skipLabelColor: '#9aa0a6',
+  surfaceRgb: [33, 37, 47],
+  whiskerInk: 'rgba(232, 234, 237, 0.85)',
+  whiskerOnBright: '#181b22',
+  whiskerOnDark: '#ffffff',
+  hatchBg: '#383223',
+  hatchStroke: '#fdd663',
+  tierFill: {
+    fastest: 'rgba(102, 187, 106, 0.88)',
+    similar: 'rgba(102, 187, 106, 0.52)',
+    closeFallback: 'rgba(253, 214, 99, 0.85)',
+    slower: 'rgba(242, 139, 130, 0.82)',
+    other: 'rgba(168, 176, 190, 0.35)',
+  },
+  tierStroke: {
+    skip: 'rgba(168, 176, 190, 0.55)',
+    fastest: '#81c995',
+    close: '#fdd663',
+    slower: '#f28b82',
+    other: '#9aa0a6',
+  },
+  write: { fill: '#7eb6ff', border: '#90caf9', ink: '#a8cbff', bg: '#273549' },
+  read: { fill: '#b388ff', ink: '#d1b3ff', bg: '#332847' },
+  compress: {
+    raw: { fill: '#9aa0a6', ink: '#cfd4dc', bg: '#2d323d' },
+    gzip: { fill: '#64b5f6', ink: '#90caf9', bg: '#253549' },
+    zstd: { fill: '#ce93d8', ink: '#e1bee7', bg: '#352941' },
+  },
+  chipDefaultBg: '#2a2f3c',
+  tooltip: {
+    backgroundColor: 'rgba(16, 18, 24, 0.97)',
+    titleColor: '#ffffff',
+    bodyColor: '#ffffff',
+    borderColor: '#4b5368',
+    borderWidth: 1,
+    padding: 10,
+    bodyFont: fontStyle,
+    titleFont: { ...fontStyle, weight: 'bold' },
+  },
+};
+
+const EXP_THEME_LIGHT = {
+  dark: false,
+  gridColor: 'rgba(0, 0, 0, 0.06)',
+  tickColor: '#5f6368',
+  valueLabelColor: '#202124',
+  skipLabelColor: '#80868b',
+  surfaceRgb: [255, 255, 255],
+  whiskerInk: 'rgba(32, 33, 36, 0.72)',
+  whiskerOnBright: 'rgba(32, 33, 36, 0.72)',
+  whiskerOnDark: '#ffffff',
+  hatchBg: '#fef7e0',
+  hatchStroke: '#b06000',
+  tierFill: {
+    fastest: 'rgba(30, 142, 62, 0.90)',
+    similar: 'rgba(30, 142, 62, 0.55)',
+    closeFallback: 'rgba(249, 171, 0, 0.85)',
+    slower: 'rgba(217, 48, 37, 0.78)',
+    other: 'rgba(95, 99, 104, 0.35)',
+  },
+  tierStroke: {
+    skip: 'rgba(128, 134, 139, 0.55)',
+    fastest: '#1e8e3e',
+    close: '#b06000',
+    slower: '#d93025',
+    other: '#5f6368',
+  },
+  /** Write vs read series — not green/red (those mean faster/slower). */
+  write: { fill: '#7eb6ff', border: '#1565c0', ink: '#1565c0', bg: '#e3f2fd' },
+  read: { fill: '#4a148c', ink: '#4a148c', bg: '#f3e5f5' },
+  compress: {
+    raw: { fill: '#5f6368', ink: '#3c4043', bg: '#eceff1' },
+    gzip: { fill: '#1565c0', ink: '#1565c0', bg: '#e3f2fd' },
+    zstd: { fill: '#6a1b9a', ink: '#4a148c', bg: '#f3e5f5' },
+  },
+  chipDefaultBg: '#f1f3f4',
+  tooltip: {
+    backgroundColor: 'rgba(32, 33, 36, 0.95)',
+    titleColor: '#ffffff',
+    bodyColor: '#ffffff',
+    borderColor: '#dadce0',
+    borderWidth: 1,
+    padding: 10,
+    bodyFont: fontStyle,
+    titleFont: { ...fontStyle, weight: 'bold' },
+  },
+};
+
 function expTheme() {
-  if (isDarkTheme()) {
-    return {
-      dark: true,
-      gridColor: 'rgba(255, 255, 255, 0.08)',
-      tickColor: '#a8b0be',
-      valueLabelColor: '#e8eaed',
-      skipLabelColor: '#9aa0a6',
-      surfaceRgb: [33, 37, 47],
-      whiskerInk: 'rgba(232, 234, 237, 0.85)',
-      whiskerOnBright: '#181b22',
-      whiskerOnDark: '#ffffff',
-      hatchBg: '#383223',
-      hatchStroke: '#fdd663',
-      tierFill: {
-        fastest: 'rgba(102, 187, 106, 0.88)',
-        similar: 'rgba(102, 187, 106, 0.52)',
-        closeFallback: 'rgba(253, 214, 99, 0.85)',
-        slower: 'rgba(242, 139, 130, 0.82)',
-        other: 'rgba(168, 176, 190, 0.35)',
-      },
-      tierStroke: {
-        skip: 'rgba(168, 176, 190, 0.55)',
-        fastest: '#81c995',
-        close: '#fdd663',
-        slower: '#f28b82',
-        other: '#9aa0a6',
-      },
-      write: { fill: '#7eb6ff', border: '#90caf9', ink: '#a8cbff', bg: '#273549' },
-      read: { fill: '#b388ff', ink: '#d1b3ff', bg: '#332847' },
-      n1: { fill: '#7eb6ff', ink: '#a8cbff', bg: '#273549' },
-      n100: { fill: '#d7a88a', ink: '#e7c4ae', bg: '#372d29' },
-      compress: {
-        raw: { fill: '#9aa0a6', ink: '#cfd4dc', bg: '#2d323d' },
-        gzip: { fill: '#64b5f6', ink: '#90caf9', bg: '#253549' },
-        zstd: { fill: '#ce93d8', ink: '#e1bee7', bg: '#352941' },
-      },
-      chipDefaultBg: '#2a2f3c',
-      tooltip: {
-        backgroundColor: 'rgba(16, 18, 24, 0.97)',
-        titleColor: '#ffffff',
-        bodyColor: '#ffffff',
-        borderColor: '#4b5368',
-        borderWidth: 1,
-        padding: 10,
-        bodyFont: fontStyle,
-        titleFont: { ...fontStyle, weight: 'bold' },
-      },
-    };
-  }
-  return {
-    dark: false,
-    gridColor: 'rgba(0, 0, 0, 0.06)',
-    tickColor: '#5f6368',
-    valueLabelColor: '#202124',
-    skipLabelColor: '#80868b',
-    surfaceRgb: [255, 255, 255],
-    whiskerInk: 'rgba(32, 33, 36, 0.72)',
-    whiskerOnBright: 'rgba(32, 33, 36, 0.72)',
-    whiskerOnDark: '#ffffff',
-    hatchBg: '#fef7e0',
-    hatchStroke: '#b06000',
-    tierFill: {
-      fastest: 'rgba(30, 142, 62, 0.90)',
-      similar: 'rgba(30, 142, 62, 0.55)',
-      closeFallback: 'rgba(249, 171, 0, 0.85)',
-      slower: 'rgba(217, 48, 37, 0.78)',
-      other: 'rgba(95, 99, 104, 0.35)',
-    },
-    tierStroke: {
-      skip: 'rgba(128, 134, 139, 0.55)',
-      fastest: '#1e8e3e',
-      close: '#b06000',
-      slower: '#d93025',
-      other: '#5f6368',
-    },
-    /** Write vs read series — not green/red (those mean faster/slower). */
-    write: { fill: '#7eb6ff', border: '#1565c0', ink: '#1565c0', bg: '#e3f2fd' },
-    read: { fill: '#4a148c', ink: '#4a148c', bg: '#f3e5f5' },
-    /** One series against another. The write/read pair is a different chart. */
-    n1: { fill: '#7eb6ff', ink: '#1565c0', bg: '#e3f2fd' },
-    n100: { fill: '#5d4037', ink: '#3e2723', bg: '#efebe9' },
-    compress: {
-      raw: { fill: '#5f6368', ink: '#3c4043', bg: '#eceff1' },
-      gzip: { fill: '#1565c0', ink: '#1565c0', bg: '#e3f2fd' },
-      zstd: { fill: '#6a1b9a', ink: '#4a148c', bg: '#f3e5f5' },
-    },
-    chipDefaultBg: '#f1f3f4',
-    tooltip: {
-      backgroundColor: 'rgba(32, 33, 36, 0.95)',
-      titleColor: '#ffffff',
-      bodyColor: '#ffffff',
-      borderColor: '#dadce0',
-      borderWidth: 1,
-      padding: 10,
-      bodyFont: fontStyle,
-      titleFont: { ...fontStyle, weight: 'bold' },
-    },
-  };
+  return isDarkTheme() ? EXP_THEME_DARK : EXP_THEME_LIGHT;
 }
 
 const L1_CAPTION =
@@ -220,39 +208,8 @@ function hasFiniteSeries(rows, key) {
   return (rows || []).some((r) => Number.isFinite(Number(r[key])));
 }
 
-function uniqueValues(rows, key) {
-  const seen = [];
-  const have = new Set();
-  for (const row of rows || []) {
-    const v = row?.[key];
-    if (v == null || v === '') continue;
-    const s = String(v);
-    if (have.has(s)) continue;
-    have.add(s);
-    seen.push(v);
-  }
-  return seen;
-}
-
-function seriesKey(row) {
-  if (row?.language) return `${row.language}\0${row.library || ''}`;
-  return String(row?.library || '');
-}
-
 function seriesLabel(row) {
-  return row?.label || (row?.language ? `${langAxis(row.language)} · ${row.library}` : String(row?.library || ''));
-}
-
-function uniqueSeriesKeys(rows) {
-  const seen = [];
-  const have = new Set();
-  for (const row of rows || []) {
-    const key = seriesKey(row);
-    if (!key || have.has(key)) continue;
-    have.add(key);
-    seen.push({ key, label: seriesLabel(row), language: row.language, library: row.library });
-  }
-  return seen;
+  return row?.label || (row?.language ? `${langLabel(row.language)} · ${row.library}` : String(row?.library || ''));
 }
 
 function rowsMatching(rows, match = {}, ignore = {}) {
@@ -366,27 +323,6 @@ function bestComparedPeers(row, rows, key) {
   return bestCompared(peerRows(row, rows), key);
 }
 
-const LANG_AXIS = {
-  csharp: 'C#',
-  rust: 'Rust',
-  go: 'Go',
-  python: 'Python',
-  javascript: 'JavaScript',
-  c: 'C',
-  java: 'Java',
-  kotlin: 'Kotlin',
-  mojo: 'Mojo',
-  php: 'PHP',
-  cpp: 'C++',
-  swift: 'Swift',
-  zig: 'Zig',
-  fortran: 'Fortran',
-};
-
-function langAxis(id) {
-  return LANG_AXIS[id] || String(id || '');
-}
-
 function rowTitle(row) {
   if (!row) return '';
   const name = row.label || row.library || '';
@@ -417,9 +353,7 @@ function getHatch(t) {
   return hatchPatterns[key];
 }
 
-function l1Fill(row, rows) {
-  const t = expTheme();
-  const tier = displayTier(row, rows);
+function l1FillForTier(tier, t = expTheme()) {
   if (tier === 'skip') return 'transparent';
   if (tier === 'fastest') return t.tierFill.fastest;
   if (tier === 'similar') return t.tierFill.similar;
@@ -428,9 +362,7 @@ function l1Fill(row, rows) {
   return t.tierFill.other;
 }
 
-function l1Stroke(row, rows) {
-  const t = expTheme();
-  const tier = displayTier(row, rows);
+function l1StrokeForTier(tier, t = expTheme()) {
   if (tier === 'skip') return t.tierStroke.skip;
   if (tier === 'fastest' || tier === 'similar') return t.tierStroke.fastest;
   if (tier === 'close') return t.tierStroke.close;
@@ -754,74 +686,11 @@ function suggestedMax(values, stds = []) {
   return m > 0 ? m * 1.12 : undefined;
 }
 
-function mountRelative(canvas, rows) {
-  const values = rows.map((r) => {
-    const best = bestComparedPeers(r, rows, 'total_median_ns');
-    const v = Number(r.total_median_ns);
-    if (!Number.isFinite(v) || !Number.isFinite(best) || best <= 0) return null;
-    return v / best;
-  });
-  const stds = rows.map((r) => {
-    const std = totalStdUs(r);
-    const best = bestComparedPeers(r, rows, 'total_median_ns');
-    if (std == null || !Number.isFinite(best) || best <= 0) return null;
-    return std / (best / 1000);
-  });
-  return makeBarChart(
-    canvas,
-    {
-      type: 'bar',
-      plugins: [
-        makeErrorBarsPlugin(stds, 0),
-        makeValueLabelsPlugin({ rows, stds, format: (v) => `${formatSig(v, 2)}×`, datasetIndex: 0 }),
-      ],
-      data: {
-        labels: rows.map((r) => r.label || r.library),
-        datasets: [
-          {
-            data: values,
-            backgroundColor: rows.map((r) => l1Fill(r, rows)),
-            borderColor: rows.map((r) => l1Stroke(r, rows)),
-            borderWidth: 1.5,
-            borderDash: (ctx) => l1BorderDash(rows[ctx.dataIndex] || {}),
-            borderRadius: 3,
-            barPercentage: 0.72,
-            categoryPercentage: 0.8,
-          },
-        ],
-      },
-      options: {
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        layout: { padding: { right: 72, left: 4, top: 4, bottom: 4 } },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            ...expTheme().tooltip,
-            callbacks: {
-              title: (items) => rowTitle(rows[items[0]?.dataIndex]),
-              label: (item) => l1TooltipLines(rows[item.dataIndex], null, rows),
-            },
-          },
-        },
-        scales: {
-          x: {
-            ...commonScaleX('× that language’s fastest', (v) => `${formatSig(v, 2)}×`),
-            suggestedMax: suggestedMax(values, stds),
-          },
-          y: commonScaleY(rows),
-        },
-      },
-    },
-    'relative'
-  );
-}
-
 function mountLatency(canvas, rows, lang) {
+  const t = expTheme();
   const stds = rows.map(totalStdUs);
   const values = rows.map((r) => Number(r.total_median_ns) / 1000);
+  const tiers = rows.map((r) => displayTier(r, rows));
   return makeBarChart(
     canvas,
     {
@@ -835,8 +704,8 @@ function mountLatency(canvas, rows, lang) {
       datasets: [
         {
           data: values,
-          backgroundColor: rows.map((r) => l1Fill(r, rows)),
-          borderColor: rows.map((r) => l1Stroke(r, rows)),
+          backgroundColor: tiers.map((tier) => l1FillForTier(tier, t)),
+          borderColor: tiers.map((tier) => l1StrokeForTier(tier, t)),
           borderWidth: 1.5,
           borderDash: (ctx) => l1BorderDash(rows[ctx.dataIndex] || {}),
           borderRadius: 3,
@@ -854,7 +723,7 @@ function mountLatency(canvas, rows, lang) {
       plugins: {
         legend: { display: false },
         tooltip: {
-          ...expTheme().tooltip,
+          ...t.tooltip,
           callbacks: {
             title: (items) => rowTitle(rows[items[0]?.dataIndex]),
             label: (item) => l1TooltipLines(rows[item.dataIndex], null, rows),
@@ -979,8 +848,10 @@ function sortRowsBySize(rows) {
 }
 
 function mountSize(canvas, rows) {
+  const t = expTheme();
   const sorted = sortRowsBySize(rows);
   const bestSize = bestCompared(sorted, 'size_bytes');
+  const tiers = sorted.map((r) => displayTier(r, sorted));
   return makeBarChart(
     canvas,
     {
@@ -991,8 +862,8 @@ function mountSize(canvas, rows) {
       datasets: [
         {
           data: sorted.map((r) => Number(r.size_bytes)),
-          backgroundColor: sorted.map((r) => l1Fill(r, sorted)),
-          borderColor: sorted.map((r) => l1Stroke(r, sorted)),
+          backgroundColor: tiers.map((tier) => l1FillForTier(tier, t)),
+          borderColor: tiers.map((tier) => l1StrokeForTier(tier, t)),
           borderWidth: 1.5,
           borderDash: (ctx) => (isShapeSkip(sorted[ctx.dataIndex] || {}) ? [3, 2] : []),
           borderRadius: 3,
@@ -1010,7 +881,7 @@ function mountSize(canvas, rows) {
       plugins: {
         legend: { display: false },
         tooltip: {
-          ...expTheme().tooltip,
+          ...t.tooltip,
           callbacks: {
             title: (items) => rowTitle(sorted[items[0]?.dataIndex]),
             label: (item) => {
@@ -1105,13 +976,13 @@ function mountCompress(canvas, rows) {
 
 function mountSizeVsPoints(canvas, rows, { byLanguage = false } = {}) {
   const t = expTheme();
-  const points = uniqueValues(rows, 'points')
+  const points = unique(rows, 'points')
     .map(Number)
     .filter(Number.isFinite)
     .sort((a, b) => a - b);
-  const seriesIds = byLanguage ? uniqueValues(rows, 'language') : uniqueValues(rows, 'library');
+  const seriesIds = byLanguage ? unique(rows, 'language') : unique(rows, 'library');
   const datasets = seriesIds.map((id, i) => ({
-    label: byLanguage ? langAxis(id) : String(id),
+    label: byLanguage ? langLabel(id) : String(id),
     data: points.map((p) => {
       if (byLanguage) {
         const slice = rows.filter(
@@ -1167,146 +1038,6 @@ function mountSizeVsPoints(canvas, rows, { byLanguage = false } = {}) {
       },
     },
     'curve'
-  );
-}
-
-function mountLatencyVsN(canvas, rows) {
-  const t = expTheme();
-  const keys = [];
-  const byKey = new Map();
-  for (const row of rows) {
-    const key = seriesKey(row);
-    if (!byKey.has(key)) {
-      byKey.set(key, {});
-      keys.push(key);
-    }
-    byKey.get(key)[String(row.n)] = row;
-  }
-  const sorted = [...keys].sort((a, b) => {
-    const ta = Number(byKey.get(a)['1']?.total_median_ns) || 1e18;
-    const tb = Number(byKey.get(b)['1']?.total_median_ns) || 1e18;
-    return ta - tb;
-  });
-  const proxy = sorted.map((key) => {
-    const row = byKey.get(key)['1'] || byKey.get(key)['100'] || { library: key };
-    return { ...row, label: seriesLabel(row) };
-  });
-  const series = [
-    { n: '1', label: '1 record', color: t.n1.fill },
-    { n: '100', label: '100 records', color: t.n100.fill },
-  ];
-  const datasets = series.map((s) => ({
-    label: s.label,
-    data: sorted.map((key) => {
-      const v = Number(byKey.get(key)[s.n]?.total_median_ns);
-      return Number.isFinite(v) ? v / 1000 : null;
-    }),
-    backgroundColor: s.color,
-    borderRadius: 3,
-    barPercentage: 0.9,
-    categoryPercentage: 0.7,
-  }));
-  return makeBarChart(
-    canvas,
-    {
-      type: 'bar',
-      data: { labels: proxy.map((r) => r.label || r.library), datasets },
-      options: {
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        layout: { padding: { right: 24, left: 4, top: 4, bottom: 4 } },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            ...t.tooltip,
-            callbacks: {
-              title: (items) => rowTitle(proxy[items[0]?.dataIndex]),
-              label: (item) => {
-                const v = item.parsed.x;
-                return `${item.dataset.label}  ${Number.isFinite(v) ? formatSig(v) : '—'} µs`;
-              },
-            },
-          },
-        },
-        scales: {
-          x: { ...commonScaleX('µs', formatSig), stacked: false },
-          y: { ...commonScaleY(proxy), stacked: false },
-        },
-      },
-    },
-    'vsn'
-  );
-}
-
-function mountRankSlope(canvas, rows) {
-  const t = expTheme();
-  const kinds = uniqueValues(rows, 'kind');
-  const series = uniqueSeriesKeys(rows);
-  const byLang = mixedLanguages(rows);
-  const rankByKind = new Map();
-  for (const kind of kinds) {
-    const ranks = new Map();
-    const timed = rows.filter(
-      (r) => String(r.kind) === String(kind) && Number.isFinite(Number(r.total_median_ns))
-    );
-    const groups = byLang ? uniqueValues(timed, 'language') : [null];
-    for (const lang of groups) {
-      const slice = timed
-        .filter((r) => (lang == null ? true : r.language === lang))
-        .sort((a, b) => Number(a.total_median_ns) - Number(b.total_median_ns));
-      slice.forEach((r, i) => ranks.set(seriesKey(r), i + 1));
-    }
-    rankByKind.set(String(kind), ranks);
-  }
-  const labels = kinds.map((k) => KIND_AXIS[k] || String(k));
-  const datasets = series.map((s, i) => ({
-    label: s.label,
-    data: kinds.map((kind) => rankByKind.get(String(kind))?.get(s.key) ?? null),
-    borderColor: paletteAt(i).fill,
-    backgroundColor: paletteAt(i).fill,
-    tension: 0.1,
-    spanGaps: true,
-  }));
-  return makeBarChart(
-    canvas,
-    {
-      type: 'line',
-      data: { labels, datasets },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            ...t.tooltip,
-            callbacks: {
-              label: (item) => {
-                const v = item.parsed.y;
-                return `${item.dataset.label}  rank ${Number.isFinite(v) ? v : '—'}`;
-              },
-            },
-          },
-        },
-        scales: {
-          x: {
-            title: { display: true, text: 'record shape', color: t.tickColor, font: { ...fontStyle, weight: 'bold' } },
-            grid: { color: t.gridColor },
-            ticks: { color: t.tickColor, font: fontStyle },
-          },
-          y: {
-            reverse: true,
-            min: 1,
-            title: { display: true, text: 'rank (1 = fastest)', color: t.tickColor, font: { ...fontStyle, weight: 'bold' } },
-            grid: { color: t.gridColor },
-            ticks: { color: t.tickColor, font: fontStyle, stepSize: 1 },
-          },
-        },
-      },
-    },
-    'ranks'
   );
 }
 
@@ -1516,8 +1247,8 @@ export function mountExperimentFigures(mount, ctx) {
       builders.push((canvas) => mountCompress(canvas, rows));
     } else if (type === 'C1') {
       const curveRows = rowsMatching(allRows, match, { n: true, kind: true });
-      const byLanguage = crossLang && uniqueValues(curveRows, 'language').length > 1;
-      const series = byLanguage ? uniqueValues(curveRows, 'language').map(langAxis) : uniqueValues(curveRows, 'library');
+      const byLanguage = crossLang && unique(curveRows, 'language').length > 1;
+      const series = byLanguage ? unique(curveRows, 'language').map((id) => langLabel(id)) : unique(curveRows, 'library');
       parts.push(
         figureHtml({
           title: byLanguage ? 'Smallest size vs how many sensor readings' : 'Size vs how many sensor readings',
@@ -1532,33 +1263,6 @@ export function mountExperimentFigures(mount, ctx) {
         })
       );
       builders.push((canvas) => mountSizeVsPoints(canvas, curveRows, { byLanguage }));
-    } else if (type === 'C2') {
-      const t = expTheme();
-      const pairRows = rowsMatching(allRows, match, { n: true });
-      const nSeries = uniqueSeriesKeys(pairRows).length;
-      parts.push(
-        figureHtml({
-          title: 'One record vs one hundred (µs)',
-          helpHtml: `${seriesChip('1 record', t.n1.fill, t.n1.ink, t.n1.bg)} ${seriesChip('100 records', t.n100.fill, t.n100.ink, t.n100.bg)}${crossLang ? ' Every language shares this microsecond axis.' : ''}`,
-          pngId: 'exp-png-vsn',
-          height: plotHeight(nSeries, crossLang),
-          canvasLabel: `Grouped bar chart of write-plus-read time at n=1 and n=100 for ${lang}`,
-        })
-      );
-      builders.push((canvas) => mountLatencyVsN(canvas, pairRows));
-    } else if (type === 'R1') {
-      const rankRows = rowsMatching(allRows, match, { kind: true });
-      const series = uniqueSeriesKeys(rankRows);
-      parts.push(
-        figureHtml({
-          title: 'Does the rank hold if the record changes?',
-          helpHtml: `Each line is one library${crossLang ? ' in one language' : ''}. Rank 1 is fastest <em>in that language</em>. Lines that cross mean the winner depends on the record shape.<br>${libraryChips(series.map((s) => s.label))}`,
-          pngId: 'exp-png-ranks',
-          height: Math.max(340, 140 + series.length * 16),
-          canvasLabel: `Slopegraph of library rank across record shapes for ${lang}`,
-        })
-      );
-      builders.push((canvas) => mountRankSlope(canvas, rankRows));
     }
   }
 

@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import argparse
-import csv
 from pathlib import Path
 
 from snapshot_io import write_json_gz
 from splice_rows import (
+    CSHARP_KILN_WIRE_SIZE,
+    KILN_WIRE_SIZE,
     REPO,
     SUITE_TYPES,
     TENSOR_TYPES,
@@ -17,14 +18,14 @@ from splice_rows import (
     export_stats,
     load_published_stats,
     now_iso,
+    serializer_census,
+    strip_effect_vs_fastest,
     validate_csv_records,
     validate_group_variants,
 )
 
 NAME = "gld-kiln"
 MIN_REPS = 100
-CSHARP_SIZE = {"tensor": 5_592_424, "tensor_view": 5_592_424, "prompt": 32_796, "shard": 2_448_080, "request": 32_832}
-WIRE_SIZE = {"tensor": 4_194_316, "tensor_view": 4_194_316, "prompt": 24_596, "shard": 1_836_060, "request": 24_623}
 RUNS = {
     "c": {"suite": "logs/c/2026-10-21-kiln-c-suite.csv", "tensor": "logs/c/2026-10-21-kiln-c-tensor.csv"},
     "cpp": {"suite": "logs/cpp/2026-10-21-kiln-cpp-suite.csv", "tensor": "logs/cpp/2026-10-21-kiln-cpp-tensor.csv"},
@@ -40,32 +41,21 @@ RUNS = {
 }
 
 
-def _census(groups: list) -> dict[tuple, int]:
-    out: dict[tuple, int] = {}
-    for g in groups:
-        if str(g.get("serializer") or "") != NAME:
-            key = (str(g.get("serializer") or ""), _base(g.get("test_data")), _norm(g.get("data_type_instance_count")))
-            out[key] = out.get(key, 0) + 1
-    return out
-
-
-def _check_sizes(lang: str, csv_path: Path, kind: str) -> None:
+def _check_sizes(lang: str, csv_path: Path, records: list[dict], kind: str) -> None:
     if kind != "tensor":
         return
-    expected = CSHARP_SIZE if lang == "csharp" else WIRE_SIZE
-    with csv_path.open(newline="", encoding="utf-8") as handle:
-        rows = list(csv.DictReader(handle))
-    found: dict[str, set[str]] = {}
-    for row in rows:
-        found.setdefault(row.get("TestDataName") or "", set()).add(row.get("Size") or "")
+    expected = CSHARP_KILN_WIRE_SIZE if lang == "csharp" else KILN_WIRE_SIZE
+    found: dict[str, set[int]] = {}
+    for row in records:
+        found.setdefault(str(row.get("TestDataName") or ""), set()).add(int(_norm(row.get("Size"))))
     for type_id, size in expected.items():
-        if found.get(type_id) != {str(size)}:
+        if found.get(type_id) != {size}:
             raise SystemExit(f"{csv_path}: {type_id} size {found.get(type_id)} != {size}")
 
 
 def _analyze(lang: str, csv_path: Path, kind: str) -> tuple[list, dict]:
-    _check_sizes(lang, csv_path, kind)
     records, reps = validate_csv_records(csv_path, lang, MIN_REPS)
+    _check_sizes(lang, csv_path, records, kind)
     allowed = SUITE_TYPES if kind == "suite" else TENSOR_TYPES
     want_n = {1, 100} if kind == "suite" else {1}
     if (
@@ -77,11 +67,7 @@ def _analyze(lang: str, csv_path: Path, kind: str) -> tuple[list, dict]:
         raise SystemExit(f"{csv_path}: invalid kiln rows")
     fresh = export_stats(records, lang)
     groups = list(fresh.get("groups") or [])
-    for group in groups:
-        for metrics in (group.get("variants") or {}).values():
-            if isinstance(metrics, dict):
-                for key in [k for k in metrics if k == "fastest_in_group" or str(k).startswith("effect_vs_fastest")]:
-                    metrics.pop(key, None)
+    strip_effect_vs_fastest(groups)
     return groups, {"rows": len(records), "reps": reps, "version": "0.2.0"}
 
 
@@ -125,7 +111,7 @@ def splice_language(lang: str, *, dry_run: bool) -> None:
     _validate(lang, suite_groups, published, "suite")
     _validate(lang, tensor_groups, published, "tensor")
     new_groups = suite_groups + tensor_groups
-    before = _census(published)
+    before = serializer_census(published, exclude=NAME)
     stats_keep = [g for g in published if str(g.get("serializer") or "") != NAME]
     replaced = len(published) - len(stats_keep)
     print(f"{lang}: suite {suite_meta['rows']} rows, tensor {tensor_meta['rows']} rows, {len(new_groups)} groups, replace {replaced}")
@@ -149,7 +135,7 @@ def splice_language(lang: str, *, dry_run: bool) -> None:
             "Other serializers were not recomputed."
         ),
     }
-    if _census(stats["groups"]) != before:
+    if serializer_census(stats["groups"], exclude=NAME) != before:
         raise SystemExit(f"{lang}: other serializers changed")
     write_json_gz(stats_path, stats)
     print(f"{lang}: wrote {len(new_groups)} gld-kiln groups")

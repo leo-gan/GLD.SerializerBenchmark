@@ -70,6 +70,7 @@ namespace GLD.SerializerBenchmark
                 sw.Write("[");
             }
             var first = true;
+            var decodeCache = new Dictionary<string, (bool ok, object got, string err)>();
             foreach (var suite in suites)
             {
                 if (!byFmt.TryGetValue(suite.Format, out var chosen) || chosen.Count == 0)
@@ -80,7 +81,7 @@ namespace GLD.SerializerBenchmark
                 foreach (var a in chosen)
                 foreach (var c in suite.Cases)
                 {
-                    var row = RunOne(suite, c, a);
+                    var row = RunOne(suite, c, a, decodeCache);
                     total++;
                     var outcome = (string)row["outcome"];
                     if (outcome == "pass") p++;
@@ -106,7 +107,6 @@ namespace GLD.SerializerBenchmark
                             row["observed"] = "unencodable preview";
                             sw.Write(JsonConvert.SerializeObject(row, JsonWriteSettings));
                         }
-                        sw.Flush();
                     }
                 }
             }
@@ -251,7 +251,7 @@ namespace GLD.SerializerBenchmark
                 new("Utf8Json", "json", SerializerVersionRegistry.Resolve("Utf8Json"), (b, _) => Utf8Json.JsonSerializer.Deserialize<object>(b), 8192),
                 // NetJSON can loop on a catalog input. A per-case limit records that
                 // case and continues, instead of dropping the whole row.
-                new("NetJSON", "json", SerializerVersionRegistry.Resolve("NetJSON"), (b, _) => NetJSON.NetJSON.Deserialize<object>(Encoding.UTF8.GetString(b)), 4096, 1500),
+                new("NetJSON", "json", SerializerVersionRegistry.Resolve("NetJSON"), (b, _) => NetJSON.NetJSON.Deserialize<object>(Encoding.UTF8.GetString(b)), 4096, 250),
                 new("ShapeShift.Json", "json", SerializerVersionRegistry.Resolve("ShapeShift.Json"), ShapeShiftCompliance.DecodeJson, 65536, 1500),
                 new("ShapeShift.Cbor", "cbor", SerializerVersionRegistry.Resolve("ShapeShift.Cbor"), ShapeShiftCompliance.DecodeCbor, 65536, 1500),
                 new("ShapeShift.MsgPack", "msgpack", SerializerVersionRegistry.Resolve("ShapeShift.MsgPack"), ShapeShiftCompliance.DecodeMsgPack, 65536, 1500),
@@ -542,8 +542,103 @@ namespace GLD.SerializerBenchmark
             return data.Length;
         }
 
-        private static Dictionary<string, object> RunOne(Suite suite, Case c, Adapter a)
+        private static Dictionary<string, object> PassRow(Suite suite, Case c, Adapter a) => new()
         {
+            ["id"] = c.Id,
+            ["language"] = "csharp",
+            ["serializer"] = a.Name,
+            ["serializer_version"] = a.Version,
+            ["format"] = suite.Format,
+            ["standard"] = suite.Standard,
+            ["standard_url"] = suite.StandardUrl ?? "",
+            ["version"] = suite.Version,
+            ["version_key"] = suite.Format + "." + suite.Version,
+            ["outcome"] = "pass",
+        };
+
+        private static Dictionary<string, object> RunOne(
+            Suite suite,
+            Case c,
+            Adapter a,
+            Dictionary<string, (bool ok, object got, string err)> decodeCache)
+        {
+            var schema = SchemaText(c.Schema);
+            var cacheKey = $"{a.Name}\0{a.Format}\0{c.InputEncoding ?? ""}\0{c.Input ?? ""}\0{schema ?? ""}";
+            object got = null;
+            bool ok;
+            string err;
+            if (decodeCache.TryGetValue(cacheKey, out var cached))
+            {
+                ok = cached.ok;
+                got = cached.got;
+                err = cached.err;
+            }
+            else
+            {
+                ok = true;
+                err = "";
+                try
+                {
+                    var raw = InputBytes(c);
+                    // TooDeep counts '{'/'[' bytes for text parsers that blow the stack.
+                    // Ion binary uses those bytes as data, and Ion text uses them as containers.
+                    if ((a.Format != "ion" && a.Format != "kiln" && TooDeep(raw)) || raw.Length > a.MaxBytes)
+                        throw new InvalidDataException("input too nested or large for this runner");
+                    if (a.TimeoutMs > 0)
+                    {
+                        var work = Task.Run(() => a.Decode(raw, schema));
+                        if (!work.Wait(a.TimeoutMs))
+                            throw new TimeoutException("decode exceeded " + a.TimeoutMs + " ms");
+                        got = work.Result;
+                    }
+                    else
+                    {
+                        got = a.Decode(raw, schema);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ok = false;
+                    err = ex.GetType().Name + ": " + ex.Message;
+                }
+                decodeCache[cacheKey] = (ok, got, err);
+            }
+            if (c.Expect == "any")
+            {
+                return PassRow(suite, c, a);
+            }
+            if (c.Expect == "reject")
+            {
+                if (!ok)
+                {
+                    return PassRow(suite, c, a);
+                }
+                var failRow = new Dictionary<string, object>
+                {
+                    ["id"] = c.Id,
+                    ["language"] = "csharp",
+                    ["serializer"] = a.Name,
+                    ["serializer_version"] = a.Version,
+                    ["format"] = suite.Format,
+                    ["standard"] = suite.Standard,
+                    ["standard_url"] = suite.StandardUrl ?? "",
+                    ["version"] = suite.Version,
+                    ["version_key"] = suite.Format + "." + suite.Version,
+                    ["requirement"] = c.Requirement,
+                    ["expect"] = c.Expect,
+                    ["section"] = c.Section,
+                    ["section_title"] = c.SectionTitle,
+                    ["section_url"] = c.SectionUrl,
+                    ["paragraph"] = c.Paragraph,
+                    ["title"] = c.Title,
+                    ["input"] = "",
+                    ["input_encoding"] = string.IsNullOrEmpty(c.InputEncoding) ? "utf-8" : c.InputEncoding,
+                    ["detail"] = "parser accepted input the spec requires to be rejected",
+                    ["observed"] = "accepted as " + Preview(got),
+                    ["outcome"] = "fail",
+                };
+                return failRow;
+            }
             var baseRow = new Dictionary<string, object>
             {
                 ["id"] = c.Id,
@@ -568,52 +663,6 @@ namespace GLD.SerializerBenchmark
                 ["observed"] = "",
                 ["outcome"] = "pass",
             };
-            object got = null;
-            var ok = true;
-            var err = "";
-            try
-            {
-                var raw = InputBytes(c);
-                // TooDeep counts '{'/'[' bytes for text parsers that blow the stack.
-                // Ion binary uses those bytes as data, and Ion text uses them as containers.
-                if ((a.Format != "ion" && a.Format != "kiln" && TooDeep(raw)) || raw.Length > a.MaxBytes)
-                    throw new InvalidDataException("input too nested or large for this runner");
-                var schema = SchemaText(c.Schema);
-                if (a.TimeoutMs > 0)
-                {
-                    var work = Task.Run(() => a.Decode(raw, schema));
-                    if (!work.Wait(a.TimeoutMs))
-                        throw new TimeoutException("decode exceeded " + a.TimeoutMs + " ms");
-                    got = work.Result;
-                }
-                else
-                {
-                    got = a.Decode(raw, schema);
-                }
-            }
-            catch (Exception ex)
-            {
-                ok = false;
-                err = ex.GetType().Name + ": " + ex.Message;
-            }
-            if (c.Expect == "any")
-            {
-                baseRow["observed"] = ok ? Preview(got) : err;
-                got = null;
-                return baseRow;
-            }
-            if (c.Expect == "reject")
-            {
-                if (!ok)
-                {
-                    baseRow["observed"] = err;
-                    return baseRow;
-                }
-                baseRow["outcome"] = "fail";
-                baseRow["detail"] = "parser accepted input the spec requires to be rejected";
-                baseRow["observed"] = "accepted as " + Preview(got);
-                return baseRow;
-            }
             if (!ok)
             {
                 baseRow["outcome"] = "fail";
@@ -628,8 +677,7 @@ namespace GLD.SerializerBenchmark
                 baseRow["observed"] = "got " + Preview(got) + ", want " + Preview(c.Decoded);
                 return baseRow;
             }
-            baseRow["observed"] = Preview(got);
-            return baseRow;
+            return PassRow(suite, c, a);
         }
 
         private static byte[] InputBytes(Case c)

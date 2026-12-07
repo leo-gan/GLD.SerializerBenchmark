@@ -94,18 +94,25 @@ foreach ($cells as $cell) {
         }
     }
 
+    $failed = [];
     foreach ($modes as $mode) {
         for ($rep = 0; $rep < $repetitions; $rep++) {
-            $names = array_keys($ready);
+            $names = array_values(array_filter(
+                array_keys($ready),
+                static fn (string $nm): bool => !isset($failed[$nm]),
+            ));
+            if ($names === []) {
+                break;
+            }
             if ($strategy !== 'none') {
                 $names = Schedule::shuffle($names, $seed, $typeId, $n, $hash, $mode, $rep);
             }
-            $pos = 0;
-            foreach ($names as $name) {
+            foreach ($names as $pos => $name) {
+                if (isset($failed[$name])) {
+                    continue;
+                }
                 /** @var Serializer $ser */
                 $ser = $ready[$name]['ser'];
-                $pos++;
-                $runOrder++;
                 try {
                     if ($mode === 'bytes') {
                         $t0 = hrtime(true);
@@ -130,6 +137,14 @@ foreach ($cells as $cell) {
                     $ok = fidelity($value, $back) ? 1.0 : 0.0;
                     if ($ok < 1.0) {
                         $errors[] = csvRow([$typeId, $name, $mode, (string) $rep, 'fidelity']);
+                        $failed[$name] = true;
+                    }
+                    $ro = '';
+                    $sp = '';
+                    if ($recordRO) {
+                        $ro = (string) $runOrder;
+                        $sp = (string) $pos;
+                        $runOrder++;
                     }
                     $lines[] = csvRow([
                         'php',
@@ -152,13 +167,14 @@ foreach ($cells as $cell) {
                         $ser->streamMode(),
                         (string) $n,
                         $hash,
-                        $recordRO ? (string) $runOrder : '',
-                        (string) $pos,
+                        $ro,
+                        $sp,
                         (string) $ready[$name]['gz'],
                         (string) $ready[$name]['zs'],
                     ]);
                 } catch (\Throwable $e) {
                     $errors[] = csvRow([$typeId, $name, $mode, (string) $rep, $e->getMessage()]);
+                    $failed[$name] = true;
                 }
             }
         }

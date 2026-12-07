@@ -91,13 +91,13 @@ check_php() {
     php_bin="$(command -v php)"
   fi
   if [[ -n "$php_bin" ]]; then
-    ver="$("$php_bin" -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')"
-    major="$("$php_bin" -r 'echo PHP_MAJOR_VERSION;')"
-    minor="$("$php_bin" -r 'echo PHP_MINOR_VERSION;')"
-    if [[ "$major" -gt 8 || ( "$major" -eq 8 && "$minor" -ge 2 ) ]]; then
-      ok "php $("$php_bin" -v | head -1)"
+    local info major minor full_ver
+    info="$("$php_bin" -r 'echo PHP_MAJOR_VERSION."\t".PHP_MINOR_VERSION."\t".PHP_VERSION;' 2>/dev/null || true)"
+    IFS=$'\t' read -r major minor full_ver <<< "$info"
+    if [[ -n "$major" && ( "$major" -gt 8 || ( "$major" -eq 8 && "$minor" -ge 2 ) ) ]]; then
+      ok "php ${full_ver}"
     else
-      miss "php 8.2+ (found: $ver) — ./scripts/install-host-requirements.sh php"
+      miss "php 8.2+ (found: ${full_ver:-unknown}) — ./scripts/install-host-requirements.sh php"
     fi
   else
     miss "php 8.2+ — ./scripts/install-host-requirements.sh php"
@@ -109,8 +109,8 @@ check_php() {
   fi
 }
 
-check_kotlin() {
-  echo "kotlin"
+_check_jdk21() {
+  local hint_lang="$1"
   local java_bin=""
   if [[ -x "${HOME}/.local/jdk-21/bin/java" ]]; then
     java_bin="${HOME}/.local/jdk-21/bin/java"
@@ -118,16 +118,38 @@ check_kotlin() {
     java_bin="$(command -v java)"
   fi
   if [[ -n "$java_bin" ]]; then
+    local ver major
     ver="$("$java_bin" -version 2>&1 | head -1)"
-    major="$("$java_bin" -XshowSettings:properties -version 2>&1 | awk -F'= ' '/java.specification.version/ {print $2}' | tr -d ' \r' | cut -d. -f1)"
+    major="$(printf '%s\n' "$ver" | sed -n 's/.*"\([0-9][0-9]*\).*/\1/p')"
     if [[ -n "$major" && "$major" -ge 21 ]]; then
       ok "java $ver"
     else
-      miss "java 21+ (found: $ver) — ./scripts/install-host-requirements.sh kotlin"
+      miss "java 21+ (found: $ver) — ./scripts/install-host-requirements.sh $hint_lang"
     fi
   else
-    miss "java 21+ — ./scripts/install-host-requirements.sh kotlin"
+    miss "java 21+ — ./scripts/install-host-requirements.sh $hint_lang"
   fi
+}
+
+_check_capnp() {
+  local hint_lang="$1"
+  local prefix="${HOME}/.local"
+  if [[ -f "${prefix}/include/capnp/generated-header-support.h" ]]; then
+    ok "capnproto headers (${prefix}/include/capnp)"
+  else
+    miss "capnproto C++ headers — ./scripts/install-host-requirements.sh $hint_lang"
+  fi
+  if [[ -f "${prefix}/lib/libcapnp.so" ]] || [[ -f "${prefix}/lib/libcapnp.a" ]] \
+    || [[ -f "${prefix}/lib64/libcapnp.so" ]] || [[ -f "${prefix}/lib64/libcapnp.a" ]]; then
+    ok "libcapnp under ${prefix}/lib"
+  else
+    miss "libcapnp — ./scripts/install-host-requirements.sh $hint_lang"
+  fi
+}
+
+check_kotlin() {
+  echo "kotlin"
+  _check_jdk21 kotlin
   if [[ -x "${PROJECT_ROOT}/kotlin/gradlew" ]]; then
     ok "kotlin/gradlew (in-tree Gradle wrapper)"
   else
@@ -138,23 +160,7 @@ check_kotlin() {
 
 check_java() {
   echo "java"
-  local java_bin=""
-  if [[ -x "${HOME}/.local/jdk-21/bin/java" ]]; then
-    java_bin="${HOME}/.local/jdk-21/bin/java"
-  elif command -v java >/dev/null 2>&1; then
-    java_bin="$(command -v java)"
-  fi
-  if [[ -n "$java_bin" ]]; then
-    ver="$("$java_bin" -version 2>&1 | head -1)"
-    major="$("$java_bin" -XshowSettings:properties -version 2>&1 | awk -F'= ' '/java.specification.version/ {print $2}' | tr -d ' \r' | cut -d. -f1)"
-    if [[ -n "$major" && "$major" -ge 21 ]]; then
-      ok "java $ver"
-    else
-      miss "java 21+ (found: $ver) — ./scripts/install-host-requirements.sh java"
-    fi
-  else
-    miss "java 21+ — ./scripts/install-host-requirements.sh java"
-  fi
+  _check_jdk21 java
   if command -v mvn >/dev/null 2>&1 || [[ -x "${HOME}/.local/maven/bin/mvn" ]]; then
     ok "mvn"
   else
@@ -200,29 +206,19 @@ check_swift() {
   fi
   if command -v swift >/dev/null 2>&1; then
     # Package.swift is `swift-tools-version: 6.0`. Swift 5.10 cannot parse it.
-    local swift_ver swift_major
-    swift_ver="$(swift --version 2>/dev/null | sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p' | head -1)"
+    local swift_line swift_ver swift_major
+    swift_line="$(swift --version 2>/dev/null | head -1)"
+    swift_ver="$(printf '%s\n' "$swift_line" | sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p')"
     swift_major="${swift_ver%%.*}"
     if [[ -n "$swift_major" && "$swift_major" -ge 6 ]]; then
-      ok "swift ${swift_ver} ($(swift --version 2>/dev/null | head -1))"
+      ok "swift ${swift_ver} (${swift_line})"
     else
       miss "swift 6.0+ (Package.swift tools version; found: ${swift_ver:-unknown}) — ./scripts/install-host-requirements.sh swift"
     fi
   else
     miss "swift 6.0+ — ./scripts/install-host-requirements.sh swift"
   fi
-  local prefix="${HOME}/.local"
-  if [[ -f "${prefix}/include/capnp/generated-header-support.h" ]]; then
-    ok "capnproto headers (${prefix}/include/capnp)"
-  else
-    miss "capnproto C++ headers — ./scripts/install-host-requirements.sh swift (installs Cap'n Proto ${prefix})"
-  fi
-  if [[ -f "${prefix}/lib/libcapnp.so" ]] || [[ -f "${prefix}/lib/libcapnp.a" ]] \
-    || [[ -f "${prefix}/lib64/libcapnp.so" ]] || [[ -f "${prefix}/lib64/libcapnp.a" ]]; then
-    ok "libcapnp under ${prefix}/lib"
-  else
-    miss "libcapnp — ./scripts/install-host-requirements.sh swift"
-  fi
+  _check_capnp swift
 }
 
 check_zig() {
@@ -241,18 +237,7 @@ check_zig() {
   else
     miss "zig 0.16.x — ./scripts/install-host-requirements.sh zig"
   fi
-  local prefix="${HOME}/.local"
-  if [[ -f "${prefix}/include/capnp/generated-header-support.h" ]]; then
-    ok "capnproto headers (${prefix}/include/capnp)"
-  else
-    miss "capnproto C++ headers — ./scripts/install-host-requirements.sh zig"
-  fi
-  if [[ -f "${prefix}/lib/libcapnp.so" ]] || [[ -f "${prefix}/lib/libcapnp.a" ]] \
-    || [[ -f "${prefix}/lib64/libcapnp.so" ]] || [[ -f "${prefix}/lib64/libcapnp.a" ]]; then
-    ok "libcapnp under ${prefix}/lib"
-  else
-    miss "libcapnp — ./scripts/install-host-requirements.sh zig"
-  fi
+  _check_capnp zig
 }
 
 check_fortran() {
@@ -303,8 +288,9 @@ check_mojo() {
     miss "pixi — ./scripts/install-host-requirements.sh mojo"
   fi
   if [[ -d "$PROJECT_ROOT/mojo" ]]; then
-    if (cd "$PROJECT_ROOT/mojo" && pixi run mojo --version >/dev/null 2>&1); then
-      ok "mojo ($(cd "$PROJECT_ROOT/mojo" && pixi run mojo --version 2>/dev/null | head -1))"
+    local mojo_ver=""
+    if mojo_ver="$(cd "$PROJECT_ROOT/mojo" && pixi run mojo --version 2>/dev/null | head -1)" && [[ -n "$mojo_ver" ]]; then
+      ok "mojo ($mojo_ver)"
     else
       miss "mojo 1.1 in mojo/ pixi env — ./scripts/install-host-requirements.sh mojo"
     fi
@@ -313,31 +299,7 @@ check_mojo() {
   fi
 }
 
-KNOWN=(analysis csharp python go rust javascript c java kotlin php cpp swift zig mojo fortran)
-
-resolve_targets() {
-  local args=("$@")
-  if [[ ${#args[@]} -eq 0 ]]; then
-    # enabled languages from config + analysis
-    local enabled
-    enabled="$(bench_read_config --enabled-langs 2>/dev/null || true)"
-    TARGETS=(analysis)
-    if [[ -n "$enabled" ]]; then
-      # shellcheck disable=SC2206
-      TARGETS+=( $enabled )
-    else
-      TARGETS+=(csharp python go rust javascript c java kotlin php cpp swift zig mojo fortran)
-    fi
-    return
-  fi
-  if [[ "${args[0]}" == "--all" ]]; then
-    TARGETS=("${KNOWN[@]}")
-    return
-  fi
-  TARGETS=("${args[@]}")
-}
-
-resolve_targets "$@"
+bench_resolve_targets "$@"
 echo "Host requirement check (PATH includes user-local toolchains)"
 echo "Repo: $PROJECT_ROOT"
 echo

@@ -8,15 +8,13 @@ source "$PROJECT_ROOT/scripts/lib/config.sh"
 
 bench_init_runner rust serde_json "$@"
 
-if [[ ! -f "$PROJECT_ROOT/build/kiln-asm/libkiln_asm_bench.a" ]]; then
-    echo "[INFO] Building shared gld-kiln-asm benchmark library..."
-    "$PROJECT_ROOT/scripts/build-kiln-asm-bench.sh"
-fi
-
-echo "[INFO] Building Rust benchmark (release, mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)..."
 cd "$RUST_DIR"
-source "$HOME/.cargo/env" 2>/dev/null || true
-cargo build --release 2>&1 | tail -5
+if [[ "${BENCHMARK_SKIP_BUILD:-0}" != "1" || ! -x "$RUST_DIR/target/release/serializer-benchmark-rust" ]]; then
+  bench_ensure_kiln_asm
+  echo "[INFO] Building Rust benchmark (release, mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)..."
+  source "$HOME/.cargo/env" 2>/dev/null || true
+  cargo build --release 2>&1 | tail -5
+fi
 
 echo "[INFO] Running: target/release/serializer-benchmark-rust ${ARGS[*]}"
 ./target/release/serializer-benchmark-rust "${ARGS[@]}" --log-dir "$LOG_DIR"

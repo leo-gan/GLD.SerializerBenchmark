@@ -277,11 +277,19 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, opt: Options) !void {
             zs[i] = pair[1];
         }
 
+        var failed: [32]bool = .{false} ** 32;
         for (modes) |mode| {
             var rep: u32 = 0;
             while (rep < opt.repetitions) : (rep += 1) {
                 var order: [32]usize = undefined;
-                @memcpy(order[0..nready], ready[0..nready]);
+                var n_elig: usize = 0;
+                for (ready[0..nready]) |si| {
+                    if (!failed[si]) {
+                        order[n_elig] = si;
+                        n_elig += 1;
+                    }
+                }
+                if (n_elig == 0) break;
                 if (!std.mem.eql(u8, opt.strategy, "none")) {
                     const s = schedule.deriveScheduleSeed(
                         opt.seed,
@@ -291,12 +299,12 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, opt: Options) !void {
                         mode,
                         rep,
                     );
-                    schedule.fisherYates(order[0..nready], s);
+                    schedule.fisherYates(order[0..n_elig], s);
                 }
                 var pos: i32 = 0;
-                for (order[0..nready]) |si| {
-                    pos += 1;
-                    run_order += 1;
+                for (order[0..n_elig]) |si| {
+                    defer pos += 1;
+                    if (failed[si]) continue;
                     const bi = indexOf(&ready, nready, si) orelse 0;
                     var trial_arena = std.heap.ArenaAllocator.init(allocator);
                     defer trial_arena.deinit();
@@ -309,6 +317,12 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, opt: Options) !void {
                         trial_arena.allocator(),
                     );
                     if (measured) |m| {
+                        const ro: ?i32 = if (opt.record_run_order) blk: {
+                            const cur = run_order;
+                            run_order += 1;
+                            break :blk cur;
+                        } else null;
+                        const sp: ?i32 = if (opt.record_run_order) pos else null;
                         const stream_label = if (std.mem.eql(u8, mode, "stream") and cell.fixtures.len > 1)
                             "adapted"
                         else
@@ -328,8 +342,8 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, opt: Options) !void {
                             stream_label,
                             cell.instance_count,
                             cell.type_config_hash,
-                            if (opt.record_run_order) run_order else null,
-                            if (opt.record_run_order) pos else null,
+                            ro,
+                            sp,
                             gz[bi],
                             zs[bi],
                         ) catch {};
@@ -338,6 +352,7 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, opt: Options) !void {
                             sers[si].name, cell.type_id, mode, @errorName(e),
                         });
                         errors.write(cell.type_id, sers[si].name, mode, rep, @errorName(e));
+                        failed[si] = true;
                     }
                 }
             }

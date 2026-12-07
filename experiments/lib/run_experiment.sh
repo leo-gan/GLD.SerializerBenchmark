@@ -8,8 +8,8 @@ REPO="$(cd "$HERE/../.." && pwd)"
 EXP_FOLDER="$(basename "$HERE")"
 EXP_TAG="${EXP_TAG:-[exp-${EXP_FOLDER%%-*}]}"
 
-# User-local toolchains (same places install-host-requirements.sh uses).
-export PATH="${HOME}/.local/go/bin:${HOME}/.cargo/bin:${HOME}/.dotnet:${HOME}/.local/zig:${PATH}"
+# shellcheck source=../../scripts/lib/config.sh
+source "$REPO/scripts/lib/config.sh"
 
 declare -A RUNNER=(
   [python]="$REPO/python/scripts/run-benchmarks.sh"
@@ -28,15 +28,18 @@ declare -A RUNNER=(
   [fortran]="$REPO/fortran/scripts/run-benchmarks.sh"
 )
 
+_analysis_py() {
+  (
+    cd "$REPO/analysis"
+    uv run --no-sync python "$@"
+  )
+}
+
 # experiment.yaml is the file to edit. run.yaml is written from it.
-(
-  cd "$REPO/analysis"
-  uv run python "$REPO/experiments/lib/experiment_config.py" write-run "$HERE/experiment.yaml"
-)
+_analysis_py "$REPO/experiments/lib/experiment_config.py" write-run "$HERE/experiment.yaml"
 
 mapfile -t CONFIG_LANGS < <(
-  cd "$REPO/analysis"
-  uv run python "$REPO/experiments/lib/experiment_config.py" languages "$HERE/experiment.yaml"
+  _analysis_py "$REPO/experiments/lib/experiment_config.py" languages "$HERE/experiment.yaml"
 )
 
 if [[ $# -eq 0 ]]; then
@@ -49,11 +52,8 @@ export BENCHMARK_RUN_CONFIG="$HERE/run.yaml"
 export BENCHMARK_REPO_ROOT="$REPO"
 export BENCHMARK_SEED="${BENCHMARK_SEED:-42}"
 
-if [[ -f "$HERE/python/save_sample.py" && "${SAVE_SAMPLE_WHEN:-always}" == "always" ]]; then
-  (
-    cd "$REPO/analysis"
-    uv run python "$HERE/python/save_sample.py"
-  )
+if [[ -f "$HERE/experiment.yaml" && "${SAVE_SAMPLE_WHEN:-always}" == "always" ]]; then
+  _analysis_py "$REPO/experiments/lib/save_sample.py" "$HERE"
 fi
 
 run_one() {
@@ -78,11 +78,8 @@ run_one() {
   echo "$EXP_TAG ===== $lang ====="
   echo "$EXP_TAG logs: $log_dir"
 
-  if [[ "$lang" == "python" && -f "$HERE/python/save_sample.py" && "${SAVE_SAMPLE_WHEN:-always}" == "python" ]]; then
-    (
-      cd "$REPO/analysis"
-      uv run python "$HERE/python/save_sample.py"
-    )
+  if [[ "$lang" == "python" && "${SAVE_SAMPLE_WHEN:-always}" == "python" ]]; then
+    _analysis_py "$REPO/experiments/lib/save_sample.py" "$HERE"
   fi
 
   if LOG_DIR="$log_dir" BENCHMARK_RUN_CONFIG="$HERE/run.yaml" \
@@ -94,10 +91,7 @@ run_one() {
       echo "$EXP_TAG $lang: runner finished but no CSV" >&2
       return 1
     fi
-    (
-      cd "$REPO/analysis"
-      uv run python "$HERE/summarize.py" --language "$lang" --csv "$csv"
-    )
+    _analysis_py "$HERE/summarize.py" --language "$lang" --csv "$csv"
   else
     echo "$EXP_TAG $lang: runner failed" >&2
     return 1
@@ -114,10 +108,7 @@ done
 # --language already refreshed the combined results.json. --all rebuilds
 # every language from leftover CSVs and would rewrite other languages.
 if [[ $# -eq 0 ]]; then
-  (
-    cd "$REPO/analysis"
-    uv run python "$HERE/summarize.py" --all
-  )
+  _analysis_py "$HERE/summarize.py" --all
 fi
 
 if [[ ${#failed[@]} -gt 0 ]]; then

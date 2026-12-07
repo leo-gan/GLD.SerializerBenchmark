@@ -83,3 +83,16 @@ def save_experiment_sample(
     )
     print(f"Wrote {out_json}")
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if not raw or raw[0].startswith("-"):
+        print("usage: save_sample.py <experiment_dir> [--seed N]", file=sys.stderr)
+        return 2
+    exp_dir = Path(raw[0]).resolve()
+    return save_experiment_sample(exp_dir, raw[1:])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

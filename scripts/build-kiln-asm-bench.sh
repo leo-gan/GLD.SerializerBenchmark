@@ -3,6 +3,11 @@
 # and schemas/v2/kiln/*.json (Option A: one shared library consumed by all language harnesses).
 set -euo pipefail
 
+FORCE_REBUILD=0
+if [[ "${1:-}" == "--force" ]]; then
+  FORCE_REBUILD=1
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -74,6 +79,37 @@ else
   CORE_A="$VENDOR_DIR/libkiln_asm.a"
   CORE_H="$VENDOR_DIR/kiln_asm.h"
   CODEGEN="$VENDOR_DIR/gld_kilngen_asm.py"
+fi
+
+# 1b. Short-circuit if outputs exist and are newer than all inputs (unless --force)
+if [[ "$FORCE_REBUILD" -eq 0 \
+      && -f "$OUT_DIR/libkiln_asm_bench.a" \
+      && -f "$OUT_DIR/libkiln_asm_bench.so" \
+      && -f "$INC_DIR/kiln_asm_bench.h" ]]; then
+  _stale=0
+  for _dep in "$0" "$CORE_A" "$CORE_H" "$CODEGEN"; do
+    if [[ "$_dep" -nt "$OUT_DIR/libkiln_asm_bench.a" ]]; then _stale=1; break; fi
+  done
+  if [[ "$_stale" -eq 0 ]]; then
+    for s in "${SCHEMAS[@]}"; do
+      if [[ "$SCHEMA_DIR/${s}.json" -nt "$OUT_DIR/libkiln_asm_bench.a" ]]; then _stale=1; break; fi
+    done
+  fi
+  # Also rebuild if JDK headers exist and JNI library is missing or stale.
+  if [[ "$_stale" -eq 0 && -f "$SCRIPT_DIR/kiln_asm_jni.c" ]]; then
+    for cand in "${JAVA_HOME:-}/include" "${HOME}/.local/jdk-21/include" /usr/lib/jvm/*/include; do
+      if [[ -f "$cand/jni.h" && -d "$cand/linux" ]]; then
+        if [[ ! -f "$OUT_DIR/libkiln_asm_jni.so" || "$SCRIPT_DIR/kiln_asm_jni.c" -nt "$OUT_DIR/libkiln_asm_jni.so" ]]; then
+          _stale=1
+        fi
+        break
+      fi
+    done
+  fi
+  if [[ "$_stale" -eq 0 ]]; then
+    echo "[kiln-asm] Up to date in $OUT_DIR (use --force to rebuild)"
+    exit 0
+  fi
 fi
 
 # 2. Generate Assembly & C11 headers from schemas/v2/kiln/*.json

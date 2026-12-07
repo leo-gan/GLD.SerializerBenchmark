@@ -15,17 +15,21 @@ if ! command -v dotnet >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "[INFO] Building C# benchmark (mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)..."
 cd "$CS_DIR"
-bash "$SCRIPT_DIR/fetch-gld-kiln.sh"
-if [[ ! -f "$PROJECT_ROOT/build/kiln-asm/libkiln_asm_bench.so" ]]; then
-  echo "[INFO] Building shared gld-kiln-asm benchmark library..."
-  "$PROJECT_ROOT/scripts/build-kiln-asm-bench.sh"
+DLL="$CS_DIR/src/bin/Release/net10.0/GLD.SerializerBenchmark.dll"
+if [[ "${BENCHMARK_SKIP_BUILD:-0}" != "1" || ! -f "$DLL" ]]; then
+  echo "[INFO] Building C# benchmark (mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)..."
+  bash "$SCRIPT_DIR/fetch-gld-kiln.sh"
+  bench_ensure_kiln_asm so
+  RESTORE_FLAG=()
+  if [[ -f src/obj/project.assets.json && src/obj/project.assets.json -nt src/GLD.SerializerBenchmark.csproj ]]; then
+    RESTORE_FLAG=(--no-restore)
+  fi
+  dotnet build src/GLD.SerializerBenchmark.csproj -c Release "${RESTORE_FLAG[@]}" --nologo -v q
 fi
-dotnet build src/GLD.SerializerBenchmark.csproj -c Release --nologo -v q
 
 export PYTHONPATH="$PROJECT_ROOT/analysis/src${PYTHONPATH:+:$PYTHONPATH}"
-echo "[INFO] Running: dotnet run --project src -c Release --no-build -- ${ARGS[*]}"
-dotnet run --project src/GLD.SerializerBenchmark.csproj -c Release --no-build -- "${ARGS[@]}"
+echo "[INFO] Running: dotnet $DLL ${ARGS[*]}"
+dotnet "$DLL" "${ARGS[@]}"
 
 bench_finish_runner "C#"

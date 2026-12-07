@@ -6,15 +6,13 @@ a float compares equal to an int. A non-finite metric is not publishable.
 
 from __future__ import annotations
 
-import argparse
-import copy
 import csv
 import math
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO = SCRIPT_DIR.parents[1]
@@ -22,27 +20,79 @@ DATA = REPO / "dashboard" / "public" / "data"
 if str(REPO / "analysis" / "src") not in sys.path:
     sys.path.insert(0, str(REPO / "analysis" / "src"))
 
-SUITE_TYPES = ("message", "document", "telemetry", "strings", "event")
-COLUMNAR_TYPES = ("table", "table_project", "nested_table", "signal")
-GRAPH_TYPES = ("graph",)
-ARRAY_TYPES = ("grid", "grid_window")
-TENSOR_TYPES = ("tensor", "tensor_view", "prompt", "shard", "request")
+from benchmark_analysis.config_loader import data_set_types  # noqa: E402
+
+SUITE_TYPES = data_set_types("suite")
+COLUMNAR_TYPES = data_set_types("columnar")
+GRAPH_TYPES = data_set_types("graph")
+ARRAY_TYPES = data_set_types("array")
+TENSOR_TYPES = data_set_types("tensor")
 DAGR_SERIALIZERS = (
     "dagr-frozen",
     "dagr-frozen-packed",
     "dagr-packed",
     "dagr-regular",
 )
+KILN_SERIALIZERS = ("gld-kiln", "gld-kiln-asm")
 DAGR_VERSION = "2026.10.1"
 ALLOWED_STREAM_MODES = {"", "native", "adapted", "text_on_stream", "text"}
+
+KILN_WIRE_SIZE = {
+    "tensor": 4_194_316,
+    "tensor_view": 4_194_316,
+    "prompt": 24_596,
+    "shard": 1_836_060,
+    "request": 24_623,
+}
+CSHARP_KILN_WIRE_SIZE = {
+    "tensor": 5_592_424,
+    "tensor_view": 5_592_424,
+    "prompt": 32_796,
+    "shard": 2_448_080,
+    "request": 32_832,
+}
 
 SPLICE_GUARDS = (
     ("DASHBOARD_REPLACE_COLUMNAR", set(COLUMNAR_TYPES), None, "columnar types", "splice-columnar-stats.py"),
     ("DASHBOARD_REPLACE_DAGR", None, set(DAGR_SERIALIZERS), "Dagr serializers", "splice-dagr-stats.py"),
+    ("DASHBOARD_REPLACE_KILN", None, set(KILN_SERIALIZERS), "Kiln serializers", "splice-kiln-stats.py / splice-kiln-asm-stats.py"),
     ("DASHBOARD_REPLACE_GRAPH", set(GRAPH_TYPES), None, "graph types", "splice-graph-stats.py"),
     ("DASHBOARD_REPLACE_ARRAY", set(ARRAY_TYPES), None, "array types", "splice-array-stats.py"),
     ("DASHBOARD_REPLACE_TENSOR", set(TENSOR_TYPES), None, "tensor types", "splice-tensor-stats.py"),
 )
+
+
+def strip_effect_vs_fastest(groups: list[dict[str, Any]]) -> None:
+    """Drop single-cohort effect_vs_fastest fields when splicing one serializer."""
+    for group in groups:
+        for metrics in (group.get("variants") or {}).values():
+            if isinstance(metrics, dict):
+                for key in [
+                    k
+                    for k in metrics
+                    if k == "fastest_in_group" or str(k).startswith("effect_vs_fastest")
+                ]:
+                    metrics.pop(key, None)
+
+
+def serializer_census(
+    groups: list[dict[str, Any]], *, exclude: set[str] | str = ()
+) -> dict[tuple, int]:
+    """Count non-excluded groups by (serializer, type_id, instance_count, mode)."""
+    excluded = {exclude} if isinstance(exclude, str) else set(exclude)
+    out: dict[tuple, int] = {}
+    for group in groups:
+        ser = str(group.get("serializer") or "")
+        if ser in excluded:
+            continue
+        key = (
+            ser,
+            base_type(group.get("test_data")),
+            as_whole(group.get("data_type_instance_count")),
+            str(group.get("io_mode") or group.get("mode") or ""),
+        )
+        out[key] = out.get(key, 0) + 1
+    return out
 
 
 def base_type(test_data: object) -> str:
@@ -156,17 +206,21 @@ def carry_spliced_groups(
     new_types = _base_types_set(new_stats)
     new_names = _serializer_names_set(new_stats)
     keep_types: set[str] = set()
-    for env, types, _, _, _ in SPLICE_GUARDS:
-        if types is not None and not _replace_flag(env):
+    keep_names: set[str] = set()
+    for env, types, names, _, _ in SPLICE_GUARDS:
+        if _replace_flag(env):
+            continue
+        if types is not None:
             keep_types |= types
-    keep_dagr = not _replace_flag("DASHBOARD_REPLACE_DAGR")
+        if names is not None:
+            keep_names |= names
     carried = []
     for group in existing_stats.get("groups") or []:
         base = base_type(group.get("test_data"))
         name = str(group.get("serializer") or "")
         if base in keep_types and base not in new_types:
             carried.append(group)
-        elif keep_dagr and name in DAGR_SERIALIZERS and name not in new_names:
+        elif name in keep_names and name not in new_names:
             carried.append(group)
     if not carried:
         return

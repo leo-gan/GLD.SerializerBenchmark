@@ -230,6 +230,26 @@ function averageGroup(levels) {
  * @returns {object[]}
  */
 export function foldIoGroups(groups, config = {}) {
+  if (!Array.isArray(groups) || groups.length === 0) return [];
+  // Fast path: already-published snapshots with unique bucket keys need no cloning or re-bucketing.
+  let alreadyPublished = true;
+  const seenKeys = new Set();
+  const compact = [];
+  for (const group of groups) {
+    if (!group) continue;
+    compact.push(group);
+    if (alreadyPublished) {
+      if (modeOf(group) !== 'published') {
+        alreadyPublished = false;
+      } else {
+        const key = bucketKey(group);
+        if (seenKeys.has(key)) alreadyPublished = false;
+        else seenKeys.add(key);
+      }
+    }
+  }
+  if (alreadyPublished) return compact;
+
   const optIn = indexPairs(config.optIn || DEFAULT_CONFIG.optIn);
   const fileOnly = indexPairs(config.fileOnly || DEFAULT_CONFIG.fileOnly);
   const ratio = config.base64Ratio ?? DEFAULT_CONFIG.base64Ratio;
@@ -237,8 +257,7 @@ export function foldIoGroups(groups, config = {}) {
 
   const buckets = new Map();
   const order = [];
-  for (const group of groups || []) {
-    if (!group) continue;
+  for (const group of compact) {
     const key = bucketKey(group);
     if (!buckets.has(key)) {
       order.push(key);

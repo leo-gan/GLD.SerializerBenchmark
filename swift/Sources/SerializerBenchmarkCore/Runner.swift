@@ -98,6 +98,7 @@ public func runBenchmark(_ opts: RunOptions) throws {
         var ready: [any BenchSerializer] = []
         var failed = Set<String>()
         var byName: [String: any BenchSerializer] = [:]
+        var compressCache: [String: (Int, Int)] = [:]
         for ser in sers {
             if !ser.supports(testDataName: fx.name) { continue }
             do {
@@ -159,9 +160,18 @@ public func runBenchmark(_ opts: RunOptions) throws {
                     sp = pos
                     runOrder += 1
                 }
-                let c = compressSizes(written)
-                let gz = c.gzip
-                let zs = c.zstd
+                let cacheKey = "\(ser.name)\0\(mode)"
+                let gz: Int
+                let zs: Int
+                if let cached = compressCache[cacheKey] {
+                    gz = cached.0
+                    zs = cached.1
+                } else {
+                    let c = compressSizes(written)
+                    gz = c.gzip
+                    zs = c.zstd
+                    compressCache[cacheKey] = (gz, zs)
+                }
                 logger.writeRow(
                     mode: mode,
                     testDataName: fx.name,

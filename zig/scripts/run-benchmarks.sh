@@ -19,25 +19,20 @@ if ! command -v zig >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ ! -f "$PROJECT_ROOT/build/kiln-asm/libkiln_asm_bench.a" ]]; then
-  echo "[INFO] Building shared gld-kiln-asm benchmark library..."
-  "$PROJECT_ROOT/scripts/build-kiln-asm-bench.sh"
-fi
-
-echo "[INFO] Building Zig benchmark (release, mode=$MODE reps=$REPS seed=$BENCHMARK_SEED) $(zig version)..."
 cd "$ZIG_DIR"
-zig build -Doptimize=ReleaseFast
+if [[ "${BENCHMARK_SKIP_BUILD:-0}" != "1" || ! -x "$ZIG_DIR/zig-out/bin/serializer-benchmark-zig" ]]; then
+  bench_ensure_kiln_asm
+  echo "[INFO] Building Zig benchmark (release, mode=$MODE reps=$REPS seed=$BENCHMARK_SEED) $(zig version)..."
+  zig build -Doptimize=ReleaseFast
+fi
 # Cap’n Proto C ABI is a system-linked .so (not Zig LLD + libkj.a).
 export LD_LIBRARY_PATH="${ZIG_DIR}/zig-out/lib:${HOME}/.local/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 CSV="$LOG_DIR/${BENCHMARK_TS}.csv"
-RESOLVED="$LOG_DIR/${BENCHMARK_TS}.resolved.json"
-RUN_CFG="${BENCHMARK_RUN_CONFIG:-$PROJECT_ROOT/config/library/default.yaml}"
-if [[ "$MODE" == "smoke" && -z "${BENCHMARK_RUN_CONFIG:-}" ]]; then
-  RUN_CFG="$PROJECT_ROOT/config/library/smoke.yaml"
-fi
+RESOLVED="$(mktemp "${TMPDIR:-/tmp}/zig-resolved.XXXXXX.json")"
+trap 'rm -f "$RESOLVED"' EXIT
 PYTHONPATH="$PROJECT_ROOT/analysis/src${PYTHONPATH:+:$PYTHONPATH}" \
-  python3 "$PROJECT_ROOT/scripts/resolve_run_config.py" "$RUN_CFG" --seed "$BENCHMARK_SEED" \
+  python3 "$PROJECT_ROOT/scripts/resolve_run_config.py" "${BENCHMARK_RUN_CONFIG}" --seed "$BENCHMARK_SEED" \
   > "$RESOLVED"
 
 STRAT="${BENCHMARK_SCHEDULE:-block_shuffle}"

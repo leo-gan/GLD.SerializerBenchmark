@@ -3,6 +3,7 @@
  * Do not import main.js.
  */
 import { formatSig } from './format.js';
+export { copyText, downloadDataUrl } from './page.js';
 
 const COMPARE_LABEL = {
   fastest: 'Fastest',
@@ -342,21 +343,5 @@ export function downloadText(filename, text, mime = 'text/csv;charset=utf-8') {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-}
-
-export function downloadDataUrl(dataUrl, filename) {
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
-
-export async function copyText(text) {
-  if (!navigator.clipboard?.writeText) {
-    throw new Error('Clipboard unavailable');
-  }
-  await navigator.clipboard.writeText(text);
 }
 

@@ -31,8 +31,10 @@ def note_stats_file(path, stats: dict) -> None:
     save_language_versions(Path(path).parent, name[len(prefix) : -len(suffix)], stats)
 
 
-def save_language_versions(data_dir, lang: str, stats: dict | None) -> None:
-    """Replace one language in bench-versions.json. No stats drops the language."""
+def save_all_language_versions(data_dir, updates: dict[str, dict | None]) -> None:
+    """Batch-update bench-versions.json in a single read/write."""
+    if not updates:
+        return
     directory = Path(data_dir)
     path = directory / "bench-versions.json"
     current: dict = {}
@@ -43,9 +45,15 @@ def save_language_versions(data_dir, lang: str, stats: dict | None) -> None:
             loaded = None
         if isinstance(loaded, dict):
             current = loaded
-    if stats and stats.get("groups"):
-        current[lang] = versions_from_stats(stats)
-    else:
-        current.pop(lang, None)
+    for lang, stats in updates.items():
+        if stats and stats.get("groups"):
+            current[lang] = versions_from_stats(stats)
+        else:
+            current.pop(lang, None)
     ordered = {key: current[key] for key in sorted(current)}
     path.write_text(json.dumps(ordered, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
+def save_language_versions(data_dir, lang: str, stats: dict | None) -> None:
+    """Replace one language in bench-versions.json. No stats drops the language."""
+    save_all_language_versions(data_dir, {lang: stats})

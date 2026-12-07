@@ -8,29 +8,54 @@ on the opt-in list. Every other serializer keeps a single in-memory row.
 
 from __future__ import annotations
 
-import copy
+from pathlib import Path
 from typing import Any
 
-from pathlib import Path
-
+from benchmark_analysis.config_loader import repo_root
 from benchmark_analysis.dimensions import load_dimensions, optional_io_index
-from benchmark_analysis.run_config_v2 import DEFAULT_CATALOG
 
-_FILE_ONLY = DEFAULT_CATALOG.parents[1] / "config" / "file-only.txt"
+_FILE_ONLY = repo_root() / "config" / "file-only.txt"
+_FILE_ONLY_CACHE: set[tuple[str, str]] | None = None
 
 
 def load_file_only(path: Path | None = None) -> set[tuple[str, str]]:
     """Serializers whose only timed API is a file. One parent, no bytes row."""
+    global _FILE_ONLY_CACHE
+    if path is None and _FILE_ONLY_CACHE is not None:
+        return _FILE_ONLY_CACHE
     src = path or _FILE_ONLY
     out: set[tuple[str, str]] = set()
-    if not src.is_file():
-        return out
-    for raw in src.read_text(encoding="utf-8").splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        lang, name = line.split(None, 1)
-        out.add((lang, name))
+    if src.is_file():
+        for raw in src.read_text(encoding="utf-8").splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            lang, name = line.split(None, 1)
+            out.add((lang, name))
+    if path is None:
+        _FILE_ONLY_CACHE = out
+    return out
+
+
+def _copy_metrics(metrics: Any) -> Any:
+    if not isinstance(metrics, dict):
+        return metrics
+    out = dict(metrics)
+    filt = out.get("filter")
+    if isinstance(filt, dict):
+        out["filter"] = dict(filt)
+    return out
+
+
+def _copy_variants(variants: Any) -> dict[str, Any]:
+    if not isinstance(variants, dict):
+        return {}
+    return {pid: _copy_metrics(m) for pid, m in variants.items()}
+
+
+def _copy_group(group: dict[str, Any]) -> dict[str, Any]:
+    out = dict(group)
+    out["variants"] = _copy_variants(group.get("variants"))
     return out
 
 _IN_MEMORY = {"bytes", "string", "buffer"}
@@ -82,7 +107,7 @@ def _child(group: dict[str, Any], level: str) -> dict[str, Any]:
     child: dict[str, Any] = {
         "level": level,
         "mode": group.get("mode"),
-        "variants": copy.deepcopy(group.get("variants") or {}),
+        "variants": _copy_variants(group.get("variants")),
     }
     if group.get("StreamMode"):
         child["StreamMode"] = group["StreamMode"]
@@ -109,7 +134,7 @@ def _average_metrics(parts: list[dict[str, Any]]) -> dict[str, Any]:
         if numeric and len(values) == count:
             out[key] = sum(values) / count
     if parts and isinstance(parts[0].get("filter"), dict):
-        out["filter"] = copy.deepcopy(parts[0]["filter"])
+        out["filter"] = dict(parts[0]["filter"])
     total = out.get("avg_time_total_ns") or out.get("total_mean_ns")
     if isinstance(total, (int, float)) and total > 0:
         out["avg_ops_per_sec"] = 1e9 / float(total)
@@ -121,7 +146,7 @@ def _average_metrics(parts: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _with_optional(group: dict[str, Any], optional: list[dict[str, Any]], how: str) -> dict[str, Any]:
-    parent = copy.deepcopy(group)
+    parent = _copy_group(group)
     parent["optional"] = optional
     parent["io_parent"] = how
     parent["mode"] = "published"
@@ -129,7 +154,7 @@ def _with_optional(group: dict[str, Any], optional: list[dict[str, Any]], how: s
 
 
 def _average_group(levels: list[dict[str, Any]]) -> dict[str, Any]:
-    parent = copy.deepcopy(_in_memory(levels))
+    parent = _copy_group(_in_memory(levels))
     policies: set[str] = set()
     for group in levels:
         policies.update((group.get("variants") or {}).keys())

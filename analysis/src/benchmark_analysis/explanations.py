@@ -15,9 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import yaml
-
-from benchmark_analysis.config_loader import data_sets, repo_root
+from benchmark_analysis.config_loader import data_sets, load_yaml, repo_root
 from benchmark_analysis.dimensions import load_dimensions
 from benchmark_analysis.run_config_v2 import DEFAULT_CATALOG, load_catalog
 
@@ -33,7 +31,7 @@ def load_standard_definitions(dimensions: dict[str, Any] | None = None) -> dict[
     dims = dimensions if dimensions is not None else load_dimensions()
     rel = str((dims.get("standards") or {}).get("definitions") or "config/standards.yaml")
     path = repo_root() / rel
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    raw = load_yaml(path) or {}
     rows = raw.get("standards") or {}
     out: dict[str, dict[str, str]] = {}
     for sid, row in rows.items():

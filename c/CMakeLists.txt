@@ -12,27 +12,29 @@ set(TP ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 set(TP_BUILD ${TP}/_build)
 set(TP_PREFIX ${TP}/_prefix)
 
-set(BENCH_SOURCES
-  src/main.c
-  src/data.c
-  src/data_v2.c
+set(HARNESS_SOURCES
   src/run_v2.c
   src/schedule.c
   src/csv_log.c
   src/compress.c
   src/batch_cell.c
-  src/runner.c
   src/optional_io.c
   src/register_serializers.c
+)
+set(SER_SOURCES
+  src/data.c
   src/v2_codec.c
   src/serializers/ser_custom_binary.c
 )
+set(VENDOR_SOURCES "")
 set(BENCH_LIBS m)
 find_package(ZLIB REQUIRED)
 list(APPEND BENCH_LIBS ZLIB::ZLIB)
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
   pkg_check_modules(LIBZSTD QUIET libzstd)
+  pkg_check_modules(JSONC QUIET json-c)
+  pkg_check_modules(HDF5 QUIET hdf5)
 endif()
 if(LIBZSTD_FOUND)
   list(APPEND BENCH_LIBS ${LIBZSTD_LIBRARIES})
@@ -51,21 +53,23 @@ endif()
 add_compile_definitions(HAS_CUSTOM_BINARY=1)
 
 if(EXISTS ${TP}/cJSON/cJSON.c)
-  list(APPEND BENCH_SOURCES ${TP}/cJSON/cJSON.c src/serializers/ser_cjson.c)
+  list(APPEND VENDOR_SOURCES ${TP}/cJSON/cJSON.c)
+  list(APPEND SER_SOURCES src/serializers/ser_cjson.c)
   list(APPEND BENCH_INCLUDES ${TP}/cJSON)
   add_compile_definitions(HAS_CJSON=1)
   message(STATUS "serializer: cJSON REAL")
 endif()
 
 if(EXISTS ${TP}/yyjson/src/yyjson.c)
-  list(APPEND BENCH_SOURCES ${TP}/yyjson/src/yyjson.c src/serializers/ser_yyjson.c)
+  list(APPEND VENDOR_SOURCES ${TP}/yyjson/src/yyjson.c)
+  list(APPEND SER_SOURCES src/serializers/ser_yyjson.c)
   list(APPEND BENCH_INCLUDES ${TP}/yyjson/src)
   add_compile_definitions(HAS_YYJSON=1)
   message(STATUS "serializer: yyjson REAL")
 endif()
 
 if(EXISTS ${TP_BUILD}/parson_pref/libparson_pref.a)
-  list(APPEND BENCH_SOURCES src/serializers/ser_parson.c)
+  list(APPEND SER_SOURCES src/serializers/ser_parson.c)
   list(APPEND BENCH_INCLUDES ${TP}/parson)
   list(APPEND BENCH_LIBS ${TP_BUILD}/parson_pref/libparson_pref.a)
   add_compile_definitions(HAS_PARSON=1)
@@ -73,20 +77,15 @@ if(EXISTS ${TP_BUILD}/parson_pref/libparson_pref.a)
 endif()
 
 if(EXISTS ${TP_PREFIX}/lib/libjansson.a)
-  list(APPEND BENCH_SOURCES src/serializers/ser_jansson.c)
+  list(APPEND SER_SOURCES src/serializers/ser_jansson.c)
   list(APPEND BENCH_INCLUDES ${TP_PREFIX}/include)
   list(APPEND BENCH_LIBS ${TP_PREFIX}/lib/libjansson.a)
   add_compile_definitions(HAS_JANSSON=1)
   message(STATUS "serializer: jansson REAL")
 endif()
 
-find_package(PkgConfig QUIET)
-if(PkgConfig_FOUND)
-  pkg_check_modules(JSONC QUIET json-c)
-  pkg_check_modules(HDF5 QUIET hdf5)
-endif()
 if(HDF5_FOUND)
-  list(APPEND BENCH_SOURCES src/serializers/ser_hdf5.c)
+  list(APPEND SER_SOURCES src/serializers/ser_hdf5.c)
   list(APPEND BENCH_INCLUDES ${HDF5_INCLUDE_DIRS})
   list(APPEND BENCH_LIBS ${HDF5_LIBRARIES})
   if(HDF5_LIBRARY_DIRS)
@@ -96,7 +95,7 @@ if(HDF5_FOUND)
   message(STATUS "serializer: hdf5 REAL")
 endif()
 if(JSONC_FOUND)
-  list(APPEND BENCH_SOURCES src/serializers/ser_json_c.c)
+  list(APPEND SER_SOURCES src/serializers/ser_json_c.c)
   list(APPEND BENCH_INCLUDES ${JSONC_INCLUDE_DIRS})
   list(APPEND BENCH_LIBS ${JSONC_LIBRARIES})
   add_compile_definitions(HAS_JSON_C=1)
@@ -105,7 +104,8 @@ endif()
 
 if(EXISTS ${TP}/mpack/src/mpack/mpack-common.c)
   file(GLOB MPACK_SRC ${TP}/mpack/src/mpack/mpack-*.c)
-  list(APPEND BENCH_SOURCES ${MPACK_SRC} src/serializers/ser_mpack.c)
+  list(APPEND VENDOR_SOURCES ${MPACK_SRC})
+  list(APPEND SER_SOURCES src/serializers/ser_mpack.c)
   list(APPEND BENCH_INCLUDES ${TP}/mpack/src)
   # Enable MessagePack extension types (including timestamps) per ludocode/mpack#128.
   add_compile_definitions(HAS_MPACK=1 MPACK_EXTENSIONS=1)
@@ -113,7 +113,7 @@ if(EXISTS ${TP}/mpack/src/mpack/mpack-common.c)
 endif()
 
 if(EXISTS ${TP_BUILD}/msgpack-c/libmsgpack-c.a)
-  list(APPEND BENCH_SOURCES src/serializers/ser_msgpack_c.c)
+  list(APPEND SER_SOURCES src/serializers/ser_msgpack_c.c)
   list(APPEND BENCH_INCLUDES ${TP}/msgpack-c/include ${TP}/msgpack-c/include/msgpack ${TP_BUILD}/msgpack-c/include/msgpack ${TP_BUILD}/msgpack-c/include)
   list(APPEND BENCH_LIBS ${TP_BUILD}/msgpack-c/libmsgpack-c.a)
   add_compile_definitions(HAS_MSGPACK_C=1)
@@ -121,7 +121,7 @@ if(EXISTS ${TP_BUILD}/msgpack-c/libmsgpack-c.a)
 endif()
 
 if(EXISTS ${TP_BUILD}/tinycbor_pref/libtinycbor_tc.a)
-  list(APPEND BENCH_SOURCES src/serializers/ser_tinycbor.c)
+  list(APPEND SER_SOURCES src/serializers/ser_tinycbor.c)
   list(APPEND BENCH_INCLUDES ${TP}/tinycbor/src)
   list(APPEND BENCH_LIBS ${TP_BUILD}/tinycbor_pref/libtinycbor_tc.a)
   add_compile_definitions(HAS_TINYCBOR=1)
@@ -129,7 +129,7 @@ if(EXISTS ${TP_BUILD}/tinycbor_pref/libtinycbor_tc.a)
 endif()
 
 if(EXISTS ${TP_BUILD}/libcbor/src/libcbor.a)
-  list(APPEND BENCH_SOURCES
+  list(APPEND SER_SOURCES
     src/serializers/ser_libcbor.c
     src/serializers/ser_libcbor_stream.c
     src/serializers/ser_libcbor_common.c)
@@ -140,23 +140,23 @@ if(EXISTS ${TP_BUILD}/libcbor/src/libcbor.a)
 endif()
 
 if(EXISTS ${TP}/QCBOR/src/qcbor_encode.c)
-  list(APPEND BENCH_SOURCES
+  list(APPEND VENDOR_SOURCES
     ${TP}/QCBOR/src/UsefulBuf.c
     ${TP}/QCBOR/src/qcbor_encode.c
     ${TP}/QCBOR/src/qcbor_decode.c
-    ${TP}/QCBOR/src/ieee754.c
-    src/serializers/ser_qcbor.c)
+    ${TP}/QCBOR/src/ieee754.c)
+  list(APPEND SER_SOURCES src/serializers/ser_qcbor.c)
   list(APPEND BENCH_INCLUDES ${TP}/QCBOR/inc)
   add_compile_definitions(HAS_QCBOR=1 QCBOR_DISABLE_ENCODE_USAGE_GUARDS=1)
   message(STATUS "serializer: qcbor REAL")
 endif()
 
-list(APPEND BENCH_SOURCES src/serializers/ser_ubj.c)
+list(APPEND SER_SOURCES src/serializers/ser_ubj.c)
 add_compile_definitions(HAS_UBJ=1)
 message(STATUS "serializer: ubj REAL (spec-min)")
 
 if(EXISTS ${TP_BUILD}/libbson/src/libbson/libbson-static-1.0.a)
-  list(APPEND BENCH_SOURCES src/serializers/ser_libbson.c)
+  list(APPEND SER_SOURCES src/serializers/ser_libbson.c)
   list(APPEND BENCH_INCLUDES
     ${TP}/mongo-c-driver/src/libbson/src
     ${TP_BUILD}/libbson/src/libbson/src
@@ -167,24 +167,25 @@ if(EXISTS ${TP_BUILD}/libbson/src/libbson/libbson-static-1.0.a)
 endif()
 
 if(EXISTS ${TP}/nanopb/pb_encode.c)
-  list(APPEND BENCH_SOURCES
+  list(APPEND VENDOR_SOURCES
     ${TP}/nanopb/pb_common.c
     ${TP}/nanopb/pb_encode.c
-    ${TP}/nanopb/pb_decode.c
-    src/serializers/ser_nanopb.c)
+    ${TP}/nanopb/pb_decode.c)
+  list(APPEND SER_SOURCES src/serializers/ser_nanopb.c)
   list(APPEND BENCH_INCLUDES ${TP}/nanopb)
   add_compile_definitions(HAS_NANOPB=1)
   message(STATUS "serializer: nanopb REAL")
 endif()
 
 if(EXISTS ${TP}/protobuf-c/protobuf-c/protobuf-c.c)
-  list(APPEND BENCH_SOURCES ${TP}/protobuf-c/protobuf-c/protobuf-c.c src/serializers/ser_protobuf_c.c)
+  list(APPEND VENDOR_SOURCES ${TP}/protobuf-c/protobuf-c/protobuf-c.c)
+  list(APPEND SER_SOURCES src/serializers/ser_protobuf_c.c)
   list(APPEND BENCH_INCLUDES ${TP}/protobuf-c)
   add_compile_definitions(HAS_PROTOBUF_C=1)
   message(STATUS "serializer: protobuf-c REAL")
 endif()
 
-list(APPEND BENCH_SOURCES src/serializers/ser_upb.c)
+list(APPEND SER_SOURCES src/serializers/ser_upb.c)
 add_compile_definitions(HAS_UPB_WIRE=1)
 message(STATUS "serializer: protobuf-wire (in-tree; historical log name was upb)")
 
@@ -233,25 +234,25 @@ if(BENCH_HAS_LIBPROTOBUF)
     COMMENT "Generating Google libprotobuf C++ stubs (benchmark_v2.proto)"
     VERBATIM
   )
-  list(APPEND BENCH_SOURCES src/serializers/ser_protobuf_google.cpp ${PB_GEN_CC})
+  list(APPEND SER_SOURCES src/serializers/ser_protobuf_google.cpp ${PB_GEN_CC})
   list(APPEND BENCH_INCLUDES ${PB_GEN_DIR} ${BENCH_PROTOBUF_INC})
   list(APPEND BENCH_LIBS ${BENCH_PROTOBUF_LIB} pthread stdc++)
   add_compile_definitions(HAS_LIBPROTOBUF=1)
 endif()
 
 if(EXISTS ${TP}/flatcc/src/runtime/builder.c)
-  list(APPEND BENCH_SOURCES
+  list(APPEND VENDOR_SOURCES
     ${TP}/flatcc/src/runtime/builder.c
     ${TP}/flatcc/src/runtime/emitter.c
-    ${TP}/flatcc/src/runtime/refmap.c
-    src/serializers/ser_flatcc.c)
+    ${TP}/flatcc/src/runtime/refmap.c)
+  list(APPEND SER_SOURCES src/serializers/ser_flatcc.c)
   list(APPEND BENCH_INCLUDES ${TP}/flatcc/include)
   add_compile_definitions(HAS_FLATCC=1)
   message(STATUS "serializer: flatcc REAL")
 endif()
 
 if(EXISTS ${TP_BUILD}/avro-c/src/libavro.a)
-  list(APPEND BENCH_SOURCES src/serializers/ser_avro_c.c)
+  list(APPEND SER_SOURCES src/serializers/ser_avro_c.c)
   list(APPEND BENCH_INCLUDES ${TP}/avro/lang/c/src ${TP_PREFIX}/include)
   list(APPEND BENCH_LIBS ${TP_BUILD}/avro-c/src/libavro.a ${TP_PREFIX}/lib/libjansson.a z)
   find_library(LZMA_LIB lzma)
@@ -263,7 +264,7 @@ if(EXISTS ${TP_BUILD}/avro-c/src/libavro.a)
 endif()
 
 if(EXISTS ${TP}/gld-kiln-c/include/kiln.h AND EXISTS ${TP}/gld-kiln-c/build/libkiln.a)
-  list(APPEND BENCH_SOURCES src/serializers/ser_kiln.c)
+  list(APPEND SER_SOURCES src/serializers/ser_kiln.c)
   list(APPEND BENCH_INCLUDES ${TP}/gld-kiln-c/include)
   list(APPEND BENCH_LIBS ${TP}/gld-kiln-c/build/libkiln.a)
   add_compile_definitions(HAS_KILN=1)
@@ -272,7 +273,7 @@ endif()
 
 set(KILN_ASM_BENCH_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build/kiln-asm")
 if(EXISTS "${KILN_ASM_BENCH_DIR}/include/kiln_asm_bench.h" AND EXISTS "${KILN_ASM_BENCH_DIR}/libkiln_asm_bench.a")
-  list(APPEND BENCH_SOURCES src/serializers/ser_kiln_asm.c)
+  list(APPEND SER_SOURCES src/serializers/ser_kiln_asm.c)
   list(APPEND BENCH_INCLUDES "${KILN_ASM_BENCH_DIR}/include")
   list(APPEND BENCH_LIBS "${KILN_ASM_BENCH_DIR}/libkiln_asm_bench.a")
   add_compile_definitions(HAS_KILN_ASM=1)
@@ -280,7 +281,7 @@ if(EXISTS "${KILN_ASM_BENCH_DIR}/include/kiln_asm_bench.h" AND EXISTS "${KILN_AS
 endif()
 
 if(EXISTS ${TP_BUILD}/ion-c/ionc/libionc.so AND EXISTS ${TP}/ion-c/ionc/include/ionc/ion.h)
-  list(APPEND BENCH_SOURCES src/serializers/ser_ionc.c)
+  list(APPEND SER_SOURCES src/serializers/ser_ionc.c)
   list(APPEND BENCH_INCLUDES ${TP}/ion-c/ionc/include ${TP}/ion-c/decNumber/include)
   list(APPEND BENCH_LIBS
     ${TP_BUILD}/ion-c/ionc/libionc.so
@@ -291,7 +292,7 @@ if(EXISTS ${TP_BUILD}/ion-c/ionc/libionc.so AND EXISTS ${TP}/ion-c/ionc/include/
 endif()
 
 if(EXISTS ${TP}/libyaml/src/api.c AND EXISTS ${TP}/libyaml/include/yaml.h)
-  list(APPEND BENCH_SOURCES
+  list(APPEND VENDOR_SOURCES
     ${TP}/libyaml/src/api.c
     ${TP}/libyaml/src/dumper.c
     ${TP}/libyaml/src/emitter.c
@@ -299,8 +300,8 @@ if(EXISTS ${TP}/libyaml/src/api.c AND EXISTS ${TP}/libyaml/include/yaml.h)
     ${TP}/libyaml/src/parser.c
     ${TP}/libyaml/src/reader.c
     ${TP}/libyaml/src/scanner.c
-    ${TP}/libyaml/src/writer.c
-    src/serializers/ser_yaml.c)
+    ${TP}/libyaml/src/writer.c)
+  list(APPEND SER_SOURCES src/serializers/ser_yaml.c)
   list(APPEND BENCH_INCLUDES ${TP}/libyaml/include)
   add_compile_definitions(
     HAS_LIBYAML=1
@@ -313,29 +314,44 @@ if(EXISTS ${TP}/libyaml/src/api.c AND EXISTS ${TP}/libyaml/include/yaml.h)
 endif()
 
 if(EXISTS ${TP}/zcbor/src/zcbor_encode.c)
-  list(APPEND BENCH_SOURCES
+  list(APPEND VENDOR_SOURCES
     ${TP}/zcbor/src/zcbor_common.c
     ${TP}/zcbor/src/zcbor_encode.c
-    ${TP}/zcbor/src/zcbor_decode.c
-    src/serializers/ser_zcbor.c)
+    ${TP}/zcbor/src/zcbor_decode.c)
+  list(APPEND SER_SOURCES src/serializers/ser_zcbor.c)
   list(APPEND BENCH_INCLUDES ${TP}/zcbor/include)
   add_compile_definitions(HAS_ZCBOR=1)
   message(STATUS "serializer: zcbor REAL")
 endif()
 
-add_executable(serializer_benchmark_c ${BENCH_SOURCES})
+# Shared OBJECT libraries so vendored libraries, serializers, and harness compile once.
+set(_vendor_objs "")
+if(VENDOR_SOURCES)
+  add_library(bench_c_vendor OBJECT ${VENDOR_SOURCES})
+  target_include_directories(bench_c_vendor PRIVATE ${BENCH_INCLUDES})
+  set(_vendor_objs $<TARGET_OBJECTS:bench_c_vendor>)
+endif()
+
+add_library(bench_c_serializers OBJECT ${SER_SOURCES})
+target_include_directories(bench_c_serializers PRIVATE ${BENCH_INCLUDES})
+
+add_library(bench_c_harness OBJECT ${HARNESS_SOURCES})
+target_include_directories(bench_c_harness PRIVATE ${BENCH_INCLUDES})
+
+add_executable(serializer_benchmark_c
+  src/main.c
+  $<TARGET_OBJECTS:bench_c_harness>
+  $<TARGET_OBJECTS:bench_c_serializers>
+  ${_vendor_objs})
 target_include_directories(serializer_benchmark_c PRIVATE ${BENCH_INCLUDES})
 target_link_libraries(serializer_benchmark_c PRIVATE ${BENCH_LIBS})
 
 # Experiment 15. Not part of the default C bench link. Fortran calls this
 # static library after copying one document across the ABI.
-set(FFI_SOURCES src/ffi_bridge.c)
-foreach(src ${BENCH_SOURCES})
-  if(NOT src MATCHES "src/(main|run_v2|schedule|csv_log|compress|batch_cell|runner|optional_io|register_serializers)\\.c$")
-    list(APPEND FFI_SOURCES ${src})
-  endif()
-endforeach()
-add_library(gld_ffi STATIC ${FFI_SOURCES})
+add_library(gld_ffi STATIC
+  src/ffi_bridge.c
+  $<TARGET_OBJECTS:bench_c_serializers>
+  ${_vendor_objs})
 target_include_directories(gld_ffi PUBLIC ${BENCH_INCLUDES})
 target_link_libraries(gld_ffi PUBLIC ${BENCH_LIBS})
 set_target_properties(gld_ffi PROPERTIES EXCLUDE_FROM_ALL TRUE)
@@ -344,29 +360,22 @@ target_link_libraries(gld_ffi_probe PRIVATE gld_ffi)
 set_target_properties(gld_ffi_probe PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 # Mapping-driven spec runner (same third-party graph as the bench).
-set(COMPLIANCE_SOURCES
+add_executable(c_compliance
   src/compliance.c
   src/compliance_tinycbor.c
   src/compliance_libcbor.c
   src/compliance_parson.c
   src/compliance_jsonc.c
-)
-foreach(src ${BENCH_SOURCES})
-  if(src MATCHES "third_party" OR src MATCHES "/cJSON/" OR src MATCHES "/yyjson/"
-     OR src MATCHES "/mpack/" OR src MATCHES "/QCBOR/" OR src MATCHES "/zcbor/"
-     OR src MATCHES "/libyaml/" OR src MATCHES "/flatcc/")
-    list(APPEND COMPLIANCE_SOURCES ${src})
-  endif()
-endforeach()
-add_executable(c_compliance ${COMPLIANCE_SOURCES})
+  ${_vendor_objs})
 target_include_directories(c_compliance PRIVATE ${BENCH_INCLUDES} ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(c_compliance PRIVATE ${BENCH_LIBS})
 
 # Unit / round-trip tests (same library graph as the benchmark harness)
-set(TEST_SOURCES ${BENCH_SOURCES})
-list(REMOVE_ITEM TEST_SOURCES src/main.c)
-list(APPEND TEST_SOURCES tests/test_roundtrip.c)
-add_executable(c_serializer_tests ${TEST_SOURCES})
+add_executable(c_serializer_tests
+  tests/test_roundtrip.c
+  $<TARGET_OBJECTS:bench_c_harness>
+  $<TARGET_OBJECTS:bench_c_serializers>
+  ${_vendor_objs})
 target_include_directories(c_serializer_tests PRIVATE ${BENCH_INCLUDES})
 target_link_libraries(c_serializer_tests PRIVATE ${BENCH_LIBS})
 if(BENCH_HAS_IONC)

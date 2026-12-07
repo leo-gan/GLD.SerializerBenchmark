@@ -11,10 +11,11 @@ fn capnpPrefix(b: *std.Build) []const u8 {
 /// resolve their std::exception_ptr symbols even with -lstdc++. Build a
 /// shared library with the system C++ compiler so those symbols are closed
 /// inside the .so; Zig only links the C ABI.
-fn buildCapnpShared(b: *std.Build, prefix: []const u8) std.Build.LazyPath {
+fn buildCapnpShared(b: *std.Build, prefix: []const u8, optimize: std.builtin.OptimizeMode) std.Build.LazyPath {
     const inc = b.fmt("{s}/include", .{prefix});
     const lib = b.fmt("{s}/lib", .{prefix});
     const cxx = b.addSystemCommand(&.{ "c++", "-shared", "-fPIC", "-std=c++17" });
+    if (optimize != .Debug) cxx.addArg("-O3");
     cxx.setName("libzigcapnp.so");
     cxx.addArg("-I");
     cxx.addDirectoryArg(b.path("src/capnp"));
@@ -97,7 +98,7 @@ pub fn build(b: *std.Build) void {
     const test_serde_step = b.step("test-serde", "Test the serde.zig adapters without the Cap'n Proto runtime");
     test_serde_step.dependOn(&b.addRunArtifact(serde_tests).step);
 
-    const capnp_so = buildCapnpShared(b, capnp_prefix);
+    const capnp_so = buildCapnpShared(b, capnp_prefix, optimize);
     b.getInstallStep().dependOn(&b.addInstallLibFile(capnp_so, "libzigcapnp.so").step);
 
     const kiln_asm_lib = b.path("../build/kiln-asm/libkiln_asm_bench.a");
@@ -146,7 +147,9 @@ pub fn build(b: *std.Build) void {
         .name = "compliance",
         .root_module = compliance_root,
     });
-    b.installArtifact(compliance_exe);
+    const install_compliance = b.addInstallArtifact(compliance_exe, .{});
+    const compliance_bin_step = b.step("compliance-bin", "Build and install the compliance binary");
+    compliance_bin_step.dependOn(&install_compliance.step);
     const compliance_run = b.addRunArtifact(compliance_exe);
     if (b.args) |args| compliance_run.addArgs(args);
     const compliance_step = b.step("compliance", "Run the compliance catalog");

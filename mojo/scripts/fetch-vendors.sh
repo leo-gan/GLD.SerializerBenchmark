@@ -29,30 +29,49 @@ acquire() {
   git clone --depth 1 $extra "$url" "$dest"
 }
 
+pids=()
 for pkg in \
   gld-json gld-cbor gld-protobuf gld-yaml gld-messagepack \
   gld-flatbuffers gld-avro gld-bson gld-ion gld-smile \
   gld-toml gld-arrow gld-parquet gld-hdf5 gld-kiln; do
-  acquire "$pkg" "$tmp/$pkg" "https://github.com/leo-gan/${pkg}.git"
+  acquire "$pkg" "$tmp/$pkg" "https://github.com/leo-gan/${pkg}.git" &
+  pids+=("$!")
 done
 
 # DataBooth/mojo-toml keeps the `toml` package. gld-toml is vendored separately.
-if [[ -d "$SIBLING_ROOT/mojo-toml/src/toml" ]]; then
-  echo "[INFO] using sibling $SIBLING_ROOT/mojo-toml"
-  rm -rf "$tmp/mojo-toml"
-  mkdir -p "$tmp/mojo-toml"
-  cp -a "$SIBLING_ROOT/mojo-toml/src" "$tmp/mojo-toml/src"
-else
-  git clone --depth 1 https://github.com/DataBooth/mojo-toml.git "$tmp/mojo-toml"
-fi
+(
+  if [[ -d "$SIBLING_ROOT/mojo-toml/src/toml" ]]; then
+    echo "[INFO] using sibling $SIBLING_ROOT/mojo-toml"
+    rm -rf "$tmp/mojo-toml"
+    mkdir -p "$tmp/mojo-toml"
+    cp -a "$SIBLING_ROOT/mojo-toml/src" "$tmp/mojo-toml/src"
+  else
+    git clone --depth 1 https://github.com/DataBooth/mojo-toml.git "$tmp/mojo-toml"
+  fi
+) &
+pids+=("$!")
 
-if [[ -d "$SIBLING_ROOT/ehsanmok-json/json" ]]; then
-  echo "[INFO] using sibling $SIBLING_ROOT/ehsanmok-json"
-  rm -rf "$tmp/ehsanmok-json"
-  mkdir -p "$tmp/ehsanmok-json"
-  cp -a "$SIBLING_ROOT/ehsanmok-json/json" "$tmp/ehsanmok-json/json"
-else
-  git clone --depth 1 --branch v0.4.0 https://github.com/ehsanmok/json.git "$tmp/ehsanmok-json"
+(
+  if [[ -d "$SIBLING_ROOT/ehsanmok-json/json" ]]; then
+    echo "[INFO] using sibling $SIBLING_ROOT/ehsanmok-json"
+    rm -rf "$tmp/ehsanmok-json"
+    mkdir -p "$tmp/ehsanmok-json"
+    cp -a "$SIBLING_ROOT/ehsanmok-json/json" "$tmp/ehsanmok-json/json"
+  else
+    git clone --depth 1 --branch v0.4.0 https://github.com/ehsanmok/json.git "$tmp/ehsanmok-json"
+  fi
+) &
+pids+=("$!")
+
+failed=0
+for pid in "${pids[@]}"; do
+  if ! wait "$pid"; then
+    failed=1
+  fi
+done
+if [[ "$failed" -ne 0 ]]; then
+  echo "[ERROR] One or more Mojo vendor fetches failed" >&2
+  exit 1
 fi
 
 python3 "$MOJO_DIR/scripts/vendor_rewrite.py" "$tmp" "$MOJO_DIR"

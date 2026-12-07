@@ -7,15 +7,12 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=lib/config.sh
 source "$PROJECT_ROOT/scripts/lib/config.sh"
 
-LOG_DIR="$(bench_logs_root)"
-REPORT_DIR="$(bench_read_config --reports-root 2>/dev/null || echo "$PROJECT_ROOT/reports")"
-
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
 
 MODE="all-single"
 GENERATE_ARTIFACTS=false
 CHECK_REGRESSION=false
-REGRESSION_THRESHOLD="$(bench_read_config regression.threshold_percent 2>/dev/null || echo 10)"
+REGRESSION_THRESHOLD=""
 SAVE_BASELINE=false
 LANG_FILTER=""  # empty = all enabled
 
@@ -53,7 +50,10 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-VALID_MODES="$(bench_read_config --valid-modes 2>/dev/null || echo 'smoke all-single full research')"
+# Single Python invocation reads logs_root, reports_root, valid modes, reps, seed, runners.
+eval "$(bench_read_config --orchestrator-env "$MODE")"
+REGRESSION_THRESHOLD="${REGRESSION_THRESHOLD:-$DEFAULT_REGRESSION_THRESHOLD}"
+
 case " $VALID_MODES " in
   *" $MODE "*) ;;
   *) echo -e "${RED}Error: Invalid mode '$MODE' (valid: $VALID_MODES)${NC}"; exit 1 ;;
@@ -79,23 +79,19 @@ echo -e "${BLUE}============================================${NC}"
 echo -e "${BLUE}  Serializer Benchmark Runner${NC}"
 echo -e "${BLUE}============================================${NC}"
 echo -e "Config: ${YELLOW}$PROJECT_ROOT/config/benchmark_config.yaml${NC}"
-echo -e "Mode: ${YELLOW}$MODE${NC} (reps=$(bench_mode_reps "$MODE"))  Lang filter: ${YELLOW}${LANG_FILTER:-all enabled}${NC}"
+echo -e "Mode: ${YELLOW}$MODE${NC} (reps=${MODE_REPS})  Lang filter: ${YELLOW}${LANG_FILTER:-all enabled}${NC}"
 echo -e "Data model: ${YELLOW}v2${NC} (type_ids: message document telemetry strings event)"
 
 # Timestamp used for all result files in this run so they share the same stem.
 TS=$(date +%Y-%m-%d-%H%M%S)
 export BENCHMARK_TS="$TS"
-export BENCHMARK_SEED="$(bench_random_seed)"
+export BENCHMARK_SEED="${BENCHMARK_SEED:-$DEFAULT_SEED}"
 echo -e "Run timestamp: ${YELLOW}$TS${NC}  seed: ${YELLOW}$BENCHMARK_SEED${NC}"
 
 mkdir -p "$LOG_DIR" "$REPORT_DIR"
 
-# Discover enabled languages from master config.
-# Read into a variable first so a failing bench_read_config trips set -e
-# (process substitution failures are not always fatal under set -e).
-LANG_RUNNERS="$(bench_read_config --lang-runners)"
 if [[ -z "$LANG_RUNNERS" ]]; then
-    echo -e "${RED}Error: no enabled languages from config (bench_read_config --lang-runners)${NC}"
+    echo -e "${RED}Error: no enabled languages from config (bench_read_config --orchestrator-env)${NC}"
     exit 1
 fi
 ENABLED_LANGS=()
@@ -106,20 +102,16 @@ while IFS='|' read -r id runner_dir runner_script; do
 done <<< "$LANG_RUNNERS"
 
 echo ""
-echo -e "${BLUE}Capturing run config sidecars (configs.json)...${NC}"
+echo -e "${BLUE}Capturing missing run config sidecars (configs.json)...${NC}"
 cd "$PROJECT_ROOT"
+PY_BIN="$(bench_config_py)"
 for lang in "${ENABLED_LANGS[@]}"; do
     f="$LOG_DIR/$lang/${BENCHMARK_TS}.csv"
-    # language_log_dirs may differ; try config path then default
-    if [[ ! -f "$f" ]]; then
-        f="$PROJECT_ROOT/logs/$lang/${BENCHMARK_TS}.csv"
-    fi
-    if [[ -f "$f" ]]; then
-        if command -v python3 >/dev/null 2>&1; then
-            PYTHONPATH="$PROJECT_ROOT/analysis/src" python3 -m benchmark_analysis.environment "$f" >/dev/null 2>&1 \
-                && echo -e "  $lang: ${GREEN}✓${NC} configs.json written" \
-                || echo -e "  $lang: ${YELLOW}skipped${NC} (analysis package not available)"
-        fi
+    [[ -f "$f" ]] || f="$PROJECT_ROOT/logs/$lang/${BENCHMARK_TS}.csv"
+    if [[ -f "$f" && ! -f "${f%.csv}.configs.json" ]]; then
+        PYTHONPATH="$PROJECT_ROOT/analysis/src" "$PY_BIN" -m benchmark_analysis.environment "$f" >/dev/null 2>&1 \
+            && echo -e "  $lang: ${GREEN}✓${NC} configs.json written" \
+            || echo -e "  $lang: ${YELLOW}skipped${NC} (analysis package not available)"
     fi
 done
 
@@ -128,9 +120,7 @@ echo -e "${BLUE}Verifying Results...${NC}"
 cd "$PROJECT_ROOT"
 for lang in "${ENABLED_LANGS[@]}"; do
     f="$LOG_DIR/$lang/${BENCHMARK_TS}.csv"
-    if [[ ! -f "$f" ]]; then
-        f="$PROJECT_ROOT/logs/$lang/${BENCHMARK_TS}.csv"
-    fi
+    [[ -f "$f" ]] || f="$PROJECT_ROOT/logs/$lang/${BENCHMARK_TS}.csv"
     if [[ -f "$f" ]]; then
         n=$(tail -n +2 "$f" | wc -l 2>/dev/null || echo 0)
         echo -e "  $lang: ${GREEN}$n${NC} records  (${BENCHMARK_TS}.csv)"
@@ -142,25 +132,22 @@ done
 if [ "$GENERATE_ARTIFACTS" = true ] || [ "$CHECK_REGRESSION" = true ] || [ "$SAVE_BASELINE" = true ]; then
     echo ""
     echo -e "${BLUE}Generating Reports...${NC}"
-    ANALYSIS_CMD="analyze-benchmarks --logs-root \"$LOG_DIR\" --config \"$PROJECT_ROOT/config/benchmark_config.yaml\""
+    ANALYSIS_ARGS=(--logs-root "$LOG_DIR" --config "$PROJECT_ROOT/config/benchmark_config.yaml")
     if [[ -n "$LANG_FILTER" ]]; then
-        ANALYSIS_CMD="$ANALYSIS_CMD -l \"$LANG_FILTER\""
+        ANALYSIS_ARGS+=(-l "$LANG_FILTER")
     fi
     for lang in "${ENABLED_LANGS[@]}"; do
         f="$LOG_DIR/$lang/${BENCHMARK_TS}.csv"
         [[ -f "$f" ]] || f="$PROJECT_ROOT/logs/$lang/${BENCHMARK_TS}.csv"
         [[ -f "$f" ]] || continue
-        ANALYSIS_CMD="$ANALYSIS_CMD --logs ${lang}=\"$f\""
+        ANALYSIS_ARGS+=(--logs "${lang}=${f}")
     done
-    [ "$CHECK_REGRESSION" = true ] && ANALYSIS_CMD="$ANALYSIS_CMD --check-regression --regression-threshold $REGRESSION_THRESHOLD"
-    [ "$SAVE_BASELINE" = true ] && ANALYSIS_CMD="$ANALYSIS_CMD --save-baseline"
+    [ "$CHECK_REGRESSION" = true ] && ANALYSIS_ARGS+=(--check-regression --regression-threshold "$REGRESSION_THRESHOLD")
+    [ "$SAVE_BASELINE" = true ] && ANALYSIS_ARGS+=(--save-baseline)
     if command -v analyze-benchmarks >/dev/null 2>&1; then
-        eval "$ANALYSIS_CMD" || true
+        analyze-benchmarks "${ANALYSIS_ARGS[@]}" || true
     else
-        PYTHONPATH="$PROJECT_ROOT/analysis/src" python3 -m benchmark_analysis.cli \
-            --logs-root "$LOG_DIR" \
-            --config "$PROJECT_ROOT/config/benchmark_config.yaml" \
-            ${LANG_FILTER:+-l "$LANG_FILTER"} || true
+        PYTHONPATH="$PROJECT_ROOT/analysis/src" "$PY_BIN" -m benchmark_analysis.cli "${ANALYSIS_ARGS[@]}" || true
     fi
 fi
 

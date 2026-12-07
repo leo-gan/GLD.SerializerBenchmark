@@ -100,13 +100,13 @@ static inline void do_not_optimize(const T& value) {
 }
 
 static Measure measure_bytes(bench::ISerializer& ser, const bench::Fixture& fx,
-                             std::vector<uint8_t>& /*unused_scratch*/) {
+                             const bench::Value& expected,
+                             std::vector<uint8_t>& /*unused_scratch*/,
+                             bool compute_compress) {
   Measure m;
   // Policy: timed path measures codec APIs that return/fill buffers. Many C++
   // codecs allocate a fresh vector each call; stream mode reuses scratch.
   // Warmup (rep 0) absorbs cold alloc; analysis drops it when exclude_warmup.
-  // table_project compares the projected column, not the full row stored on fx.
-  const bench::Value expected = bench::expected_for_fidelity(fx);
   uint64_t t0 = now_ns();
   auto buf = ser.serialize_bytes(fx);
   m.ser_ns = now_ns() - t0;
@@ -120,17 +120,19 @@ static Measure measure_bytes(bench::ISerializer& ser, const bench::Fixture& fx,
   if (!bench::fidelity(expected, out)) {
     throw std::runtime_error(std::string("roundtrip fidelity failed for ") + ser.name());
   }
-  auto [gz, zs] = bench::compress_sizes(buf.data(), buf.size());
-  m.size_gzip = gz;
-  m.size_zstd = zs;
+  if (compute_compress) {
+    auto [gz, zs] = bench::compress_sizes(buf.data(), buf.size());
+    m.size_gzip = gz;
+    m.size_zstd = zs;
+  }
   return m;
 }
 
 static Measure measure_stream(bench::ISerializer& ser, const bench::Fixture& fx,
-                              std::vector<uint8_t>& buf) {
+                              const bench::Value& expected, std::vector<uint8_t>& buf,
+                              bool compute_compress) {
   Measure m;
   buf.clear();  // capacity reused across reps (issue #59)
-  const bench::Value expected = bench::expected_for_fidelity(fx);
   uint64_t t0 = now_ns();
   size_t n = ser.serialize_stream(fx, buf);
   m.ser_ns = now_ns() - t0;
@@ -144,9 +146,11 @@ static Measure measure_stream(bench::ISerializer& ser, const bench::Fixture& fx,
   if (!bench::fidelity(expected, out)) {
     throw std::runtime_error(std::string("stream roundtrip fidelity failed for ") + ser.name());
   }
-  auto [gz, zs] = bench::compress_sizes(buf.data(), m.size);
-  m.size_gzip = gz;
-  m.size_zstd = zs;
+  if (compute_compress) {
+    auto [gz, zs] = bench::compress_sizes(buf.data(), m.size);
+    m.size_gzip = gz;
+    m.size_zstd = zs;
+  }
   return m;
 }
 
@@ -242,10 +246,14 @@ int main(int argc, char** argv) {
     for (auto& [fx, cell] : work) {
       std::cout << "[PROGRESS] Testing Data: " << fx.type_id << " (N=" << fx.instance_count << ")\n";
 
+      // table_project compares the projected column, not the full row stored on fx.
+      const bench::Value expected = bench::expected_for_fidelity(fx);
+
       // Untimed prepare once; per-serializer stream scratch under block_shuffle (B-1).
       struct Prepared {
         bench::ISerializer* ser = nullptr;
         std::vector<uint8_t> stream_scratch;
+        std::unordered_map<std::string, std::pair<size_t, size_t>> compress_cache;
       };
       std::vector<Prepared> ready;
       std::unordered_set<std::string> failed;
@@ -269,10 +277,19 @@ int main(int argc, char** argv) {
         ready.push_back(std::move(p));
       }
 
-      auto write_measure = [&](bench::ISerializer& ser, const std::string& mode, int rep_idx,
-                               int pos, std::vector<uint8_t>& scratch) {
-        Measure m = (mode == "bytes") ? measure_bytes(ser, fx, scratch)
-                                      : measure_stream(ser, fx, scratch);
+      auto write_measure = [&](Prepared& p, const std::string& mode, int rep_idx, int pos) {
+        bench::ISerializer& ser = *p.ser;
+        auto cit = p.compress_cache.find(mode);
+        const bool need_compress = (cit == p.compress_cache.end());
+        Measure m = (mode == "bytes")
+                        ? measure_bytes(ser, fx, expected, p.stream_scratch, need_compress)
+                        : measure_stream(ser, fx, expected, p.stream_scratch, need_compress);
+        if (need_compress) {
+          p.compress_cache.emplace(mode, std::make_pair(m.size_gzip, m.size_zstd));
+        } else {
+          m.size_gzip = cit->second.first;
+          m.size_zstd = cit->second.second;
+        }
         int ro = -1, sp = -1;
         if (record_ro) {
           ro = run_order;
@@ -294,7 +311,7 @@ int main(int argc, char** argv) {
             for (int i = 0; i < reps; ++i) {
               if (had_error) break;
               try {
-                write_measure(*p.ser, mode, i, 0, p.stream_scratch);
+                write_measure(p, mode, i, 0);
               } catch (const std::exception& e) {
                 std::cerr << "[ERROR] " << p.ser->name() << " / " << fx.type_id << " / " << mode
                           << ": " << e.what() << "\n";
@@ -325,7 +342,7 @@ int main(int argc, char** argv) {
               if (it == by_name.end()) continue;
               Prepared& p = ready[it->second];
               try {
-                write_measure(*p.ser, mode, i, pos, p.stream_scratch);
+                write_measure(p, mode, i, pos);
               } catch (const std::exception& e) {
                 std::cerr << "[ERROR] " << p.ser->name() << " / " << fx.type_id << " / " << mode
                           << ": " << e.what() << "\n";

@@ -145,6 +145,8 @@ for (const cell of cells) {
     byName.set(ser.name, ser);
   }
 
+  const expected = expectedForFidelity(typeId, value);
+
   for (const mode of modes) {
     for (let i = 0; i < repetitions; i++) {
       let order;
@@ -179,7 +181,6 @@ for (const cell of cells) {
           const deserNs = Number(t2 - t1);
           const total = serNs + deserNs;
           const size = buf.length ?? Buffer.byteLength(buf);
-          const expected = expectedForFidelity(typeId, value);
           // graph shares nodes and cycles. deepEqual recurses forever; JSON.stringify throws.
           const ok = typeId === 'graph' ? graphEqual(expected, out) : deepEqual(expected, out);
           if (!ok) throw new Error('roundtrip fidelity mismatch');

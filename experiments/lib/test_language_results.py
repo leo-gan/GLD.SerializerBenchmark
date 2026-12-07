@@ -145,18 +145,15 @@ class ConsolidatedExperimentScriptsTest(unittest.TestCase):
                 self.assertIn(f"— {lang}", lang_md)
 
     def test_save_sample_shared_module_matches_saved_sample_json(self) -> None:
-        for extra in (REPO / "python" / "src", REPO / "analysis" / "src"):
+        for extra in (REPO / "python" / "src", REPO / "analysis" / "src", REPO / "experiments" / "lib"):
             s = str(extra)
             if s not in sys.path:
                 sys.path.insert(0, s)
+        from save_sample import save_experiment_sample
+
         exp_dir = REPO / "experiments" / "01-sensor-list-size"
-        spec = importlib.util.spec_from_file_location(
-            "save_sample_01", exp_dir / "python" / "save_sample.py"
-        )
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
         before = (exp_dir / "sample.json").read_text(encoding="utf-8")
-        self.assertEqual(mod.main([]), 0)
+        self.assertEqual(save_experiment_sample(exp_dir, []), 0)
         after = (exp_dir / "sample.json").read_text(encoding="utf-8")
         self.assertEqual(before, after)
 

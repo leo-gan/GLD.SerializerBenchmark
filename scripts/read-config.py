@@ -15,6 +15,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 from pathlib import Path
 
@@ -35,6 +36,23 @@ from benchmark_analysis.config_loader import (  # noqa: E402
     reports_root,
     repo_root,
 )
+
+
+def _resolve_run_config_path(cfg: dict, mode: str) -> str:
+    m = str(mode).strip().lower()
+    if m == "smoke":
+        rel = dig(cfg, "data_model_v2.smoke_run_config") or dig(
+            cfg, "data_model.smoke_run_config", "config/library/smoke.yaml"
+        )
+    else:
+        rel = dig(cfg, "data_model_v2.default_run_config") or dig(
+            cfg, "data_model.default_run_config", "config/library/default.yaml"
+        )
+    rel = str(rel or "config/library/default.yaml")
+    p = Path(rel)
+    if not p.is_absolute():
+        p = repo_root() / p
+    return str(p.resolve())
 
 
 def main() -> int:
@@ -64,9 +82,56 @@ def main() -> int:
             "(smoke → data_model_v2.smoke_run_config; else default_run_config)"
         ),
     )
+    ap.add_argument(
+        "--runner-env",
+        nargs="+",
+        metavar="ARG",
+        help="Emit shell assignments for bench_init_runner: LANG MODE [EXISTING_RUN_CONFIG]",
+    )
+    ap.add_argument(
+        "--orchestrator-env",
+        metavar="MODE",
+        help="Emit shell assignments for run-all-benchmarks.sh in one Python invocation",
+    )
     args = ap.parse_args()
     cfg_path = args.config or str(default_config_path())
 
+    if args.runner_env:
+        lang = args.runner_env[0]
+        mode = args.runner_env[1] if len(args.runner_env) > 1 else "all-single"
+        existing_rc = args.runner_env[2] if len(args.runner_env) > 2 else ""
+        cfg = load_master_config(cfg_path)
+        valid_modes = " ".join(str(k) for k in (cfg.get("modes") or {}).keys())
+        reps = mode_repetitions(mode, cfg_path)
+        seed = random_seed(cfg_path)
+        run_cfg = existing_rc or _resolve_run_config_path(cfg, mode)
+        ds_filter = "SKIP"
+        if lang and run_cfg:
+            from benchmark_analysis.serializer_data_sets import default_filter
+
+            ds_filter = default_filter(lang, run_cfg, cfg_path)
+        print(f"_BENCH_VALID_MODES={shlex.quote(valid_modes)}")
+        print(f"_BENCH_REPS={shlex.quote(str(reps))}")
+        print(f"_BENCH_SEED={shlex.quote(str(seed))}")
+        print(f"_BENCH_RUN_CONFIG={shlex.quote(run_cfg)}")
+        print(f"_BENCH_DATASET_FILTER={shlex.quote(ds_filter)}")
+        return 0
+    if args.orchestrator_env:
+        mode = args.orchestrator_env
+        cfg = load_master_config(cfg_path)
+        valid_modes = " ".join(str(k) for k in (cfg.get("modes") or {}).keys())
+        runners = "\n".join(
+            f"{e['id']}|{e['runner_dir']}|{e['runner_script']}"
+            for e in enabled_languages(cfg_path)
+        )
+        print(f"LOG_DIR={shlex.quote(str(logs_root(cfg_path)))}")
+        print(f"REPORT_DIR={shlex.quote(str(reports_root(cfg_path)))}")
+        print(f"DEFAULT_REGRESSION_THRESHOLD={shlex.quote(str(dig(cfg, 'regression.threshold_percent', 10)))}")
+        print(f"VALID_MODES={shlex.quote(valid_modes)}")
+        print(f"MODE_REPS={shlex.quote(str(mode_repetitions(mode, cfg_path)))}")
+        print(f"DEFAULT_SEED={shlex.quote(str(random_seed(cfg_path)))}")
+        print(f"LANG_RUNNERS={shlex.quote(runners)}")
+        return 0
     if args.mode_reps:
         print(mode_repetitions(args.mode_reps, cfg_path))
         return 0
@@ -92,21 +157,8 @@ def main() -> int:
         print(" ".join(str(k) for k in modes.keys()))
         return 0
     if args.run_config_for_mode:
-        mode = str(args.run_config_for_mode).strip().lower()
         cfg = load_master_config(cfg_path)
-        if mode == "smoke":
-            rel = dig(cfg, "data_model_v2.smoke_run_config") or dig(
-                cfg, "data_model.smoke_run_config", "config/library/smoke.yaml"
-            )
-        else:
-            rel = dig(cfg, "data_model_v2.default_run_config") or dig(
-                cfg, "data_model.default_run_config", "config/library/default.yaml"
-            )
-        rel = str(rel or "config/library/default.yaml")
-        p = Path(rel)
-        if not p.is_absolute():
-            p = repo_root() / p
-        print(p.resolve())
+        print(_resolve_run_config_path(cfg, args.run_config_for_mode))
         return 0
     if args.key:
         cfg = load_master_config(cfg_path)

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # scripts/dev-docs.sh: Run integrated local docs + dashboard watch server
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -11,16 +12,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "Performing initial dashboard build..."
-cd "$PROJECT_ROOT/dashboard"
-npm run build
-
 echo "Starting Vite incremental build watch..."
-npx vite build --watch &
+(cd "$PROJECT_ROOT/dashboard" && npx vite build --watch) &
 
 echo "Starting MkDocs local server..."
-cd "$PROJECT_ROOT"
-mkdocs serve &
+(cd "$PROJECT_ROOT" && mkdocs serve) &
 
 # Keep script running and wait for background processes
 wait

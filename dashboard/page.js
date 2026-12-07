@@ -3,6 +3,58 @@
  * so the views do not each grow a slightly different copy.
  */
 
+export const LANG_LABELS = {
+  csharp: 'C#',
+  rust: 'Rust',
+  go: 'Go',
+  python: 'Python',
+  javascript: 'JavaScript',
+  c: 'C',
+  java: 'Java',
+  kotlin: 'Kotlin',
+  mojo: 'Mojo',
+  php: 'PHP',
+  cpp: 'C++',
+  swift: 'Swift',
+  zig: 'Zig',
+  fortran: 'Fortran',
+};
+
+export function langLabel(id, allLabel = 'All') {
+  if (id === 'all') return allLabel;
+  return LANG_LABELS[id] || String(id || '');
+}
+
+export function unique(rows, keyOrFn) {
+  const seen = [];
+  const have = new Set();
+  for (const row of rows || []) {
+    const v = typeof keyOrFn === 'function' ? keyOrFn(row) : row?.[keyOrFn];
+    if (v == null || v === '') continue;
+    const s = String(v);
+    if (have.has(s)) continue;
+    have.add(s);
+    seen.push(v);
+  }
+  return seen;
+}
+
+export function downloadDataUrl(dataUrl, filename) {
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+export async function copyText(text) {
+  if (!navigator.clipboard?.writeText) {
+    throw new Error('Clipboard unavailable');
+  }
+  await navigator.clipboard.writeText(text);
+}
+
 export function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')

@@ -11,12 +11,20 @@ Designed for publication-quality reporting:
 
 from __future__ import annotations
 
+import hashlib
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+
+from .dimensions import label_result_group
+
+try:
+    from scipy.stats import mannwhitneyu as _SCIPY_MWU  # type: ignore
+except Exception:
+    _SCIPY_MWU = None
 
 # ---------------------------------------------------------------------------
 # Config helpers (optional YAML; safe defaults if PyYAML / file missing)
@@ -280,6 +288,27 @@ def normalize_to_nanoseconds(
 # Outlier filtering
 # ---------------------------------------------------------------------------
 
+def _iqr_bounds_and_mask(
+    arr: np.ndarray,
+    iqr_k: float = 1.5,
+    min_samples: int = 10,
+) -> Tuple[Optional[float], Optional[float], np.ndarray]:
+    """Compute Tukey fence bounds and keep-mask in a single percentile pass."""
+    n = len(arr)
+    if n < min_samples:
+        return None, None, np.ones(n, dtype=bool)
+    q1, q3 = np.percentile(arr, [25.0, 75.0])
+    iqr = float(q3 - q1)
+    if iqr == 0.0:
+        return None, None, np.ones(n, dtype=bool)
+    lower = float(q1) - iqr_k * iqr
+    upper = float(q3) + iqr_k * iqr
+    mask = (arr >= lower) & (arr <= upper)
+    if not mask.any():
+        return lower, upper, np.ones(n, dtype=bool)
+    return lower, upper, mask
+
+
 def _iqr_keep_mask(
     values: Sequence[float],
     iqr_k: float = 1.5,
@@ -291,19 +320,7 @@ def _iqr_keep_mask(
     would drop every observation (never empty a group silently).
     """
     arr = np.asarray(values, dtype=float)
-    n = len(arr)
-    if n < min_samples:
-        return np.ones(n, dtype=bool)
-    q1 = float(np.percentile(arr, 25))
-    q3 = float(np.percentile(arr, 75))
-    iqr = q3 - q1
-    if iqr == 0:
-        return np.ones(n, dtype=bool)
-    lower = q1 - iqr_k * iqr
-    upper = q3 + iqr_k * iqr
-    mask = (arr >= lower) & (arr <= upper)
-    if not mask.any():
-        return np.ones(n, dtype=bool)
+    _, _, mask = _iqr_bounds_and_mask(arr, iqr_k=iqr_k, min_samples=min_samples)
     return mask
 
 
@@ -325,8 +342,6 @@ def _filter_outliers(
     if method == "winsorize":
         lo, hi = np.percentile(arr, [5, 95])
         wins = np.clip(arr, lo, hi)
-        # Winsorization clips extreme values rather than removing them;
-        # the sample size stays the same, so removed count is 0.
         return wins.tolist(), 0
 
     mask = _iqr_keep_mask(arr, iqr_k=iqr_k, min_samples=min_samples)
@@ -370,16 +385,12 @@ def filter_outliers_paired(
 
         return _w(arr_s).tolist(), _w(arr_d).tolist(), _w(arr_t).tolist(), 0
 
-    # IQR (default): union of outlier flags → keep only rows that pass all three
-    mask = (
-        _iqr_keep_mask(arr_s, iqr_k=iqr_k, min_samples=min_samples)
-        & _iqr_keep_mask(arr_d, iqr_k=iqr_k, min_samples=min_samples)
-        & _iqr_keep_mask(arr_t, iqr_k=iqr_k, min_samples=min_samples)
+    mask = paired_keep_mask(
+        arr_s, arr_d, arr_t, method=method, iqr_k=iqr_k, min_samples=min_samples
     )
-    if not mask.any():
-        return times_ser, times_deser, times_total, 0
-
     removed = int((~mask).sum())
+    if removed == 0:
+        return times_ser, times_deser, times_total, 0
     return (
         arr_s[mask].tolist(),
         arr_d[mask].tolist(),
@@ -519,42 +530,25 @@ def prepare_analysis_records(
 
     sanitized: List[Dict] = []
     for key, recs in buckets.items():
-        ser = [float(x["TimeSer"]) for x in recs]
-        deser = [float(x["TimeDeser"]) for x in recs]
-        total = [float(x["TimeSerAndDeser"]) for x in recs]
+        n_recs = len(recs)
+        arr_s = np.fromiter((float(x["TimeSer"]) for x in recs), dtype=float, count=n_recs)
+        arr_d = np.fromiter((float(x["TimeDeser"]) for x in recs), dtype=float, count=n_recs)
+        arr_t = np.fromiter((float(x["TimeSerAndDeser"]) for x in recs), dtype=float, count=n_recs)
+        gm = group_meta[key]
 
-        if outlier_method == "iqr" and len(recs) >= min_out:
-            for series, lo_k, hi_k in (
-                (ser, "fence_ser_low_ns", "fence_ser_high_ns"),
-                (deser, "fence_deser_low_ns", "fence_deser_high_ns"),
-                (total, "fence_total_low_ns", "fence_total_high_ns"),
-            ):
-                lo, hi = _iqr_fence_bounds(series, iqr_k=iqr_k, min_samples=min_out)
-                group_meta[key][lo_k] = lo
-                group_meta[key][hi_k] = hi
-
-        if outlier_method == "winsorize" and len(recs) >= min_out:
-            s_f, d_f, t_f, rem = filter_outliers_paired(
-                ser, deser, total, method="winsorize", iqr_k=iqr_k, min_samples=min_out
-            )
-            group_meta[key]["outliers_removed"] = rem  # always 0 for winsorize
-            clipped_rows = sum(
-                1
-                for i in range(len(ser))
-                if ser[i] != s_f[i] or deser[i] != d_f[i] or total[i] != t_f[i]
-            )
-            group_meta[key]["values_clipped"] = int(clipped_rows)
-            # Store clip bounds from total (and ser/deser) for provenance
-            for series, lo_k, hi_k in (
-                (ser, "fence_ser_low_ns", "fence_ser_high_ns"),
-                (deser, "fence_deser_low_ns", "fence_deser_high_ns"),
-                (total, "fence_total_low_ns", "fence_total_high_ns"),
-            ):
-                arr = np.asarray(series, dtype=float)
-                lo, hi = np.percentile(arr, [5, 95])
-                group_meta[key][lo_k] = float(lo)
-                group_meta[key][hi_k] = float(hi)
-            for rec, ts, td, tt in zip(recs, s_f, d_f, t_f):
+        if outlier_method == "winsorize" and n_recs >= min_out:
+            lo_s, hi_s = np.percentile(arr_s, [5.0, 95.0])
+            lo_d, hi_d = np.percentile(arr_d, [5.0, 95.0])
+            lo_t, hi_t = np.percentile(arr_t, [5.0, 95.0])
+            s_c = np.clip(arr_s, lo_s, hi_s)
+            d_c = np.clip(arr_d, lo_d, hi_d)
+            t_c = np.clip(arr_t, lo_t, hi_t)
+            gm["outliers_removed"] = 0
+            gm["values_clipped"] = int(np.count_nonzero((arr_s != s_c) | (arr_d != d_c) | (arr_t != t_c)))
+            gm["fence_ser_low_ns"], gm["fence_ser_high_ns"] = float(lo_s), float(hi_s)
+            gm["fence_deser_low_ns"], gm["fence_deser_high_ns"] = float(lo_d), float(hi_d)
+            gm["fence_total_low_ns"], gm["fence_total_high_ns"] = float(lo_t), float(hi_t)
+            for rec, ts, td, tt in zip(recs, s_c.tolist(), d_c.tolist(), t_c.tolist()):
                 out = dict(rec)
                 out["TimeSer"] = ts
                 out["TimeDeser"] = td
@@ -562,15 +556,28 @@ def prepare_analysis_records(
                 sanitized.append(out)
             continue
 
-        mask = paired_keep_mask(
-            ser, deser, total, method=outlier_method, iqr_k=iqr_k, min_samples=min_out
-        )
-        rem = int((~mask).sum())
-        group_meta[key]["outliers_removed"] = rem
-        group_meta[key]["values_clipped"] = 0
-        for rec, keep in zip(recs, mask):
-            if keep:
-                sanitized.append(rec)
+        if outlier_method == "iqr" and n_recs >= min_out:
+            lo_s, hi_s, m_s = _iqr_bounds_and_mask(arr_s, iqr_k=iqr_k, min_samples=min_out)
+            lo_d, hi_d, m_d = _iqr_bounds_and_mask(arr_d, iqr_k=iqr_k, min_samples=min_out)
+            lo_t, hi_t, m_t = _iqr_bounds_and_mask(arr_t, iqr_k=iqr_k, min_samples=min_out)
+            gm["fence_ser_low_ns"], gm["fence_ser_high_ns"] = lo_s, hi_s
+            gm["fence_deser_low_ns"], gm["fence_deser_high_ns"] = lo_d, hi_d
+            gm["fence_total_low_ns"], gm["fence_total_high_ns"] = lo_t, hi_t
+            mask = m_s & m_d & m_t
+            if not mask.any():
+                mask = np.ones(n_recs, dtype=bool)
+        else:
+            mask = np.ones(n_recs, dtype=bool)
+
+        rem = int(n_recs - int(mask.sum()))
+        gm["outliers_removed"] = rem
+        gm["values_clipped"] = 0
+        if rem == 0:
+            sanitized.extend(recs)
+        else:
+            for rec, keep in zip(recs, mask):
+                if keep:
+                    sanitized.append(rec)
 
     return sanitized, dict(group_meta)
 
@@ -597,6 +604,22 @@ def _iqr_fence_bounds(
 # Bootstrap CI
 # ---------------------------------------------------------------------------
 
+def _linear_percentile_pair(arr: np.ndarray, q_lo: float, q_hi: float) -> Tuple[float, float]:
+    """Compute two percentiles via np.partition (exact match to np.percentile linear)."""
+    m = len(arr)
+    idx_lo = q_lo * (m - 1)
+    idx_hi = q_hi * (m - 1)
+    lo_f = int(math.floor(idx_lo))
+    lo_c = int(math.ceil(idx_lo))
+    hi_f = int(math.floor(idx_hi))
+    hi_c = int(math.ceil(idx_hi))
+    kth = sorted({lo_f, lo_c, hi_f, hi_c})
+    part = np.partition(arr, kth)
+    v_lo = part[lo_f] + (idx_lo - lo_f) * (part[lo_c] - part[lo_f])
+    v_hi = part[hi_f] + (idx_hi - hi_f) * (part[hi_c] - part[hi_f])
+    return float(v_lo), float(v_hi)
+
+
 def bootstrap_ci(
     values: Sequence[float],
     iterations: int = 2000,
@@ -620,20 +643,18 @@ def bootstrap_ci(
         return v, v, v
 
     rng = np.random.default_rng(seed)
+    idx_dtype = np.int32 if n < 2_147_483_647 else np.int64
+    idx = rng.integers(0, n, size=(iterations, n), dtype=idx_dtype)
+    samples = arr[idx]
     if statistic == "median":
         point = float(np.median(arr))
-        stat_fn = np.median
+        boot_stats = np.median(samples, axis=1)
     else:
-        point = float(np.mean(arr))
-        stat_fn = np.mean
+        point = float(arr.mean())
+        boot_stats = samples.mean(axis=1)
 
-    # Vectorized bootstrap
-    idx = rng.integers(0, n, size=(iterations, n))
-    samples = arr[idx]
-    boot_stats = stat_fn(samples, axis=1)
     alpha = 1.0 - confidence_level
-    lo = float(np.percentile(boot_stats, 100 * alpha / 2))
-    hi = float(np.percentile(boot_stats, 100 * (1 - alpha / 2)))
+    lo, hi = _linear_percentile_pair(boot_stats, alpha / 2.0, 1.0 - alpha / 2.0)
     return point, lo, hi
 
 
@@ -643,13 +664,11 @@ def _derive_seed(base_seed: int, *key_parts: Any) -> int:
     Ensures bootstrap replicates are independent across (serializer, data, mode, ...)
     while remaining fully reproducible given the same inputs.
     """
-    import hashlib
     h = hashlib.sha256()
     h.update(str(base_seed).encode("utf-8"))
     for part in key_parts:
         h.update(str(part).encode("utf-8"))
         h.update(b"|")
-    # Fold to a positive 32-bit int suitable for np.random.default_rng
     digest = int.from_bytes(h.digest()[:8], "little")
     return digest & 0xFFFFFFFF
 
@@ -661,27 +680,20 @@ def _derive_seed(base_seed: int, *key_parts: Any) -> int:
 def cliffs_delta(x: Sequence[float], y: Sequence[float]) -> float:
     """Cliff's delta: P(x > y) - P(x < y). Range [-1, 1].
 
+    Exact O((n + m) log m) computation via binary search on sorted ``y``.
     Positive => x tends to be larger than y (x is slower if x=times).
     """
     a = np.asarray(x, dtype=float)
     b = np.asarray(y, dtype=float)
-    if len(a) == 0 or len(b) == 0:
+    n1, n2 = len(a), len(b)
+    if n1 == 0 or n2 == 0:
         return 0.0
-    # Efficient pairwise via broadcasting for moderate n
-    if len(a) * len(b) <= 2_000_000:
-        diff = a[:, None] - b[None, :]
-        gt = np.sum(diff > 0)
-        lt = np.sum(diff < 0)
-        return float((gt - lt) / (len(a) * len(b)))
-    # Fallback sampling for huge arrays
-    rng = np.random.default_rng(0)
-    n_pairs = 100_000
-    ia = rng.integers(0, len(a), n_pairs)
-    ib = rng.integers(0, len(b), n_pairs)
-    d = a[ia] - b[ib]
-    gt = np.sum(d > 0)
-    lt = np.sum(d < 0)
-    return float((gt - lt) / n_pairs)
+    bs = np.sort(b)
+    # Count elements of b strictly less than each a[i] (=> a > b)
+    # and elements of b <= each a[i] (=> n2 - right is count of b > a, i.e. a < b).
+    gt = int(np.searchsorted(bs, a, side="left").sum())
+    lt = int((n2 - np.searchsorted(bs, a, side="right")).sum())
+    return float((gt - lt) / (n1 * n2))
 
 
 def cliffs_delta_label(delta: float, thresholds: Optional[Dict[str, float]] = None) -> str:
@@ -703,17 +715,15 @@ def hedges_g(x: Sequence[float], y: Sequence[float]) -> float:
     n1, n2 = len(a), len(b)
     if n1 < 2 or n2 < 2:
         return 0.0
-    m1, m2 = float(np.mean(a)), float(np.mean(b))
-    s1, s2 = float(np.std(a, ddof=1)), float(np.std(b, ddof=1))
-    pooled_var = ((n1 - 1) * s1 ** 2 + (n2 - 1) * s2 ** 2) / (n1 + n2 - 2)
-    if pooled_var <= 0:
+    m1, m2 = float(a.mean()), float(b.mean())
+    s1, s2 = float(a.std(ddof=1)), float(b.std(ddof=1))
+    pooled_var = ((n1 - 1) * s1 * s1 + (n2 - 1) * s2 * s2) / (n1 + n2 - 2)
+    if pooled_var <= 0.0:
         return 0.0
-    d = (m1 - m2) / np.sqrt(pooled_var)
-    # Small-sample correction
+    d = (m1 - m2) / math.sqrt(pooled_var)
     df = n1 + n2 - 2
     if df > 0:
-        j = 1.0 - (3.0 / (4.0 * df - 1.0))
-        d *= j
+        d *= 1.0 - (3.0 / (4.0 * df - 1.0))
     return float(d)
 
 
@@ -721,76 +731,72 @@ def hedges_g(x: Sequence[float], y: Sequence[float]) -> float:
 # Hypothesis tests
 # ---------------------------------------------------------------------------
 
-def mann_whitney_u(x: Sequence[float], y: Sequence[float]) -> Tuple[float, float]:
-    """Two-sided Mann-Whitney U with tie correction and continuity correction.
+def _mwu_and_cliffs_delta(
+    x: Sequence[float], y: Sequence[float]
+) -> Tuple[float, float, float]:
+    """Compute (U, two-sided p_value, Cliff's delta) in a single rank pass.
 
-    Returns (U, p_value). Uses normal approximation with proper tie-adjusted
-    variance (required when there are duplicate timings, common in benchmarks)
-    and a continuity correction for better discrete approximation.
-
-    If scipy is available, it is used for the authoritative result (it implements
-    the exact tie correction); otherwise we fall back to our corrected formula.
+    Algebraic identity: with tie-averaged ranks, U1 = #gt + 0.5*#eq and
+    U2 = #lt + 0.5*#eq, so (U1 - U2) / (n1 * n2) == (#gt - #lt) / (n1 * n2)
+    == Cliff's delta(x, y) identically.
     """
     a = np.asarray(x, dtype=float)
     b = np.asarray(y, dtype=float)
     n1, n2 = len(a), len(b)
     if n1 == 0 or n2 == 0:
-        return 0.0, 1.0
+        return 0.0, 1.0, 0.0
     if n1 < 2 or n2 < 2:
-        # Degenerate; not enough data for meaningful test
-        return 0.0, 1.0
+        return 0.0, 1.0, cliffs_delta(a, b)
 
-    # Try scipy first (authoritative, handles ties + exact options if wanted)
-    try:
-        from scipy.stats import mannwhitneyu as scipy_mwu
-        # use='asymptotic' + method gives the normal approx we were doing; ties handled internally
-        res = scipy_mwu(a, b, alternative="two-sided", method="asymptotic")
-        return float(res.statistic), float(res.pvalue)
-    except Exception:
-        pass  # fall through to our implementation
+    if _SCIPY_MWU is not None:
+        try:
+            res = _SCIPY_MWU(a, b, alternative="two-sided", method="asymptotic")
+            u1 = float(res.statistic)
+            u2 = n1 * n2 - u1
+            return u1, float(res.pvalue), float((u1 - u2) / (n1 * n2))
+        except Exception:
+            pass
 
-    # --- Pure numpy implementation with full tie correction + continuity corr. ---
     combined = np.concatenate([a, b])
-    N = n1 + n2
-    order = combined.argsort(kind="mergesort")  # stable for tie detection
-    ranks = np.empty_like(order, dtype=float)
-    ranks[order] = np.arange(1, N + 1, dtype=float)
-
-    # Average ties and accumulate tie correction sum(t^3 - t)
+    total_n = n1 + n2
+    order = combined.argsort(kind="mergesort")
     sorted_vals = combined[order]
-    tie_sum = 0.0
-    i = 0
-    while i < N:
-        j = i
-        while j < N and sorted_vals[j] == sorted_vals[i]:
-            j += 1
-        t = j - i
-        if t > 1:
-            avg = (i + 1 + j) / 2.0
-            ranks[order[i:j]] = avg
-            tie_sum += (t ** 3 - t)
-        i = j
 
-    r1 = float(np.sum(ranks[:n1]))
-    u1 = r1 - n1 * (n1 + 1) / 2.0
+    # Vectorized tie-averaged rank assignment + tie correction sum(t^3 - t)
+    edges = np.empty(total_n + 1, dtype=bool)
+    edges[0] = True
+    edges[-1] = True
+    edges[1:-1] = sorted_vals[1:] != sorted_vals[:-1]
+    starts = np.flatnonzero(edges)
+    counts = np.diff(starts)
+    avg_ranks = (starts[:-1] + starts[1:] + 1) * 0.5
+
+    ranks = np.empty(total_n, dtype=float)
+    ranks[order] = np.repeat(avg_ranks, counts)
+
+    tie_counts = counts[counts > 1].astype(float)
+    tie_sum = float(np.sum(tie_counts * tie_counts * tie_counts - tie_counts)) if len(tie_counts) else 0.0
+
+    r1 = float(ranks[:n1].sum())
+    u1 = r1 - n1 * (n1 + 1) * 0.5
     u2 = n1 * n2 - u1
     u = min(u1, u2)
-    mu = n1 * n2 / 2.0
+    cd = float((u1 - u2) / (n1 * n2))
+    mu = n1 * n2 * 0.5
 
-    # Tie-corrected variance
-    # sigma^2 = (n1*n2/12) * ( (N+1) - sum(t^3-t)/(N*(N-1)) )
-    var = (n1 * n2 / 12.0) * ( (N + 1) - tie_sum / (N * (N - 1) if N > 1 else 0) )
-    if var <= 0:
-        return float(u), 1.0
-    sigma = np.sqrt(var)
+    var = (n1 * n2 / 12.0) * ((total_n + 1) - tie_sum / (total_n * (total_n - 1)))
+    if var <= 0.0:
+        return float(u), 1.0, cd
+    sigma = math.sqrt(var)
+    z = (abs(u - mu) - 0.5) / sigma if sigma > 0.0 else 0.0
+    p = math.erfc(abs(z) / math.sqrt(2.0))
+    return float(u), float(min(1.0, p)), cd
 
-    # Continuity correction for normal approximation of discrete U
-    # z = ( |U - mu| - 0.5 ) / sigma
-    z = (abs(u - mu) - 0.5) / sigma if sigma > 0 else 0.0
 
-    from math import erfc, sqrt
-    p = erfc(abs(z) / sqrt(2.0))
-    return float(u), float(min(1.0, p))
+def mann_whitney_u(x: Sequence[float], y: Sequence[float]) -> Tuple[float, float]:
+    """Two-sided Mann-Whitney U with tie correction and continuity correction."""
+    u, p, _ = _mwu_and_cliffs_delta(x, y)
+    return u, p
 
 
 def holm_correction(p_values: List[float]) -> List[float]:
@@ -813,24 +819,35 @@ def holm_correction(p_values: List[float]) -> List[float]:
 # Core aggregation
 # ---------------------------------------------------------------------------
 
-def _mad(values: np.ndarray) -> float:
-    med = np.median(values)
-    return float(np.median(np.abs(values - med)))
+def _mad(values: np.ndarray, med: Optional[float] = None) -> float:
+    m = float(np.median(values)) if med is None else med
+    return float(np.median(np.abs(values - m)))
+
+
+def _sorted_percentile(sorted_arr: np.ndarray, q: float) -> float:
+    """Linear-interpolated percentile on an already-sorted 1D float array."""
+    n = len(sorted_arr)
+    if n == 1:
+        return float(sorted_arr[0])
+    pos = (q * 0.01) * (n - 1)
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return float(sorted_arr[lo])
+    return float(sorted_arr[lo] + (pos - lo) * (sorted_arr[hi] - sorted_arr[lo]))
 
 
 def _summarize_series(
-    values: List[float],
+    values: Sequence[float],
     cfg: Dict[str, Any],
     prefix: str,
     group_key: Optional[Tuple] = None,
 ) -> Dict[str, float]:
-    """Compute descriptive + bootstrap stats for one timing series.
-
-    group_key (if given) is used together with the configured base seed to
-    derive an independent per-group bootstrap seed.
-    """
+    """Compute descriptive + bootstrap stats for one timing series."""
     out: Dict[str, float] = {}
-    if not values:
+    arr = np.asarray(values, dtype=float)
+    n = len(arr)
+    if n == 0:
         out[f"{prefix}_mean_ns"] = 0.0
         out[f"{prefix}_median_ns"] = 0.0
         out[f"{prefix}_std_ns"] = 0.0
@@ -842,36 +859,33 @@ def _summarize_series(
         out[f"{prefix}_max_ns"] = 0.0
         return out
 
-    arr = np.asarray(values, dtype=float)
-    mean_v = float(np.mean(arr))
-    med_v = float(np.median(arr))
-    std_v = float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0
-    mad_v = _mad(arr)
-    cv = std_v / mean_v if mean_v > 0 else 0.0
+    sorted_arr = np.sort(arr)
+    mean_v = float(arr.mean())
+    med_v = _sorted_percentile(sorted_arr, 50.0)
+    std_v = float(arr.std(ddof=1)) if n > 1 else 0.0
+    mad_v = _mad(arr, med_v)
+    cv = std_v / mean_v if mean_v > 0.0 else 0.0
 
     out[f"{prefix}_mean_ns"] = mean_v
     out[f"{prefix}_median_ns"] = med_v
     out[f"{prefix}_std_ns"] = std_v
     out[f"{prefix}_mad_ns"] = mad_v
     out[f"{prefix}_cv"] = cv
-    out[f"{prefix}_min_ns"] = float(np.min(arr))
-    out[f"{prefix}_max_ns"] = float(np.max(arr))
+    out[f"{prefix}_min_ns"] = float(sorted_arr[0])
+    out[f"{prefix}_max_ns"] = float(sorted_arr[-1])
 
-    percentiles = list(cfg.get("report_percentiles", [5, 25, 50, 75, 95, 99]))
+    percentiles = cfg.get("report_percentiles", [5, 25, 50, 75, 95, 99])
     if percentiles:
-        at = np.percentile(arr, percentiles)
-        for p, value in zip(percentiles, at):
-            out[f"{prefix}_p{int(p)}_ns"] = float(value)
+        for p in percentiles:
+            ip = int(p)
+            out[f"{prefix}_p{ip}_ns"] = med_v if ip == 50 else _sorted_percentile(sorted_arr, float(p))
 
     boot_cfg = cfg.get("bootstrap") or {}
-    if boot_cfg.get("enabled", True) and len(arr) >= cfg.get("min_samples_for_inference", 5):
+    if boot_cfg.get("enabled", True) and n >= cfg.get("min_samples_for_inference", 5):
         base_seed = int(boot_cfg.get("seed", 42))
-        if group_key is not None:
-            per_group_seed = _derive_seed(base_seed, group_key, prefix)
-        else:
-            per_group_seed = base_seed
+        per_group_seed = _derive_seed(base_seed, group_key, prefix) if group_key is not None else base_seed
         _, lo, hi = bootstrap_ci(
-            values,
+            arr,
             iterations=int(boot_cfg.get("iterations", 2000)),
             confidence_level=float(boot_cfg.get("confidence_level", 0.95)),
             seed=per_group_seed,
@@ -1018,19 +1032,10 @@ def compute_statistics(
             entry=entry,
             meta=m,
         )
-        from benchmark_analysis.dimensions import label_result_group
-
         label_result_group(entry)
-        # B-6: majority StreamMode label for this group (stream I/O rows)
         sms = [s for s in (data.get("stream_modes") or []) if s]
         if sms:
-            # mode() for majority; stable fallback
-            try:
-                from collections import Counter
-
-                entry["StreamMode"] = Counter(sms).most_common(1)[0][0]
-            except Exception:
-                entry["StreamMode"] = sms[0]
+            entry["StreamMode"] = Counter(sms).most_common(1)[0][0]
         results[key] = entry
 
     # Effect sizes: within (language, test_data, mode) compare each serializer to fastest mean
@@ -1239,6 +1244,8 @@ def slim_filter_block(filter_block: Optional[Dict[str, Any]]) -> Optional[Dict[s
     """Drop catalog-duplicated text from a per-group filter block (rec D)."""
     if not filter_block:
         return filter_block
+    if "label" not in filter_block and "description" not in filter_block:
+        return filter_block
     return {
         k: v
         for k, v in filter_block.items()
@@ -1251,42 +1258,93 @@ def public_stats_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in entry.items() if not str(k).startswith("_")}
 
 
-def compute_pareto_front(groups: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Classical 2D Pareto: minimize avg_time_total_ns and median_size_bytes."""
-    front: List[Dict[str, Any]] = []
-    workloads: Dict[Tuple[Any, Any], List[Dict[str, Any]]] = {}
-    for g in groups:
-        wkey = (g.get("test_data"), g.get("mode"))
-        workloads.setdefault(wkey, []).append(g)
-    for items in workloads.values():
-        for item in items:
-            t = item.get("avg_time_total_ns")
-            s = item.get("median_size_bytes")
-            if t is None or s is None:
-                continue
-            dominated = False
-            for other in items:
-                if other is item:
-                    continue
-                ot = other.get("avg_time_total_ns")
-                os_ = other.get("median_size_bytes")
-                if ot is None or os_ is None:
-                    continue
-                if (ot <= t and os_ < s) or (ot < t and os_ <= s):
-                    dominated = True
-                    break
-            if not dominated:
-                front.append(
-                    {
-                        "serializer": item.get("serializer"),
-                        "test_data": item.get("test_data"),
-                        "mode": item.get("mode"),
-                        "time": t,
-                        "size": s,
-                        "filter_policy": (item.get("filter") or {}).get("policy"),
-                    }
-                )
-    return front
+def _policy_slice_group(
+    arr_s: np.ndarray,
+    arr_d: np.ndarray,
+    arr_t: np.ndarray,
+    arr_sz: np.ndarray,
+    arr_fid: Optional[np.ndarray],
+    arr_mem: Optional[np.ndarray],
+    stream_modes: List[str],
+    q_s: Optional[np.ndarray],
+    q_d: Optional[np.ndarray],
+    q_t: Optional[np.ndarray],
+    method: str,
+    iqr_k: float,
+    min_out: int,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, Optional[np.ndarray], Optional[np.ndarray], List[str], Dict[str, Any], Any]:
+    """Apply one filter policy to pre-bucketed arrays using precomputed [5, 25, 75, 95] quantiles."""
+    n = len(arr_t)
+    meta: Dict[str, Any] = {
+        "outliers_removed": 0,
+        "values_clipped": 0,
+        "fence_total_low_ns": None,
+        "fence_total_high_ns": None,
+        "fence_ser_low_ns": None,
+        "fence_ser_high_ns": None,
+        "fence_deser_low_ns": None,
+        "fence_deser_high_ns": None,
+    }
+    if method == "none" or n < min_out or q_s is None or q_d is None or q_t is None:
+        return arr_s, arr_d, arr_t, arr_sz, arr_fid, arr_mem, stream_modes, meta, "all"
+
+    if method == "winsorize":
+        lo_s, hi_s = float(q_s[0]), float(q_s[3])
+        lo_d, hi_d = float(q_d[0]), float(q_d[3])
+        lo_t, hi_t = float(q_t[0]), float(q_t[3])
+        s_c = np.clip(arr_s, lo_s, hi_s)
+        d_c = np.clip(arr_d, lo_d, hi_d)
+        t_c = np.clip(arr_t, lo_t, hi_t)
+        clipped = int(np.count_nonzero((arr_s != s_c) | (arr_d != d_c) | (arr_t != t_c)))
+        meta["values_clipped"] = clipped
+        meta["fence_ser_low_ns"], meta["fence_ser_high_ns"] = lo_s, hi_s
+        meta["fence_deser_low_ns"], meta["fence_deser_high_ns"] = lo_d, hi_d
+        meta["fence_total_low_ns"], meta["fence_total_high_ns"] = lo_t, hi_t
+        cache_key = "all" if clipped == 0 else "winsorize"
+        return s_c, d_c, t_c, arr_sz, arr_fid, arr_mem, stream_modes, meta, cache_key
+
+    # Paired Tukey IQR using precomputed (q25, q75) = (q[1], q[2])
+    def _one_mask(arr: np.ndarray, q: np.ndarray) -> Tuple[Optional[float], Optional[float], np.ndarray]:
+        iqr = float(q[2] - q[1])
+        if iqr == 0.0:
+            return None, None, np.ones(n, dtype=bool)
+        lo = float(q[1]) - iqr_k * iqr
+        hi = float(q[2]) + iqr_k * iqr
+        m = (arr >= lo) & (arr <= hi)
+        if not m.any():
+            return lo, hi, np.ones(n, dtype=bool)
+        return lo, hi, m
+
+    lo_s, hi_s, m_s = _one_mask(arr_s, q_s)
+    lo_d, hi_d, m_d = _one_mask(arr_d, q_d)
+    lo_t, hi_t, m_t = _one_mask(arr_t, q_t)
+    meta["fence_ser_low_ns"], meta["fence_ser_high_ns"] = lo_s, hi_s
+    meta["fence_deser_low_ns"], meta["fence_deser_high_ns"] = lo_d, hi_d
+    meta["fence_total_low_ns"], meta["fence_total_high_ns"] = lo_t, hi_t
+
+    mask = m_s & m_d & m_t
+    if not mask.any():
+        return arr_s, arr_d, arr_t, arr_sz, arr_fid, arr_mem, stream_modes, meta, "all"
+
+    rem = int(n - int(mask.sum()))
+    meta["outliers_removed"] = rem
+    if rem == 0:
+        return arr_s, arr_d, arr_t, arr_sz, arr_fid, arr_mem, stream_modes, meta, "all"
+
+    sub_sm = [sm for sm, keep in zip(stream_modes, mask) if keep] if stream_modes else stream_modes
+    sub_fid = arr_fid[mask] if arr_fid is not None else None
+    sub_mem = arr_mem[mask] if arr_mem is not None else None
+    return (
+        arr_s[mask],
+        arr_d[mask],
+        arr_t[mask],
+        arr_sz[mask],
+        sub_fid,
+        sub_mem,
+        sub_sm,
+        meta,
+        mask.tobytes(),
+    )
 
 
 def compute_statistics_multi_policy(
@@ -1295,7 +1353,7 @@ def compute_statistics_multi_policy(
     language_hint: Optional[str] = None,
     policies: Optional[Sequence[str]] = None,
 ) -> Dict[str, Dict]:
-    """Compute full stats under each named filter policy.
+    """Compute full stats under each named filter policy in a single bucketed pass.
 
     Returns ``{policy_id: {group_key: entry}}``. Each entry includes a
     ``filter`` provenance block. Effect sizes are recomputed per policy
@@ -1303,28 +1361,203 @@ def compute_statistics_multi_policy(
     """
     base = config or load_stats_config()
     policy_ids = list(policies) if policies is not None else list(FILTER_POLICY_IDS)
+    exclude_warmup = base.get("exclude_warmup", True)
+    min_out = int(base.get("min_samples_for_outlier_filter", 10))
+    need_quantiles = any(
+        FILTER_POLICY_SPECS[pid]["outlier_method"] in ("iqr", "winsorize")
+        for pid in policy_ids
+        if pid in FILTER_POLICY_SPECS
+    )
+
+    scale_by_lang: Dict[str, float] = {}
+
+    def _scale_for(lang: str) -> float:
+        s = scale_by_lang.get(lang)
+        if s is None:
+            s = resolve_time_scale_to_ns(lang or None)
+            scale_by_lang[lang] = s
+        return s
+
+    # Single bucket pass over raw records (no row-dict copying or re-bucketing).
+    buckets: Dict[Tuple, Dict[str, Any]] = {}
+    for r in records:
+        lang = (r.get("Language") or language_hint or "unknown") or "unknown"
+        key = analysis_group_key(r, lang)
+        b = buckets.get(key)
+        if b is None:
+            b = {
+                "ser": [],
+                "deser": [],
+                "total": [],
+                "sizes": [],
+                "fidelity": [],
+                "memory_peak": [],
+                "stream_modes": [],
+                "version": None,
+                "runs_raw": 0,
+                "warmup_skipped": 0,
+            }
+            buckets[key] = b
+        b["runs_raw"] += 1
+        if exclude_warmup and r.get("RepetitionIndex", 0) == 0:
+            b["warmup_skipped"] += 1
+            continue
+
+        scale = _scale_for(lang)
+        ts = float(r["TimeSer"]) * scale
+        td = float(r["TimeDeser"]) * scale
+        raw_tot = r.get("TimeSerAndDeser")
+        tt = float(raw_tot) * scale if raw_tot is not None else (ts + td)
+        b["ser"].append(ts)
+        b["deser"].append(td)
+        b["total"].append(tt)
+        b["sizes"].append(float(r["Size"]))
+        if r.get("SerializerVersion"):
+            b["version"] = r["SerializerVersion"]
+        sm = r.get("StreamMode")
+        b["stream_modes"].append(str(sm).strip() if sm else "")
+        fid = r.get("FidelityScore")
+        if fid is not None:
+            try:
+                b["fidelity"].append(float(fid))
+            except (TypeError, ValueError):
+                pass
+        mem = r.get("MemoryPeakBytes")
+        if mem is not None:
+            try:
+                b["memory_peak"].append(float(mem))
+            except (TypeError, ValueError):
+                pass
+
+    # Preconvert each group once to NumPy arrays + [5, 25, 75, 95] quantiles.
+    prepped: Dict[Tuple, Tuple[Any, ...]] = {}
+    for key, b in buckets.items():
+        arr_s = np.asarray(b["ser"], dtype=float)
+        arr_d = np.asarray(b["deser"], dtype=float)
+        arr_t = np.asarray(b["total"], dtype=float)
+        arr_sz = np.asarray(b["sizes"], dtype=float)
+        n = len(arr_t)
+        arr_fid = np.asarray(b["fidelity"], dtype=float) if len(b["fidelity"]) == n and n > 0 else None
+        arr_mem = np.asarray(b["memory_peak"], dtype=float) if len(b["memory_peak"]) == n and n > 0 else None
+        fid_raw = b["fidelity"] if arr_fid is None else None
+        mem_raw = b["memory_peak"] if arr_mem is None else None
+        if need_quantiles and n >= min_out:
+            q_s = np.percentile(arr_s, [5.0, 25.0, 75.0, 95.0])
+            q_d = np.percentile(arr_d, [5.0, 25.0, 75.0, 95.0])
+            q_t = np.percentile(arr_t, [5.0, 25.0, 75.0, 95.0])
+        else:
+            q_s = q_d = q_t = None
+        prepped[key] = (
+            arr_s, arr_d, arr_t, arr_sz, arr_fid, arr_mem, fid_raw, mem_raw,
+            b["stream_modes"], b["version"], b["runs_raw"], b["warmup_skipped"],
+            q_s, q_d, q_t,
+        )
+
+    # Cache series summaries across policies when a group's kept sample is identical.
+    summary_cache: Dict[Tuple[Tuple, Any], Tuple[Dict[str, float], Dict[str, float], Dict[str, float]]] = {}
+    policy_cfgs = {pid: config_for_filter_policy(base, pid) for pid in policy_ids}
     result: Dict[str, Dict] = {}
+
     for pid in policy_ids:
-        cfg = config_for_filter_policy(base, pid)
-        clean, meta = prepare_analysis_records(
-            records, config=cfg, language_hint=language_hint
-        )
-        # Tag meta so entries get the stable policy id
-        for key in meta:
-            meta[key]["filter_policy"] = pid
-        stats = compute_statistics(
-            clean,
-            config=cfg,
-            language_hint=language_hint,
-            pre_sanitized=True,
-            group_meta=meta,
-        )
-        # Ensure policy id is set even for empty-meta edge cases
-        for entry in stats.values():
-            fb = entry.get("filter") or {}
-            fb["policy"] = pid
-            entry["filter"] = slim_filter_block(fb)
+        cfg = policy_cfgs[pid]
+        method = str(cfg.get("outlier_method", "iqr"))
+        iqr_k = float(cfg.get("iqr_k", 1.5))
+        stats: Dict[Tuple, Dict[str, Any]] = {}
+        total_outliers = 0
+        total_warmup = 0
+
+        for key, tup in prepped.items():
+            (
+                arr_s, arr_d, arr_t, arr_sz, arr_fid, arr_mem, fid_raw, mem_raw,
+                stream_modes, version, runs_raw, warmup_skipped, q_s, q_d, q_t,
+            ) = tup
+            total_warmup += warmup_skipped
+
+            s_f, d_f, t_f, sz_f, fid_f, mem_f, sm_f, pmeta, mask_key = _policy_slice_group(
+                arr_s, arr_d, arr_t, arr_sz, arr_fid, arr_mem, stream_modes,
+                q_s, q_d, q_t, method, iqr_k, min_out,
+            )
+            rem_t = int(pmeta["outliers_removed"])
+            values_clipped = int(pmeta["values_clipped"])
+            total_outliers += rem_t
+
+            ckey = (key, mask_key)
+            cached_sum = summary_cache.get(ckey)
+            if cached_sum is None:
+                cached_sum = (
+                    _summarize_series(s_f, cfg, "ser", group_key=key),
+                    _summarize_series(d_f, cfg, "deser", group_key=key),
+                    _summarize_series(t_f, cfg, "total", group_key=key),
+                )
+                summary_cache[ckey] = cached_sum
+            ser_stats, deser_stats, total_stats = cached_sum
+
+            avg_time_total_ns = total_stats["total_mean_ns"]
+            avg_ops_per_sec = 1e9 / avg_time_total_ns if avg_time_total_ns > 0 else 0.0
+            min_ops = 1e9 / total_stats["total_max_ns"] if total_stats["total_max_ns"] > 0 else 0.0
+            max_ops = 1e9 / total_stats["total_min_ns"] if total_stats["total_min_ns"] > 0 else 0.0
+
+            if fid_f is not None and len(fid_f) > 0:
+                mean_fid = float(fid_f.mean())
+            elif fid_raw:
+                mean_fid = float(np.mean(fid_raw))
+            else:
+                mean_fid = None
+
+            if mem_f is not None and len(mem_f) > 0:
+                mean_mem = float(mem_f.mean())
+            elif mem_raw:
+                mean_mem = float(np.mean(mem_raw))
+            else:
+                mean_mem = None
+
+            entry: Dict[str, Any] = {
+                "serializer": key[0],
+                "test_data": key[1],
+                "type_config_hash": key[2] or None,
+                "data_type_instance_count": key[3] if key[3] != "" else None,
+                "mode": key[4],
+                "language": key[5],
+                "serializer_version": version,
+                "avg_time_ser_ns": ser_stats["ser_mean_ns"],
+                "avg_time_deser_ns": deser_stats["deser_mean_ns"],
+                "avg_time_total_ns": avg_time_total_ns,
+                "median_size_bytes": float(np.median(sz_f)) if len(sz_f) else 0.0,
+                "avg_ops_per_sec": avg_ops_per_sec,
+                "min_ops_per_sec": min_ops,
+                "max_ops_per_sec": max_ops,
+                "runs": len(t_f),
+                "runs_raw": runs_raw,
+                "warmup_skipped": warmup_skipped,
+                "outliers_removed": rem_t,
+                "values_clipped": values_clipped,
+                **ser_stats,
+                **deser_stats,
+                **total_stats,
+                "mean_fidelity": mean_fid,
+                "mean_memory_peak_bytes": mean_mem,
+                "_times_total_filtered": t_f.tolist(),
+            }
+            entry["filter"] = _build_filter_block(
+                policy_id=pid,
+                cfg=cfg,
+                entry=entry,
+                meta=pmeta,
+            )
+            label_result_group(entry)
+            sms = [s for s in sm_f if s]
+            if sms:
+                entry["StreamMode"] = Counter(sms).most_common(1)[0][0]
+            stats[key] = entry
+
+        if (cfg.get("effect_sizes") or {}).get("enabled", True):
+            _attach_effect_sizes(stats, cfg)
+        if total_warmup:
+            print(f"Skipped {total_warmup} warmup measurements (RepetitionIndex 0)")
+        if total_outliers:
+            print(f"Removed {total_outliers} outlier measurements ({method} filter)")
         result[pid] = stats
+
     return result
 
 
@@ -1337,11 +1570,12 @@ def _sig_tick(value: float, sig: int = 3) -> int:
     """The integer formatSig rounds to before it prints."""
     if not math.isfinite(value) or value == 0.0:
         return 0
-    sign = -1 if value < 0 else 1
-    absolute = abs(value)
-    order = math.floor(math.log10(absolute))
-    scale = 10 ** (sig - 1 - order)
-    return sign * _js_round(absolute * scale)
+    if value < 0.0:
+        absolute = -value
+        order = math.floor(math.log10(absolute))
+        return -math.floor(absolute * (10 ** (sig - 1 - order)) + 0.5)
+    order = math.floor(math.log10(value))
+    return math.floor(value * (10 ** (sig - 1 - order)) + 0.5)
 
 
 def _same_published_display(original: float, published: float) -> bool:
@@ -1350,23 +1584,39 @@ def _same_published_display(original: float, published: float) -> bool:
     Latency is shown in ns, µs, or ms, so the rounded value has to survive
     dividing by 1, 1e3, and 1e6.
     """
-    if _js_round(original) != _js_round(published):
+    if math.floor(original + 0.5) != math.floor(published + 0.5):
         return False
-    for divisor in (1.0, 1e3, 1e6):
-        if _sig_tick(original / divisor) != _sig_tick(published / divisor):
-            return False
-    return True
+    return (
+        _sig_tick(original) == _sig_tick(published)
+        and _sig_tick(original / 1e3) == _sig_tick(published / 1e3)
+        and _sig_tick(original / 1e6) == _sig_tick(published / 1e6)
+    )
+
+
+_SAFE_INT_LIMIT = float(2**53)
+
+
+def _display_sig(value: float) -> Tuple[int, int, int, int]:
+    return (
+        math.floor(value + 0.5),
+        _sig_tick(value),
+        _sig_tick(value / 1e3),
+        _sig_tick(value / 1e6),
+    )
 
 
 def round_published_number_once(value: float) -> int | float:
     """One coarsening step. May not be stable if the step is fed back in."""
-    as_int = _js_round(value)
-    if _same_published_display(value, float(as_int)):
+    if value.is_integer() and -_SAFE_INT_LIMIT < value < _SAFE_INT_LIMIT:
+        return int(value)
+    orig_sig = _display_sig(value)
+    as_int = orig_sig[0]
+    if _display_sig(float(as_int)) == orig_sig:
         return as_int
     for digits in (4, 5, 6, 7, 8):
         rounded = float(f"{value:.{digits}g}")
-        if _same_published_display(value, rounded):
-            if rounded.is_integer() and abs(rounded) < 2**53:
+        if _display_sig(rounded) == orig_sig:
+            if rounded.is_integer() and -_SAFE_INT_LIMIT < rounded < _SAFE_INT_LIMIT:
                 return int(rounded)
             return rounded
     return value
@@ -1378,44 +1628,54 @@ def round_published_number(value: Any) -> Any:
     Means and confidence limits are binary fractions of integer nanoseconds.
     The tables show three significant digits. Counts and sizes show as integers.
     """
-    if isinstance(value, bool) or isinstance(value, np.bool_):
+    t = type(value)
+    if t is not float:
+        if t is bool or isinstance(value, np.bool_):
+            return value
+        if isinstance(value, np.floating):
+            value = float(value)
+        else:
+            return value
+    if not math.isfinite(value):
         return value
-    if isinstance(value, np.floating):
-        value = float(value)
-    if not isinstance(value, float) or not math.isfinite(value):
-        return value
+    if value.is_integer() and -_SAFE_INT_LIMIT < value < _SAFE_INT_LIMIT:
+        return int(value)
 
-    def _store(candidate: float) -> int | float:
-        if candidate.is_integer() and abs(candidate) < 2**53:
-            return int(candidate)
-        return candidate
+    orig_sig = _display_sig(value)
+    as_int = orig_sig[0]
+    if _display_sig(float(as_int)) == orig_sig:
+        return as_int
 
-    def _accept(candidate: float) -> bool:
-        stored = _store(candidate)
-        if not _same_published_display(value, float(stored)):
-            return False
-        # A second pass must not shorten it again. Otherwise the published
-        # file fails its own check, or the cell text moves off the original.
-        return _store(float(round_published_number_once(float(stored)))) == stored
-
-    as_int = float(_js_round(value))
-    if _accept(as_int):
-        return int(as_int)
     for digits in (4, 5, 6, 7, 8):
         rounded = float(f"{value:.{digits}g}")
-        if _accept(rounded):
-            return _store(rounded)
+        if _display_sig(rounded) != orig_sig:
+            continue
+        stored: int | float = (
+            int(rounded)
+            if rounded.is_integer() and -_SAFE_INT_LIMIT < rounded < _SAFE_INT_LIMIT
+            else rounded
+        )
+        # Ensure idempotence: a second pass must not shorten stored further.
+        stored_f = float(stored)
+        again = round_published_number_once(stored_f)
+        if isinstance(again, float) and again.is_integer() and -_SAFE_INT_LIMIT < again < _SAFE_INT_LIMIT:
+            again = int(again)
+        if again == stored:
+            return stored
     return value
 
 
 def round_published_tree(value: Any) -> Any:
     """Round every finite float in a stats document. Leave strings and ints."""
-    if isinstance(value, (float, np.floating)):
+    t = type(value)
+    if t is float:
         return round_published_number(value)
-    if isinstance(value, dict):
+    if t is dict:
         return {key: round_published_tree(item) for key, item in value.items()}
-    if isinstance(value, list):
+    if t is list:
         return [round_published_tree(item) for item in value]
+    if isinstance(value, np.floating):
+        return round_published_number(float(value))
     return value
 
 
@@ -1581,29 +1841,33 @@ def _attach_effect_sizes(results: Dict, cfg: Dict[str, Any]) -> None:
         fastest_key, fastest_entry = min(items, key=lambda t: _ref_score(t[1]))
         fast_times = fastest_entry.get("_times_total_filtered") or []
 
-        # Collect MWU p-values for non-reference members (stable order)
-        non_ref: List[Tuple[Any, Dict[str, Any]]] = []
+        # Collect MWU p-values + Cliff's delta together in one rank pass per peer
+        non_ref: List[Tuple[Any, Dict[str, Any], float]] = []
         raw_ps: List[float] = []
         for key, entry in items:
             if key == fastest_key:
                 continue
             mine = entry.get("_times_total_filtered") or []
             p = 1.0
-            if run_test and len(mine) >= 2 and len(fast_times) >= 2:
-                _u, p = mann_whitney_u(mine, fast_times)
+            if mine and fast_times:
+                if run_test and len(mine) >= 2 and len(fast_times) >= 2:
+                    _u, p, cd = _mwu_and_cliffs_delta(mine, fast_times)
+                else:
+                    cd = cliffs_delta(mine, fast_times)
+            else:
+                cd = 0.0
             raw_ps.append(float(p))
-            non_ref.append((key, entry))
+            non_ref.append((key, entry, cd))
 
         if mcc == "holm" and raw_ps:
             adj_ps = holm_correction(raw_ps)
         else:
             adj_ps = list(raw_ps)
 
-        for (key, entry), p_raw, p_adj in zip(non_ref, raw_ps, adj_ps):
+        for (key, entry, cd), p_raw, p_adj in zip(non_ref, raw_ps, adj_ps):
             entry["fastest_in_group"] = fastest_entry["serializer"]
             entry["effect_vs_fastest_exploratory"] = True
             mine = entry.get("_times_total_filtered") or []
-            cd = cliffs_delta(mine, fast_times) if mine and fast_times else 0.0
             hg = hedges_g(mine, fast_times) if mine and fast_times else 0.0
             entry["effect_vs_fastest_cliffs_delta"] = cd
             entry["effect_vs_fastest_cliffs_label"] = cliffs_delta_label(cd, thr)
@@ -1617,17 +1881,14 @@ def _attach_effect_sizes(results: Dict, cfg: Dict[str, Any]) -> None:
                 entry["effect_vs_fastest_p_value_holm"] = None
                 entry["effect_vs_fastest_significant_holm"] = None
 
-        for key, entry in items:
-            if key != fastest_key:
-                continue
-            entry["fastest_in_group"] = entry["serializer"]
-            entry["effect_vs_fastest_cliffs_delta"] = 0.0
-            entry["effect_vs_fastest_cliffs_label"] = "reference"
-            entry["effect_vs_fastest_hedges_g"] = 0.0
-            entry["effect_vs_fastest_p_value"] = None
-            entry["effect_vs_fastest_p_value_holm"] = None
-            entry["effect_vs_fastest_significant_holm"] = None
-            entry["effect_vs_fastest_exploratory"] = True
+        fastest_entry["fastest_in_group"] = fastest_entry["serializer"]
+        fastest_entry["effect_vs_fastest_cliffs_delta"] = 0.0
+        fastest_entry["effect_vs_fastest_cliffs_label"] = "reference"
+        fastest_entry["effect_vs_fastest_hedges_g"] = 0.0
+        fastest_entry["effect_vs_fastest_p_value"] = None
+        fastest_entry["effect_vs_fastest_p_value_holm"] = None
+        fastest_entry["effect_vs_fastest_significant_holm"] = None
+        fastest_entry["effect_vs_fastest_exploratory"] = True
 
 
 def compare_versions(
@@ -1652,8 +1913,7 @@ def compare_versions(
         tb = b.get("_times_total_filtered") or []
         if len(ta) < 2 or len(tb) < 2:
             continue
-        u, p = mann_whitney_u(ta, tb)
-        cd = cliffs_delta(ta, tb)
+        u, p, cd = _mwu_and_cliffs_delta(ta, tb)
         hg = hedges_g(ta, tb)
         ratio = (a["avg_time_total_ns"] / b["avg_time_total_ns"]) if b["avg_time_total_ns"] else float("inf")
         rec = {

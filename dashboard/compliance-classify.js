@@ -4,14 +4,9 @@
  * Do not infer a family from the serializer's spelling.
  */
 import mapping from '../compliance/serializer-standards.json' with { type: 'json' };
-import { CATALOG_BY_KEY } from './compliance-catalog.js';
 
 export function catalogKey(language, name) {
   return `${language}\0${name}`;
-}
-
-export function catalogEntry(language, name) {
-  return CATALOG_BY_KEY.get(catalogKey(language, name)) || null;
 }
 
 function languageSlice(language) {

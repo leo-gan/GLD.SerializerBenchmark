@@ -13,6 +13,39 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+PASS_ROW_STRIP_KEYS = (
+    "input",
+    "input_encoding",
+    "paragraph",
+    "section",
+    "section_title",
+    "section_url",
+    "title",
+    "requirement",
+    "expect",
+    "detail",
+    "observed",
+)
+
+
+def strip_pass_row(row: dict) -> dict:
+    """Drop repeated corpus prose/input from passing rows while preserving matrix keys."""
+    if not isinstance(row, dict) or row.get("outcome") != "pass":
+        return row
+    return {k: v for k, v in row.items() if k not in PASS_ROW_STRIP_KEYS}
+
+
+def strip_pass_rows_in_file(path: Path) -> tuple[int, int]:
+    """Rewrite a compliance report JSON in place with passing rows stripped."""
+    raw = json.loads(path.read_bytes().decode("utf-8", errors="surrogatepass"))
+    if not isinstance(raw, dict) or not isinstance(raw.get("results"), list):
+        return 0, 0
+    before = path.stat().st_size
+    raw["results"] = [strip_pass_row(r) for r in raw["results"]]
+    text = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
+    path.write_bytes(text.encode("utf-8", errors="surrogatepass"))
+    return before, path.stat().st_size
+
 
 def merge_part_files(
     parts_dir: Path,
@@ -28,11 +61,12 @@ def merge_part_files(
     for p in parts:
         d = json.loads(p.read_text(encoding="utf-8"))
         part_rows = d.get("results") or []
-        rows.extend(part_rows)
-        errs.extend(d.get("serializer_errors") or [])
         for r in part_rows:
-            if r.get("format"):
-                fmts.add(r["format"])
+            if isinstance(r, dict):
+                if r.get("format"):
+                    fmts.add(r["format"])
+                rows.append(strip_pass_row(r))
+        errs.extend(d.get("serializer_errors") or [])
     passed = sum(1 for r in rows if r.get("outcome") == "pass")
     failed = sum(1 for r in rows if r.get("outcome") == "fail")
     skipped = sum(1 for r in rows if r.get("outcome") == "skip")
@@ -53,15 +87,40 @@ def merge_part_files(
         "results": rows,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(doc), encoding="utf-8")
+    out_path.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
     n_sers = len({r.get("serializer") for r in rows})
     print(f"  {passed} pass  {failed} fail  {len(rows)} total  {n_sers} serializers")
     return doc
 
 
-def split_mojo_catalogs(data_root: Path, dest_dir: Path) -> int:
-    """Split compliance/data catalogs into Mojo-sized chunks."""
+def split_mojo_catalogs(
+    data_root: Path,
+    dest_dir: Path,
+    *,
+    standards_path: Path | None = None,
+    formats: list[str] | None = None,
+) -> int:
+    """Split compliance/data catalogs into Mojo-sized chunks.
+
+    When *standards_path* is given, skips formats that Mojo has no registered
+    adapter for (avoiding ~14 wasted empty invocations). When *formats* is
+    given, restricts chunks to those format directories.
+    """
     dest_dir.mkdir(parents=True, exist_ok=True)
+    allowed_formats: set[str] | None = None
+    if standards_path is not None and standards_path.is_file():
+        standards = json.loads(standards_path.read_text(encoding="utf-8"))
+        mojo_map = (standards.get("languages") or {}).get("mojo") or {}
+        allowed_formats = {
+            str(fmt).lower()
+            for fmts in mojo_map.values()
+            for fmt in (fmts or [])
+            if fmt
+        }
+    if formats:
+        req = {f.lower() for f in formats}
+        allowed_formats = req if allowed_formats is None else (allowed_formats & req)
+
     written = 0
     for src in sorted(data_root.rglob("*.json")):
         if src.name.startswith("_"):
@@ -69,13 +128,16 @@ def split_mojo_catalogs(data_root: Path, dest_dir: Path) -> int:
         rel = src.relative_to(data_root)
         if rel.as_posix() == "kiln/v2.json":
             continue
+        fmt_dir = src.parent.name.lower()
+        if allowed_formats is not None and fmt_dir not in allowed_formats:
+            continue
         step = (
             20
-            if src.parent.name == "yaml"
+            if fmt_dir == "yaml"
             else 4
-            if src.parent.name == "toml"
+            if fmt_dir == "toml"
             else 1
-            if src.parent.name == "smile"
+            if fmt_dir == "smile"
             else 0
         )
         if step:
@@ -94,11 +156,17 @@ def split_mojo_catalogs(data_root: Path, dest_dir: Path) -> int:
                 src.read_text(encoding="utf-8"), encoding="utf-8"
             )
             written += 1
-    print("mojo catalog chunks ready")
+    print(f"mojo catalog chunks ready ({written} chunks)")
     return written
 
 
-def record_mojo_timeout(chunk_path: Path, out_path: Path, standards_path: Path) -> list[dict]:
+def record_mojo_timeout(
+    chunk_path: Path,
+    out_path: Path,
+    standards_path: Path,
+    *,
+    timeout_sec: int = 5,
+) -> list[dict]:
     suite = json.loads(chunk_path.read_text(encoding="utf-8"))
     standards = json.loads(standards_path.read_text(encoding="utf-8"))
     fmt = suite.get("format") or ""
@@ -131,12 +199,12 @@ def record_mojo_timeout(chunk_path: Path, out_path: Path, standards_path: Path) 
                     "title": "",
                     "input": "",
                     "input_encoding": "",
-                    "detail": "decoder did not finish within 25s",
+                    "detail": f"decoder did not finish within {timeout_sec}s",
                     "observed": "timeout",
                     "outcome": "error",
                 }
             )
-    out_path.write_text(json.dumps({"results": rows}), encoding="utf-8")
+    out_path.write_text(json.dumps({"results": rows}, separators=(",", ":")), encoding="utf-8")
     print(f"  recorded {len(rows)} timeout error(s)")
     return rows
 
@@ -154,21 +222,40 @@ def main() -> int:
     s = sub.add_parser("split-mojo")
     s.add_argument("data_root", type=Path)
     s.add_argument("dest_dir", type=Path)
+    s.add_argument("--standards", type=Path, default=None)
+    s.add_argument("--format", action="append", default=[])
 
     t = sub.add_parser("timeout-mojo")
     t.add_argument("chunk_path", type=Path)
     t.add_argument("out_path", type=Path)
     t.add_argument("standards_path", type=Path)
+    t.add_argument("--timeout", type=int, default=5)
+
+    sp = sub.add_parser("strip-pass")
+    sp.add_argument("report_path", type=Path)
 
     args = ap.parse_args()
     if args.cmd == "merge":
         merge_part_files(args.parts_dir, args.out_path, args.lang, pattern=args.pattern)
         return 0
     if args.cmd == "split-mojo":
-        split_mojo_catalogs(args.data_root, args.dest_dir)
+        split_mojo_catalogs(
+            args.data_root,
+            args.dest_dir,
+            standards_path=args.standards,
+            formats=args.format or None,
+        )
         return 0
     if args.cmd == "timeout-mojo":
-        record_mojo_timeout(args.chunk_path, args.out_path, args.standards_path)
+        record_mojo_timeout(
+            args.chunk_path,
+            args.out_path,
+            args.standards_path,
+            timeout_sec=args.timeout,
+        )
+        return 0
+    if args.cmd == "strip-pass":
+        strip_pass_rows_in_file(args.report_path)
         return 0
     return 1
 
