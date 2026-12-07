@@ -52,47 +52,22 @@ namespace GLD.SerializerBenchmark
 
             Report.AllResults(repetitions, logStorage, errors, serializers, testDataDescriptions);
 
-            TryCaptureEnvironment(logPath);
-
             Console.WriteLine($"\n[PROGRESS] Benchmark Complete. Results saved to {logPath}");
         }
 
-        /// <summary>
-        /// Write logs/csharp/&lt;ts&gt;.configs.json via analysis package when available on PATH.
-        /// run-benchmarks.sh / run-all-benchmarks.sh also capture sidecars on the host.
-        /// </summary>
-        private static void TryCaptureEnvironment(string logPath)
+        private static object ComputeExpectedFidelity(ITestDataDescription original)
         {
-            try
+            if (string.Equals(original.Name, "table_project", StringComparison.Ordinal))
+                return ProjectFFloat0(original.Data);
+            if (original.Data is TestData.V2.Grid grid &&
+                (string.Equals(original.Name, "grid", StringComparison.Ordinal) ||
+                 string.Equals(original.Name, "grid_window", StringComparison.Ordinal)))
             {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "python3",
-                    Arguments = $"-m benchmark_analysis.environment \"{logPath}\"",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                };
-                var analysisSrc = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "analysis", "src"));
-                if (!Directory.Exists(analysisSrc))
-                    analysisSrc = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "analysis", "src"));
-                if (Directory.Exists(analysisSrc))
-                    psi.Environment["PYTHONPATH"] = analysisSrc +
-                        (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PYTHONPATH"))
-                            ? ""
-                            : Path.PathSeparator + Environment.GetEnvironmentVariable("PYTHONPATH"));
-                using (var p = Process.Start(psi))
-                {
-                    if (p == null) return;
-                    p.WaitForExit(15000);
-                    if (p.ExitCode == 0)
-                        Console.WriteLine($"[PROGRESS] Environment captured beside {logPath}");
-                }
+                return string.Equals(original.Name, "grid_window", StringComparison.Ordinal)
+                    ? grid.WindowValues()
+                    : grid.Values;
             }
-            catch
-            {
-                // Optional sidecar; ignore failures
-            }
+            return original.Data;
         }
 
         private static void TestOnData(ITestDataDescription testDataDescription, int repetitions,
@@ -129,6 +104,8 @@ namespace GLD.SerializerBenchmark
                 }
             }
 
+            var expectedFidelity = ComputeExpectedFidelity(testDataDescription);
+
             foreach (var mode in modes)
             {
                 var streaming = mode == "stream";
@@ -145,7 +122,7 @@ namespace GLD.SerializerBenchmark
                         continue;
                 }
                 TestsOnRepetition(testDataDescription, streaming, repetitions, cohort, logStorage, errors,
-                    instanceCount, typeConfigHash, prepareFailed);
+                    instanceCount, typeConfigHash, prepareFailed, expectedFidelity);
             }
         }
 
@@ -159,7 +136,7 @@ namespace GLD.SerializerBenchmark
         public static void TestsOnRepetition(ITestDataDescription testDataDescription, bool streaming, int repetitions,
             List<ISerDeser> serializers, LogStorage logStorage, List<Error> errors,
             int instanceCount = 1, string typeConfigHash = "",
-            Dictionary<string, bool> prepareFailed = null)
+            Dictionary<string, bool> prepareFailed = null, object expectedFidelity = null)
         {
             var wasError = new Dictionary<string, bool>();
             if (prepareFailed != null)
@@ -168,6 +145,8 @@ namespace GLD.SerializerBenchmark
                     wasError[kv.Key] = true;
             }
             var original = testDataDescription;
+            var expected = expectedFidelity ?? ComputeExpectedFidelity(original);
+            var compressCache = new Dictionary<string, (int gz, int zs)>();
             var modeLabel = streaming ? "stream" : "bytes";
             var strategy = _scheduleStrategy;
 
@@ -214,7 +193,7 @@ namespace GLD.SerializerBenchmark
                         log.RunOrder = _globalRunOrder;
                         log.SchedulePosition = pos;
                     }
-                    SingleTest(serializer, original, errors, streaming, log, logStorage, out bool isRepeatedError);
+                    SingleTest(serializer, original, expected, compressCache, errors, streaming, log, logStorage, out bool isRepeatedError);
                     if (isRepeatedError)
                     {
                         wasError[serializer.Name] = true;
@@ -246,8 +225,9 @@ namespace GLD.SerializerBenchmark
         // Per-serializer floors under block_shuffle so one codec does not amortize
         // capacity growth for others.
 
-        private static void SingleTest(ISerDeser serializer, ITestDataDescription original, List<Error> errors,
-            bool streaming, Log log, LogStorage logStorage, out bool isRepeatedError)
+        private static void SingleTest(ISerDeser serializer, ITestDataDescription original,
+            object expected, Dictionary<string, (int gz, int zs)> compressCache,
+            List<Error> errors, bool streaming, Log log, LogStorage logStorage, out bool isRepeatedError)
         {
             isRepeatedError = false;
             byte[] serializedBytes = null;
@@ -312,15 +292,20 @@ namespace GLD.SerializerBenchmark
                 // Untimed domain conversion (annotated/KeyTuple → suite POCO).
                 processed = serializer.ToDomain(processed);
 
-                // One-shot compress of written bytes — after the clock.
-                byte[] raw;
-                if (streaming)
-                    raw = serializedStream.ToArray();
-                else
-                    raw = serializedBytes ?? System.Array.Empty<byte>();
-                Compress.Sizes(raw, out var gz, out var zs);
-                log.SizeGzip = gz;
-                log.SizeZstd = zs;
+                // One-shot compress of written bytes per serializer × cell × mode — after the clock.
+                if (!compressCache.TryGetValue(serializer.Name, out var csz))
+                {
+                    byte[] raw;
+                    if (streaming)
+                        raw = serializedStream.ToArray();
+                    else
+                        raw = serializedBytes ?? System.Array.Empty<byte>();
+                    Compress.Sizes(raw, out var gz, out var zs);
+                    csz = (gz, zs);
+                    compressCache[serializer.Name] = csz;
+                }
+                log.SizeGzip = csz.gz;
+                log.SizeZstd = csz.zs;
             }
             catch (Exception ex)
             {
@@ -355,16 +340,10 @@ namespace GLD.SerializerBenchmark
                 logStorage.Write(log);
                 return;
             }
-            object expected = original.Data;
-            if (string.Equals(original.Name, "table_project", StringComparison.Ordinal))
-                expected = ProjectFFloat0(original.Data);
-            else if (original.Data is TestData.V2.Grid grid &&
-                     (string.Equals(original.Name, "grid", StringComparison.Ordinal) ||
-                      string.Equals(original.Name, "grid_window", StringComparison.Ordinal)))
+            if (original.Data is TestData.V2.Grid &&
+                (string.Equals(original.Name, "grid", StringComparison.Ordinal) ||
+                 string.Equals(original.Name, "grid_window", StringComparison.Ordinal)))
             {
-                expected = string.Equals(original.Name, "grid_window", StringComparison.Ordinal)
-                    ? grid.WindowValues()
-                    : grid.Values;
                 if (!ExactDoubles((double[])expected, processed as double[], out errorText))
                 {
                     error.ErrorText = errorText;

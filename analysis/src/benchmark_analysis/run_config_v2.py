@@ -8,19 +8,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-import yaml
+from benchmark_analysis.config_loader import load_yaml, repo_root
 
-def _find_repo_root() -> Path:
-    """Walk parents for schemas/data_catalog_v2.yaml (works from any in-repo cwd)."""
-    here = Path(__file__).resolve()
-    for p in here.parents:
-        if (p / "schemas" / "data_catalog_v2.yaml").is_file():
-            return p
-    # Fallback: analysis/src/benchmark_analysis → repo root in standard layout
-    return here.parents[3]
-
-
-_REPO_ROOT = _find_repo_root()
+_REPO_ROOT = repo_root()
 DEFAULT_CATALOG = _REPO_ROOT / "schemas" / "data_catalog_v2.yaml"
 DEFAULT_LIBRARY = _REPO_ROOT / "config" / "library"
 
@@ -32,8 +22,7 @@ class RunConfigError(ValueError):
 def _load_yaml(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise RunConfigError(f"file not found: {path}")
-    with path.open(encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    data = load_yaml(path)
     if not isinstance(data, dict):
         raise RunConfigError(f"expected mapping at root: {path}")
     return data

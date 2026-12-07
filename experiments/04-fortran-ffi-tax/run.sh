@@ -28,35 +28,24 @@ export BENCHMARK_SEED="${BENCHMARK_SEED:-42}"
 
 run_c() {
   local dest="$HERE/c/logs/c"
-  local combined="$dest/ffi.csv"
   mkdir -p "$dest"
-  local name part
-  : > "$combined"
-  local first=1
-  for name in "${LIBS[@]}"; do
-    local one="$dest/one-$name"
-    mkdir -p "$one"
-    echo "[exp-04] c $name"
-    if ! LOG_DIR="$one" BENCHMARK_RUN_CONFIG="$HERE/run.yaml" BENCHMARK_REPO_ROOT="$REPO" \
-        BENCHMARK_SEED="$BENCHMARK_SEED" bash "$REPO/c/scripts/run-benchmarks.sh" full "$name" document; then
-      echo "[exp-04] c $name failed" >&2
-      return 1
-    fi
-    part="$(ls -1t "$one"/*.csv 2>/dev/null | grep -v '\.errors\.csv$' | head -n1 || true)"
-    if [[ -z "$part" ]]; then
-      echo "[exp-04] c $name: no CSV" >&2
-      return 1
-    fi
-    if [[ "$first" -eq 1 ]]; then
-      cat "$part" >> "$combined"
-      first=0
-    else
-      tail -n +2 "$part" >> "$combined"
-    fi
-  done
+  local filter
+  filter="$(IFS=,; echo "${LIBS[*]}")"
+  echo "[exp-04] c ($filter)"
+  if ! LOG_DIR="$dest" BENCHMARK_RUN_CONFIG="$HERE/run.yaml" BENCHMARK_REPO_ROOT="$REPO" \
+      BENCHMARK_SEED="$BENCHMARK_SEED" bash "$REPO/c/scripts/run-benchmarks.sh" full "$filter" document; then
+    echo "[exp-04] c failed" >&2
+    return 1
+  fi
+  local csv
+  csv="$(ls -1t "$dest"/*.csv 2>/dev/null | grep -v '\.errors\.csv$' | head -n1 || true)"
+  if [[ -z "$csv" ]]; then
+    echo "[exp-04] c: no CSV" >&2
+    return 1
+  fi
   (
     cd "$REPO/analysis"
-    uv run python "$HERE/summarize.py" --language c --csv "$combined"
+    uv run --no-sync python "$HERE/summarize.py" --language c --csv "$csv"
   )
 }
 

@@ -14,9 +14,7 @@ Versions are filled from dashboard/public/data/<lang>_latest.json.gz.
 """
 from __future__ import annotations
 
-import copy
 import gzip
-import importlib.util
 import json
 import os
 import re
@@ -25,7 +23,7 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = Path(__file__).resolve().parent
+CATALOG_JSON = ROOT / "config" / "compliance-catalog.json"
 SPECIFICS_JSON = ROOT / "config" / "serializer-specifics.json"
 CONFIG_OUT = ROOT / "config" / "serializer-sources.json"
 DASH_OUT = ROOT / "dashboard" / "public" / "data" / "serializer-sources.json"
@@ -59,13 +57,17 @@ URL_OVERRIDE, EXTRA_ROWS, SPEC_KEY, SPECIFICS, EXTRA = _load_specifics_config()
 
 
 def _load_compliance_catalog():
-    path = SCRIPTS / "write-compliance-catalog.py"
-    spec = importlib.util.spec_from_file_location("write_compliance_catalog", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load {path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return list(mod.CATALOG)
+    raw = json.loads(CATALOG_JSON.read_text(encoding="utf-8"))
+    return [
+        (
+            str(e["language"]),
+            str(e["name"]),
+            list(e.get("formats") or []),
+            str(e["docs"]),
+            str(e["evidence"]),
+        )
+        for e in raw
+    ]
 
 
 def _repo_root_from_url(url: str) -> str | None:
@@ -90,26 +92,47 @@ def load_measured_versions() -> dict[tuple[str, str], str]:
     """Map (language, SerializerName) → SerializerVersion from latest benches."""
     out: dict[tuple[str, str], str] = {}
     data_dir = ROOT / "dashboard" / "public" / "data"
+
+    # Fast path: tiny sidecar <lang>_latest.json.gz configs first (highest priority).
     for path in sorted(data_dir.glob("*_latest.json.gz")):
         stem = path.name.removesuffix("_latest.json.gz")
+        if stem.startswith("stats_"):
+            continue
         try:
-            payload = json.loads(gzip.open(path).read())
+            with gzip.open(path, "rt", encoding="utf-8") as fh:
+                payload = json.load(fh)
         except (OSError, json.JSONDecodeError) as exc:
             print(f"WARN skip versions in {path.name}: {exc}", file=sys.stderr)
             continue
-        if stem.startswith("stats_"):
-            lang = stem.removeprefix("stats_")
-            groups = payload.get("groups") or []
-        else:
-            lang = stem
-            groups = (payload.get("stats") or {}).get("groups") or []
-            items = ((payload.get("configs") or {}).get("serializers") or {}).get("items") or []
-            for it in items:
-                name = it.get("name")
-                ver = it.get("version")
+        items = ((payload.get("configs") or {}).get("serializers") or {}).get("items") or []
+        for it in items:
+            name = it.get("name")
+            ver = it.get("version")
+            if name and ver:
+                out[(stem, str(name))] = str(ver)
+
+    # Supplement from bench-versions.json (9.7 KB) instead of decompressing 14 stats_*.json.gz.
+    roster_path = data_dir / "bench-versions.json"
+    if roster_path.is_file():
+        roster = json.loads(roster_path.read_text(encoding="utf-8"))
+        for lang, mapping in roster.items():
+            if not isinstance(mapping, dict):
+                continue
+            for name, ver in mapping.items():
                 if name and ver:
-                    out[(lang, str(name))] = str(ver)
-        for g in groups:
+                    out.setdefault((str(lang), str(name)), str(ver))
+        return out
+
+    # Fallback if bench-versions.json is absent.
+    for path in sorted(data_dir.glob("stats_*_latest.json.gz")):
+        lang = path.name.removeprefix("stats_").removesuffix("_latest.json.gz")
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"WARN skip versions in {path.name}: {exc}", file=sys.stderr)
+            continue
+        for g in payload.get("groups") or []:
             name = g.get("serializer")
             ver = g.get("serializer_version")
             if name and ver:
@@ -181,21 +204,31 @@ def build() -> dict:
 
 def dumps_serializer_sources(data: dict) -> str:
     """Format serializer-sources.json with 2-space outer indent and one line per serializer."""
-    clone = copy.deepcopy(data)
-    inline: dict[str, str] = {}
-    idx = 0
-    for _lang, items in (clone.get("languages") or {}).items():
-        if not isinstance(items, dict):
-            continue
-        for name, rec in list(items.items()):
-            tok = f"__SER_{idx}__"
-            idx += 1
-            inline[f'"{tok}"'] = json.dumps(rec, separators=(",", ":"), ensure_ascii=False)
-            items[name] = tok
-    out = json.dumps(clone, indent=2, ensure_ascii=False)
-    for k, v in inline.items():
-        out = out.replace(k, v)
-    return out + "\n"
+    lines = ["{"]
+    top_items = list(data.items())
+    for ti, (k, v) in enumerate(top_items):
+        comma = "," if ti + 1 < len(top_items) else ""
+        if k == "languages" and isinstance(v, dict):
+            lines.append('  "languages": {')
+            lang_items = list(v.items())
+            for li, (lang, items) in enumerate(lang_items):
+                lcomma = "," if li + 1 < len(lang_items) else ""
+                if not isinstance(items, dict) or not items:
+                    lines.append(f"    {json.dumps(lang, ensure_ascii=False)}: {{}}{lcomma}")
+                    continue
+                lines.append(f"    {json.dumps(lang, ensure_ascii=False)}: {{")
+                ser_items = list(items.items())
+                for si, (name, rec) in enumerate(ser_items):
+                    scomma = "," if si + 1 < len(ser_items) else ""
+                    rec_s = json.dumps(rec, separators=(",", ":"), ensure_ascii=False)
+                    lines.append(f"      {json.dumps(name, ensure_ascii=False)}: {rec_s}{scomma}")
+                lines.append(f"    }}{lcomma}")
+            lines.append(f"  }}{comma}")
+        else:
+            val_s = json.dumps(v, ensure_ascii=False)
+            lines.append(f"  {json.dumps(k, ensure_ascii=False)}: {val_s}{comma}")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
 
 
 def ensure_dashboard_symlink() -> None:

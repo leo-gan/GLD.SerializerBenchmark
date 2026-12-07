@@ -83,6 +83,7 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
+      shared: ${{ steps.filter.outputs.shared }}
       csharp: ${{ steps.filter.outputs.csharp }}
       python: ${{ steps.filter.outputs.python }}
       rust: ${{ steps.filter.outputs.rust }}
@@ -111,76 +112,38 @@ jobs:
           # Shared *contracts* select every language; schemas/v2/README.md must not.
           # Note: 'c/**' does not match 'c-sharp/**' (trailing slash segment required).
           filters: |
+            shared:
+              - 'scripts/lib/config.sh'
+              - 'schemas/data_catalog_v2.yaml'
+              - 'schemas/v2/**/*.proto'
             csharp:
               - 'c-sharp/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             python:
               - 'python/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             rust:
               - 'rust/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             c:
               - 'c/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             javascript:
               - 'javascript/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             go:
               - 'go/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             java:
               - 'java/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             kotlin:
               - 'kotlin/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             php:
               - 'php/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             cpp:
               - 'cpp/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             swift:
               - 'swift/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             zig:
               - 'zig/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             mojo:
               - 'mojo/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             fortran:
               - 'fortran/**'
-              - 'scripts/lib/config.sh'
-              - 'schemas/data_catalog_v2.yaml'
-              - 'schemas/v2/**/*.proto'
             analysis:
               - 'analysis/**'
               - 'config/benchmark_config.yaml'
@@ -198,7 +161,8 @@ jobs:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.csharp == 'true'
+      needs.changes.outputs.csharp == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -209,14 +173,18 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      # resolve_run_config.py (v2 cells) needs PyYAML; analysis package optional for sidecars
-      - name: Setup Python for run-config resolution
-        uses: actions/setup-python@v5
+      - name: Cache NuGet and local gld-kiln feed
+        uses: actions/cache@v4
         with:
-          python-version: '3.12'
+          path: |
+            ~/.nuget/packages
+            c-sharp/src/obj/gld-kiln-feed
+          key: csharp-deps-v1-${{ runner.os }}-${{ hashFiles('c-sharp/src/GLD.SerializerBenchmark.csproj', 'c-sharp/scripts/fetch-gld-kiln.sh') }}
+          restore-keys: |
+            csharp-deps-v1-${{ runner.os }}-
 
-      - name: Install PyYAML (resolve_run_config)
-        run: pip install pyyaml
+      - name: Setup Python + PyYAML
+        uses: ./.github/actions/setup-pyyaml
 
       - name: Check host requirements (csharp)
         run: ./scripts/check-host-requirements.sh csharp
@@ -232,21 +200,18 @@ jobs:
         env:
           BENCHMARK_RUN_CONFIG: ${{ github.workspace }}/config/library/columnar-smoke.yaml
           BENCHMARK_TS: ${{ github.run_id }}-csharp-columnar
+          BENCHMARK_SKIP_BUILD: '1'
+          BENCHMARK_FAIL_ON_ERRORS: '1'
         run: |
           cd c-sharp
           ./scripts/run-benchmarks.sh custom 2 "arrow-ipc,parquet,parquet-uncompressed,System.Text.Json,Google.Protobuf,FlatSharp,Apache.Avro"
-          err="../logs/csharp/${BENCHMARK_TS}.errors.csv"
-          if [[ -f "$err" ]]; then
-            echo "columnar smoke wrote an error CSV"
-            cat "$err"
-            exit 1
-          fi
 
   python-benchmark:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.python == 'true'
+      needs.changes.outputs.python == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -272,16 +237,21 @@ jobs:
       # The allow-list is required. "parquet" and "orc" also match the
       # uncompressed rows. Do not point smoke_run_config at this file.
       - name: Run Python columnar smoke
+        env:
+          BENCHMARK_RUN_CONFIG: ${{ github.workspace }}/config/library/columnar-smoke.yaml
+          BENCHMARK_TS: ${{ github.run_id }}-python-columnar
+          BENCHMARK_SKIP_BUILD: '1'
+          BENCHMARK_FAIL_ON_ERRORS: '1'
         run: |
           cd python
-          BENCHMARK_RUN_CONFIG="${GITHUB_WORKSPACE}/config/library/columnar-smoke.yaml" \
-            ./scripts/run-benchmarks.sh custom 2 "arrow-ipc,parquet,orc,orjson,protobuf,flatbuffers,avro"
+          ./scripts/run-benchmarks.sh custom 2 "arrow-ipc,parquet,orc,orjson,protobuf,flatbuffers,avro"
 
   rust-benchmark:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.rust == 'true'
+      needs.changes.outputs.rust == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -314,21 +284,18 @@ jobs:
         env:
           BENCHMARK_RUN_CONFIG: ${{ github.workspace }}/config/library/columnar-smoke.yaml
           BENCHMARK_TS: ${{ github.run_id }}-rust-columnar
+          BENCHMARK_SKIP_BUILD: '1'
+          BENCHMARK_FAIL_ON_ERRORS: '1'
         run: |
           cd rust
           ./scripts/run-benchmarks.sh custom 2 "arrow-ipc,parquet,parquet-uncompressed,sbe,serde_json,prost,serde_avro_fast"
-          err="../logs/rust/${BENCHMARK_TS}.errors.csv"
-          if [[ -f "$err" ]]; then
-            echo "columnar smoke wrote an error CSV"
-            cat "$err"
-            exit 1
-          fi
 
   c-benchmark:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.c == 'true'
+      needs.changes.outputs.c == 'true' ||
+      needs.changes.outputs.shared == 'true'
     # ubuntu-latest is 26.04 (GCC 15, CMake 4). avro-c 1.11.3 uses K&R
     # callbacks that GCC 15 rejects, and libcbor still declares CMake 3.0.
     # This job stays on 24.04, the image it last built on.
@@ -339,15 +306,19 @@ jobs:
       - name: Install C build tools
         run: sudo apt-get update && sudo apt-get install -y cmake build-essential pkg-config curl libjson-c-dev zlib1g-dev liblzma-dev libhdf5-dev
 
-      - name: Cache C third-party and build
+      - name: Cache C third-party libraries
         uses: actions/cache@v4
         with:
-          path: |
-            c/third_party
-            c/build
-          key: c-deps-v1-${{ runner.os }}-2404-${{ hashFiles('c/scripts/fetch-and-build-deps.sh', 'c/third_party/VERSIONS.md') }}-${{ github.run_id }}
+          path: c/third_party
+          key: c-tp-v1-${{ runner.os }}-2404-${{ hashFiles('c/scripts/fetch-and-build-deps.sh', 'c/third_party/VERSIONS.md') }}
+
+      - name: Cache C build
+        uses: actions/cache@v4
+        with:
+          path: c/build
+          key: c-build-v1-${{ runner.os }}-2404-${{ hashFiles('c/CMakeLists.txt') }}-${{ github.run_id }}
           restore-keys: |
-            c-deps-v1-${{ runner.os }}-2404-${{ hashFiles('c/scripts/fetch-and-build-deps.sh', 'c/third_party/VERSIONS.md') }}-
+            c-build-v1-${{ runner.os }}-2404-${{ hashFiles('c/CMakeLists.txt') }}-
 
       - name: Check host requirements (c)
         run: ./scripts/check-host-requirements.sh c
@@ -361,7 +332,8 @@ jobs:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.javascript == 'true'
+      needs.changes.outputs.javascript == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -389,16 +361,21 @@ jobs:
       # Columnar types are not in smoke.yaml. custom mode does not force
       # the message data filter. The comma list is an exact-name allow-list.
       - name: Run JavaScript columnar smoke
+        env:
+          BENCHMARK_RUN_CONFIG: ${{ github.workspace }}/config/library/columnar-smoke.yaml
+          BENCHMARK_TS: ${{ github.run_id }}-js-columnar
+          BENCHMARK_SKIP_BUILD: '1'
+          BENCHMARK_FAIL_ON_ERRORS: '1'
         run: |
           cd javascript
-          BENCHMARK_RUN_CONFIG="${GITHUB_WORKSPACE}/config/library/columnar-smoke.yaml" \
-            ./scripts/run-benchmarks.sh custom 2 "arrow-ipc,parquet,parquet-uncompressed,JSON.stringify,protobufjs,flatbuffers,avsc"
+          ./scripts/run-benchmarks.sh custom 2 "arrow-ipc,parquet,parquet-uncompressed,JSON.stringify,protobufjs,flatbuffers,avsc"
 
   go-benchmark:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.go == 'true'
+      needs.changes.outputs.go == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -409,13 +386,6 @@ jobs:
           # Match go/go.mod (go 1.27.0 / toolchain go1.27.1). Fory 1.7.4 asks for Go 1.25+.
           go-version: '1.27.x'
           cache-dependency-path: go/go.sum
-
-      - name: Install protoc (optional regen of committed gen/pb)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y protobuf-compiler
-          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.1
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Check host requirements (go)
         run: ./scripts/check-host-requirements.sh go
@@ -434,21 +404,18 @@ jobs:
           GOTOOLCHAIN: auto
           BENCHMARK_RUN_CONFIG: ${{ github.workspace }}/config/library/columnar-smoke.yaml
           BENCHMARK_TS: ${{ github.run_id }}-columnar
+          BENCHMARK_SKIP_BUILD: '1'
+          BENCHMARK_FAIL_ON_ERRORS: '1'
         run: |
           cd go
           ./scripts/run-benchmarks.sh custom 2 "arrow-ipc,parquet,parquet-uncompressed,sbe,encoding/json,protobuf,hamba/avro"
-          err="../logs/go/${BENCHMARK_TS}.errors.csv"
-          if [[ -f "$err" ]]; then
-            echo "columnar smoke wrote an error CSV"
-            cat "$err"
-            exit 1
-          fi
 
   java-benchmark:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.java == 'true'
+      needs.changes.outputs.java == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -466,14 +433,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y maven
 
-      # resolve_run_config.py (v2 cells) needs PyYAML
-      - name: Setup Python for run-config resolution
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install PyYAML (resolve_run_config)
-        run: pip install pyyaml
+      - name: Setup Python + PyYAML
+        uses: ./.github/actions/setup-pyyaml
 
       - name: Check host requirements (java)
         run: ./scripts/check-host-requirements.sh java
@@ -489,21 +450,18 @@ jobs:
         env:
           BENCHMARK_RUN_CONFIG: ${{ github.workspace }}/config/library/columnar-smoke.yaml
           BENCHMARK_TS: ${{ github.run_id }}-java-columnar
+          BENCHMARK_SKIP_BUILD: '1'
+          BENCHMARK_FAIL_ON_ERRORS: '1'
         run: |
           cd java
           ./scripts/run-benchmarks.sh custom 2 "arrow-ipc,parquet,parquet-uncompressed,orc,orc-uncompressed,sbe,jackson,protobuf,flatbuffers,avro"
-          err="../logs/java/${BENCHMARK_TS}.errors.csv"
-          if [[ -f "$err" ]]; then
-            echo "columnar smoke wrote an error CSV"
-            cat "$err"
-            exit 1
-          fi
 
   kotlin-benchmark:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.kotlin == 'true'
+      needs.changes.outputs.kotlin == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -514,15 +472,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
-          cache-dependency-path: kotlin/gradle/wrapper/gradle-wrapper.properties
+          cache-dependency-path: |
+            kotlin/build.gradle.kts
+            kotlin/gradle/wrapper/gradle-wrapper.properties
 
-      - name: Setup Python for run-config resolution
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install PyYAML (resolve_run_config)
-        run: pip install pyyaml
+      - name: Setup Python + PyYAML
+        uses: ./.github/actions/setup-pyyaml
 
       - name: Check host requirements (kotlin)
         run: ./scripts/check-host-requirements.sh kotlin
@@ -538,21 +493,18 @@ jobs:
         env:
           BENCHMARK_RUN_CONFIG: ${{ github.workspace }}/config/library/columnar-smoke.yaml
           BENCHMARK_TS: ${{ github.run_id }}-kotlin-columnar
+          BENCHMARK_SKIP_BUILD: '1'
+          BENCHMARK_FAIL_ON_ERRORS: '1'
         run: |
           cd kotlin
           ./scripts/run-benchmarks.sh custom 2 "arrow-ipc,parquet,parquet-uncompressed,orc,orc-uncompressed,sbe,kotlinx-json,protobuf,flatbuffers,avro"
-          err="../logs/kotlin/${BENCHMARK_TS}.errors.csv"
-          if [[ -f "$err" ]]; then
-            echo "columnar smoke wrote an error CSV"
-            cat "$err"
-            exit 1
-          fi
 
   php-benchmark:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.php == 'true'
+      needs.changes.outputs.php == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -564,13 +516,16 @@ jobs:
           tools: composer
           coverage: none
 
-      - name: Setup Python for run-config resolution
-        uses: actions/setup-python@v5
+      - name: Cache Composer packages
+        uses: actions/cache@v4
         with:
-          python-version: '3.12'
+          path: ~/.cache/composer
+          key: php-composer-v1-${{ runner.os }}-${{ hashFiles('php/composer.lock', 'php/composer.json') }}
+          restore-keys: |
+            php-composer-v1-${{ runner.os }}-
 
-      - name: Install PyYAML (resolve_run_config)
-        run: pip install pyyaml
+      - name: Setup Python + PyYAML
+        uses: ./.github/actions/setup-pyyaml
 
       - name: Check host requirements (php)
         run: ./scripts/check-host-requirements.sh php
@@ -584,7 +539,8 @@ jobs:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.cpp == 'true'
+      needs.changes.outputs.cpp == 'true' ||
+      needs.changes.outputs.shared == 'true'
     # ubuntu-latest is 26.04 (resolute). Arrow 25.0.1 apt packages exist
     # only for jammy and noble, so this job stays on 24.04.
     runs-on: ubuntu-24.04
@@ -597,13 +553,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake build-essential git pkg-config libboost-serialization-dev zlib1g-dev liblzma-dev libhdf5-dev
 
-      - name: Setup Python for run-config resolution
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install PyYAML (resolve_run_config)
-        run: pip install pyyaml
+      - name: Setup Python + PyYAML
+        uses: ./.github/actions/setup-pyyaml
 
       - name: Check host requirements (cpp)
         run: ./scripts/check-host-requirements.sh cpp
@@ -640,6 +591,12 @@ jobs:
           test -e /usr/lib/x86_64-linux-gnu/libarrow.so
           echo "ARROW_ROOT=/usr" >> "$GITHUB_ENV"
 
+      - name: Cache C++ third-party sources
+        uses: actions/cache@v4
+        with:
+          path: cpp/third_party
+          key: cpp-tp-v1-${{ runner.os }}-2404-${{ hashFiles('cpp/CMakeLists.txt') }}
+
       - name: Cache C++ build
         uses: actions/cache@v4
         with:
@@ -659,22 +616,19 @@ jobs:
         env:
           BENCHMARK_RUN_CONFIG: ${{ github.workspace }}/config/library/columnar-smoke.yaml
           BENCHMARK_TS: ${{ github.run_id }}-cpp-columnar
+          BENCHMARK_SKIP_BUILD: '1'
+          BENCHMARK_FAIL_ON_ERRORS: '1'
         run: |
           cd cpp
           ./scripts/run-benchmarks.sh custom 2 "arrow-ipc,parquet,parquet-uncompressed,orc,orc-uncompressed,sbe,nlohmann_json,protobuf,flatbuffers,avro"
-          err="../logs/cpp/${BENCHMARK_TS}.errors.csv"
-          if [[ -f "$err" ]]; then
-            echo "columnar smoke wrote an error CSV"
-            cat "$err"
-            exit 1
-          fi
 
 
   swift-benchmark:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.swift == 'true'
+      needs.changes.outputs.swift == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -696,7 +650,7 @@ jobs:
           key: swift-host-6.3.3-capnp-1.0.2-${{ runner.os }}
 
       - name: Install Swift toolchain + Cap'n Proto
-        run: ./scripts/install-host-requirements.sh swift
+        run: ./scripts/install-host-requirements.sh --no-check swift
 
       - name: Cache Swift package build
         uses: actions/cache@v4
@@ -708,13 +662,8 @@ jobs:
           restore-keys: |
             swift-build-v1-${{ runner.os }}-${{ hashFiles('swift/Package.resolved', 'swift/Package.swift') }}-
 
-      - name: Setup Python for run-config resolution
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install PyYAML (resolve_run_config)
-        run: pip install pyyaml
+      - name: Setup Python + PyYAML
+        uses: ./.github/actions/setup-pyyaml
 
       - name: Check host requirements (swift)
         run: ./scripts/check-host-requirements.sh swift
@@ -728,22 +677,27 @@ jobs:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.zig == 'true'
+      needs.changes.outputs.zig == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache Zig toolchain
+      - name: Cache Zig toolchain and Cap'n Proto
         uses: actions/cache@v4
         with:
           path: |
             ~/.local/zig
             ~/.local/zig-x86_64-linux-0.16.0
             ~/.local/zig-aarch64-linux-0.16.0
-          key: zig-toolchain-0.16.0-${{ runner.os }}-${{ runner.arch }}
+            ~/.local/include
+            ~/.local/lib
+            ~/.local/lib64
+            ~/.local/bin
+          key: zig-host-0.16.0-capnp-1.0.2-${{ runner.os }}-${{ runner.arch }}
 
-      - name: Install Zig toolchain
-        run: ./scripts/install-host-requirements.sh zig
+      - name: Install Zig toolchain + Cap'n Proto
+        run: ./scripts/install-host-requirements.sh --no-check zig
 
       - name: Cache Zig build
         uses: actions/cache@v4
@@ -756,13 +710,8 @@ jobs:
           restore-keys: |
             zig-cache-v1-${{ runner.os }}-${{ hashFiles('zig/build.zig', 'zig/build.zig.zon') }}-
 
-      - name: Setup Python for run-config resolution
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install PyYAML (resolve_run_config)
-        run: pip install pyyaml
+      - name: Setup Python + PyYAML
+        uses: ./.github/actions/setup-pyyaml
 
       - name: Check host requirements (zig)
         run: ./scripts/check-host-requirements.sh zig
@@ -784,29 +733,28 @@ jobs:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.mojo == 'true'
+      needs.changes.outputs.mojo == 'true' ||
+      needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache Mojo environment
+      - name: Cache Mojo toolchain, pixi env, and vendor trees
         uses: actions/cache@v4
         with:
-          path: mojo/.pixi
-          key: mojo-pixi-v1-${{ runner.os }}-${{ hashFiles('mojo/pixi.lock', 'mojo/pixi.toml') }}-${{ github.run_id }}
+          path: |
+            ~/.pixi
+            mojo/.pixi
+            mojo/vendor
+          key: mojo-env-v1-${{ runner.os }}-${{ hashFiles('mojo/pixi.lock', 'mojo/pixi.toml', 'mojo/scripts/fetch-vendors.sh', 'mojo/scripts/vendor_rewrite.py') }}
           restore-keys: |
-            mojo-pixi-v1-${{ runner.os }}-${{ hashFiles('mojo/pixi.lock', 'mojo/pixi.toml') }}-
+            mojo-env-v1-${{ runner.os }}-${{ hashFiles('mojo/pixi.lock', 'mojo/pixi.toml') }}-
 
       - name: Install Mojo toolchain
-        run: ./scripts/install-host-requirements.sh mojo
+        run: ./scripts/install-host-requirements.sh --no-check mojo
 
-      - name: Setup Python for run-config resolution
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install PyYAML (resolve_run_config)
-        run: pip install pyyaml
+      - name: Setup Python + PyYAML
+        uses: ./.github/actions/setup-pyyaml
 
       - name: Check host requirements (mojo)
         run: |
@@ -829,7 +777,8 @@ jobs:
     needs: changes
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.fortran == 'true'
+      needs.changes.outputs.fortran == 'true' ||
+      needs.changes.outputs.shared == 'true'
     # ubuntu-latest is 26.04 (GCC 15). This job installs gfortran-13 and
     # Ubuntu 24.04's libhdf5-dev / libnetcdff-dev Fortran modules.
     runs-on: ubuntu-24.04
@@ -842,6 +791,14 @@ jobs:
           path: ~/.local
           key: fortran-adios2-2.10.2-fpm-0.13.0-${{ runner.os }}-2404
 
+      - name: Cache Fortran fpm build
+        uses: actions/cache@v4
+        with:
+          path: fortran/build
+          key: fortran-build-v1-${{ runner.os }}-2404-${{ hashFiles('fortran/fpm.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            fortran-build-v1-${{ runner.os }}-2404-${{ hashFiles('fortran/fpm.toml') }}-
+
       - name: Install Fortran compiler and compression libraries
         run: |
           sudo apt-get update
@@ -851,30 +808,27 @@ jobs:
           # serial release, MPI off. ubuntu-latest has no libhdf5-fortran-dev.
           ./fortran/scripts/build-adios2.sh
           echo "FPM_FC=gfortran-13" >> "$GITHUB_ENV"
-          echo "${HOME}/.local/lib" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=${HOME}/.local/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
 
       - name: Install fpm
-        run: ./scripts/install-host-requirements.sh fortran
+        run: ./scripts/install-host-requirements.sh --no-check fortran
 
-      - name: Setup Python for run-config resolution
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install PyYAML (resolve_run_config)
-        run: pip install pyyaml
+      - name: Setup Python + PyYAML
+        uses: ./.github/actions/setup-pyyaml
 
       - name: Check host requirements (fortran)
         run: ./scripts/check-host-requirements.sh fortran
 
       - name: Run Fortran roundtrip test
         run: |
+          export PATH="${HOME}/.local/bin:${PATH}"
           ./scripts/build-kiln-asm-bench.sh
-          cmake -S fortran -B fortran/build-cmake -DCMAKE_BUILD_TYPE=Release
-          cmake --build fortran/build-cmake -j"$(nproc)"
-          ./fortran/build-cmake/test_roundtrip
+          source fortran/scripts/fpm-env.sh
+          (cd fortran && fpm test --profile release roundtrip)
 
       - name: Run Fortran Benchmark
+        env:
+          BENCHMARK_SKIP_BUILD: '1'
         run: |
           export PATH="${HOME}/.local/bin:${PATH}"
           ./fortran/scripts/run-benchmarks.sh ${{ github.event.inputs.mode || 'smoke' }}
@@ -888,36 +842,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
         with:
-          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: 'analysis/uv.lock'
 
-      - name: Install analysis package with test deps
+      - name: Install analysis package with dev deps
         run: |
           cd analysis
-          python -m venv .venv
-          .venv/bin/pip install -U pip
-          .venv/bin/pip install -e ".[dev]"
+          uv sync --frozen --extra dev
 
       - name: Run unit tests
         run: |
-          cd analysis
-          .venv/bin/pytest -q
+          PYTHONPATH=analysis/src analysis/.venv/bin/pytest -q \
+            analysis/tests \
+            dashboard/scripts \
+            compliance/scripts \
+            experiments/lib
+          analysis/.venv/bin/python -m unittest scripts/test_runner_config.py
 
       - name: Smoke read-config (master YAML)
-        # Use the analysis venv (has PyYAML); system python3 alone cannot load the config.
         run: |
           set -euo pipefail
           PY=analysis/.venv/bin/python
-          $PY scripts/read-config.py --enabled-langs | grep -qw go
-          $PY scripts/read-config.py --enabled-langs | grep -qw java
-          $PY scripts/read-config.py --enabled-langs | grep -qw kotlin
-          $PY scripts/read-config.py --enabled-langs | grep -qw php
-          $PY scripts/read-config.py --enabled-langs | grep -qw cpp
-          $PY scripts/read-config.py --enabled-langs | grep -qw swift
-          $PY scripts/read-config.py --enabled-langs | grep -qw zig
-          $PY scripts/read-config.py --enabled-langs | grep -qw mojo
-          $PY scripts/read-config.py --enabled-langs | grep -qw fortran
+          enabled="$($PY scripts/read-config.py --enabled-langs)"
+          for lang in go java kotlin php cpp swift zig mojo fortran; do
+            echo "$enabled" | grep -qw "$lang"
+          done
           $PY scripts/read-config.py --lang-runners | grep -E '^(csharp|python|rust|c|javascript|go|java|kotlin|php|cpp|swift|zig|mojo|fortran)\|'
           test "$($PY scripts/read-config.py --mode-reps smoke)" = "2"

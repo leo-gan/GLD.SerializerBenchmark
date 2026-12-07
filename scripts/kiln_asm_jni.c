@@ -99,24 +99,28 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeMessage
     jbyte *p1 = n1 > 0 ? (jbyte *)(*env)->GetPrimitiveArrayCritical(env, s1, NULL) : NULL;
     jbyte *p2 = n2 > 0 ? (jbyte *)(*env)->GetPrimitiveArrayCritical(env, s2, NULL) : NULL;
 
-    bench_message_t m;
-    m.f_bool = b1 ? 1 : 0;
-    m.f_int32 = (int32_t)i1;
-    m.f_int64 = (int64_t)l1;
-    m.f_float64 = (double)d1;
-    m.f_string.ptr = (const uint8_t *)p1;
-    m.f_string.len = (uint64_t)n1;
-    m.f_bool_2 = b2 ? 1 : 0;
-    m.f_int32_2 = (int32_t)i2;
-    m.f_string_2.ptr = (const uint8_t *)p2;
-    m.f_string_2.len = (uint64_t)n2;
-
     kiln_result_t res = {0, 0};
-    kiln_err_t err = kiln_asm_encode_bench_message(&m, out, g_out.cap, NULL, &res);
+    kiln_err_t err = KILN_OK;
+    int crit_ok = (n1 == 0 || p1 != NULL) && (n2 == 0 || p2 != NULL);
+    if (crit_ok) {
+        bench_message_t m;
+        m.f_bool = b1 ? 1 : 0;
+        m.f_int32 = (int32_t)i1;
+        m.f_int64 = (int64_t)l1;
+        m.f_float64 = (double)d1;
+        m.f_string.ptr = (const uint8_t *)p1;
+        m.f_string.len = (uint64_t)n1;
+        m.f_bool_2 = b2 ? 1 : 0;
+        m.f_int32_2 = (int32_t)i2;
+        m.f_string_2.ptr = (const uint8_t *)p2;
+        m.f_string_2.len = (uint64_t)n2;
+        err = kiln_asm_encode_bench_message(&m, out, g_out.cap, NULL, &res);
+    }
 
     if (p2) (*env)->ReleasePrimitiveArrayCritical(env, s2, p2, JNI_ABORT);
     if (p1) (*env)->ReleasePrimitiveArrayCritical(env, s1, p1, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodeMessage:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodeMessage", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -138,36 +142,40 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeMessage
     jbyte *ps = strLen > 0 ? (jbyte *)(*env)->GetPrimitiveArrayCritical(env, strUtf8, NULL) : NULL;
     jint *psl = (jint *)(*env)->GetPrimitiveArrayCritical(env, strLens, NULL);
 
-    bench_message_t *arr = (bench_message_t *)enc;
-    const uint8_t *sp = (const uint8_t *)ps;
-    size_t off = 0;
-    for (size_t i = 0; i < cnt; i++) {
-        arr[i].f_bool = (uint8_t)(pb[2 * i] ? 1 : 0);
-        arr[i].f_int32 = (int32_t)pi[2 * i];
-        arr[i].f_int64 = (int64_t)pl[i];
-        arr[i].f_float64 = (double)pd[i];
-        uint64_t l1 = (uint64_t)(uint32_t)psl[2 * i];
-        arr[i].f_string.ptr = l1 ? sp + off : NULL;
-        arr[i].f_string.len = l1;
-        off += (size_t)l1;
-        arr[i].f_bool_2 = (uint8_t)(pb[2 * i + 1] ? 1 : 0);
-        arr[i].f_int32_2 = (int32_t)pi[2 * i + 1];
-        uint64_t l2 = (uint64_t)(uint32_t)psl[2 * i + 1];
-        arr[i].f_string_2.ptr = l2 ? sp + off : NULL;
-        arr[i].f_string_2.len = l2;
-        off += (size_t)l2;
+    kiln_result_t res = {0, 0};
+    kiln_err_t err = KILN_OK;
+    int crit_ok = pb && pi && pl && pd && psl && (strLen <= 0 || ps != NULL);
+    if (crit_ok) {
+        bench_message_t *arr = (bench_message_t *)enc;
+        const uint8_t *sp = (const uint8_t *)ps;
+        size_t off = 0;
+        for (size_t i = 0; i < cnt; i++) {
+            arr[i].f_bool = (uint8_t)(pb[2 * i] ? 1 : 0);
+            arr[i].f_int32 = (int32_t)pi[2 * i];
+            arr[i].f_int64 = (int64_t)pl[i];
+            arr[i].f_float64 = (double)pd[i];
+            uint64_t l1 = (uint64_t)(uint32_t)psl[2 * i];
+            arr[i].f_string.ptr = l1 ? sp + off : NULL;
+            arr[i].f_string.len = l1;
+            off += (size_t)l1;
+            arr[i].f_bool_2 = (uint8_t)(pb[2 * i + 1] ? 1 : 0);
+            arr[i].f_int32_2 = (int32_t)pi[2 * i + 1];
+            uint64_t l2 = (uint64_t)(uint32_t)psl[2 * i + 1];
+            arr[i].f_string_2.ptr = l2 ? sp + off : NULL;
+            arr[i].f_string_2.len = l2;
+            off += (size_t)l2;
+        }
+        err = kiln_asm_encode_bench_message_batch(arr, cnt, out, g_out.cap, NULL, &res);
     }
 
-    kiln_result_t res = {0, 0};
-    kiln_err_t err = kiln_asm_encode_bench_message_batch(arr, cnt, out, g_out.cap, NULL, &res);
-
-    (*env)->ReleasePrimitiveArrayCritical(env, strLens, psl, JNI_ABORT);
+    if (psl) (*env)->ReleasePrimitiveArrayCritical(env, strLens, psl, JNI_ABORT);
     if (ps) (*env)->ReleasePrimitiveArrayCritical(env, strUtf8, ps, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, doubles, pd, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, longs, pl, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, ints, pi, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, bools, pb, JNI_ABORT);
+    if (pd) (*env)->ReleasePrimitiveArrayCritical(env, doubles, pd, JNI_ABORT);
+    if (pl) (*env)->ReleasePrimitiveArrayCritical(env, longs, pl, JNI_ABORT);
+    if (pi) (*env)->ReleasePrimitiveArrayCritical(env, ints, pi, JNI_ABORT);
+    if (pb) (*env)->ReleasePrimitiveArrayCritical(env, bools, pb, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodeMessageBatch:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodeMessageBatch", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -190,58 +198,62 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeMessage(
     jlong *pl = (jlong *)(*env)->GetPrimitiveArrayCritical(env, outLongs, NULL);
     jdouble *pd = (jdouble *)(*env)->GetPrimitiveArrayCritical(env, outDoubles, NULL);
 
-    const uint8_t *w = (const uint8_t *)pw;
     kiln_result_t res = {0, 0};
-    kiln_err_t err;
+    kiln_err_t err = KILN_OK;
     jint rc = -1;
+    int crit_ok = pw && pb && pi && pl && pd;
 
-    if (!batch) {
-        bench_message_t m;
-        err = kiln_asm_decode_bench_message(w, (size_t)wlen, &m, &arena, NULL, &res);
-        if (err == KILN_OK) {
-            if (capItems < 1) {
-                rc = -2;
-            } else {
-                pb[0] = (jbyte)(m.f_bool ? 1 : 0);
-                pb[1] = (jbyte)(m.f_bool_2 ? 1 : 0);
-                pi[0] = m.f_int32;
-                pi[1] = m.f_int32_2;
-                store_str_off(w, m.f_string, &pi[2]);
-                store_str_off(w, m.f_string_2, &pi[4]);
-                pl[0] = m.f_int64;
-                pd[0] = m.f_float64;
-                rc = 1;
-            }
-        }
-    } else {
-        bench_message_t *arr = NULL;
-        size_t cnt = 0;
-        err = kiln_asm_decode_bench_message_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res);
-        if (err == KILN_OK) {
-            if ((jsize)cnt > capItems) {
-                rc = -(jint)cnt - 16; /* signal caller to grow scratch */
-            } else {
-                for (size_t i = 0; i < cnt; i++) {
-                    pb[2 * i] = (jbyte)(arr[i].f_bool ? 1 : 0);
-                    pb[2 * i + 1] = (jbyte)(arr[i].f_bool_2 ? 1 : 0);
-                    pi[6 * i + 0] = arr[i].f_int32;
-                    pi[6 * i + 1] = arr[i].f_int32_2;
-                    store_str_off(w, arr[i].f_string, &pi[6 * i + 2]);
-                    store_str_off(w, arr[i].f_string_2, &pi[6 * i + 4]);
-                    pl[i] = arr[i].f_int64;
-                    pd[i] = arr[i].f_float64;
+    if (crit_ok) {
+        const uint8_t *w = (const uint8_t *)pw;
+        if (!batch) {
+            bench_message_t m;
+            err = kiln_asm_decode_bench_message(w, (size_t)wlen, &m, &arena, NULL, &res);
+            if (err == KILN_OK) {
+                if (capItems < 1) {
+                    rc = -2;
+                } else {
+                    pb[0] = (jbyte)(m.f_bool ? 1 : 0);
+                    pb[1] = (jbyte)(m.f_bool_2 ? 1 : 0);
+                    pi[0] = m.f_int32;
+                    pi[1] = m.f_int32_2;
+                    store_str_off(w, m.f_string, &pi[2]);
+                    store_str_off(w, m.f_string_2, &pi[4]);
+                    pl[0] = m.f_int64;
+                    pd[0] = m.f_float64;
+                    rc = 1;
                 }
-                rc = (jint)cnt;
+            }
+        } else {
+            bench_message_t *arr = NULL;
+            size_t cnt = 0;
+            err = kiln_asm_decode_bench_message_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res);
+            if (err == KILN_OK) {
+                if ((jsize)cnt > capItems) {
+                    rc = -(jint)cnt - 16; /* signal caller to grow scratch */
+                } else {
+                    for (size_t i = 0; i < cnt; i++) {
+                        pb[2 * i] = (jbyte)(arr[i].f_bool ? 1 : 0);
+                        pb[2 * i + 1] = (jbyte)(arr[i].f_bool_2 ? 1 : 0);
+                        pi[6 * i + 0] = arr[i].f_int32;
+                        pi[6 * i + 1] = arr[i].f_int32_2;
+                        store_str_off(w, arr[i].f_string, &pi[6 * i + 2]);
+                        store_str_off(w, arr[i].f_string_2, &pi[6 * i + 4]);
+                        pl[i] = arr[i].f_int64;
+                        pd[i] = arr[i].f_float64;
+                    }
+                    rc = (jint)cnt;
+                }
             }
         }
     }
 
-    (*env)->ReleasePrimitiveArrayCritical(env, outDoubles, pd, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outLongs, pl, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outInts, pi, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outBools, pb, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
+    if (pd) (*env)->ReleasePrimitiveArrayCritical(env, outDoubles, pd, 0);
+    if (pl) (*env)->ReleasePrimitiveArrayCritical(env, outLongs, pl, 0);
+    if (pi) (*env)->ReleasePrimitiveArrayCritical(env, outInts, pi, 0);
+    if (pb) (*env)->ReleasePrimitiveArrayCritical(env, outBools, pb, 0);
+    if (pw) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "decodeMessage:critical", -1); return -1; }
     if (err != KILN_OK) { throw_err(env, "decodeMessage", (int)err); return -1; }
     return rc;
 }
@@ -267,55 +279,59 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeDocumen
     jbyte *ps = strLen > 0 ? (jbyte *)(*env)->GetPrimitiveArrayCritical(env, strUtf8, NULL) : NULL;
     jint *psl = (jint *)(*env)->GetPrimitiveArrayCritical(env, strLens, NULL);
 
-    bench_document_t *arr = (bench_document_t *)enc;
-    bench_document_document_item_t *pool = (bench_document_document_item_t *)(enc + headBytes);
-    const uint8_t *sp = (const uint8_t *)ps;
-    size_t soff = 0, si = 0, ki = 0;
-
-    for (size_t i = 0; i < cnt; i++) {
-        uint64_t idl = (uint64_t)(uint32_t)psl[si++];
-        arr[i].id.ptr = idl ? sp + soff : NULL;
-        arr[i].id.len = idl;
-        soff += (size_t)idl;
-        arr[i].status = (int32_t)pm[3 * i + 0];
-        uint64_t rgl = (uint64_t)(uint32_t)psl[si++];
-        arr[i].meta.region.ptr = rgl ? sp + soff : NULL;
-        arr[i].meta.region.len = rgl;
-        soff += (size_t)rgl;
-        arr[i].meta.version = (int32_t)pm[3 * i + 1];
-        size_t ic = (size_t)(uint32_t)pm[3 * i + 2];
-        arr[i].items.count = (uint64_t)ic;
-        arr[i].items.items = ic ? pool : NULL;
-        for (size_t j = 0; j < ic; j++) {
-            uint64_t skul = (uint64_t)(uint32_t)psl[si++];
-            pool[j].sku.ptr = skul ? sp + soff : NULL;
-            pool[j].sku.len = skul;
-            soff += (size_t)skul;
-            pool[j].qty = (int32_t)pq[ki];
-            pool[j].price_minor = (int64_t)pp[ki];
-            ki++;
-        }
-        pool += ic;
-    }
-
     kiln_result_t res = {0, 0};
-    kiln_err_t err;
-    if (nested) {
-        err = batch
-            ? kiln_asm_encode_bench_nested_row_batch((const bench_nested_row_t *)arr, cnt, out, g_out.cap, NULL, &res)
-            : kiln_asm_encode_bench_nested_row((const bench_nested_row_t *)&arr[0], out, g_out.cap, NULL, &res);
-    } else {
-        err = batch
-            ? kiln_asm_encode_bench_document_batch(arr, cnt, out, g_out.cap, NULL, &res)
-            : kiln_asm_encode_bench_document(&arr[0], out, g_out.cap, NULL, &res);
+    kiln_err_t err = KILN_OK;
+    int crit_ok = pm && psl && (totalItems <= 0 || (pq && pp)) && (strLen <= 0 || ps);
+    if (crit_ok) {
+        bench_document_t *arr = (bench_document_t *)enc;
+        bench_document_document_item_t *pool = (bench_document_document_item_t *)(enc + headBytes);
+        const uint8_t *sp = (const uint8_t *)ps;
+        size_t soff = 0, si = 0, ki = 0;
+
+        for (size_t i = 0; i < cnt; i++) {
+            uint64_t idl = (uint64_t)(uint32_t)psl[si++];
+            arr[i].id.ptr = idl ? sp + soff : NULL;
+            arr[i].id.len = idl;
+            soff += (size_t)idl;
+            arr[i].status = (int32_t)pm[3 * i + 0];
+            uint64_t rgl = (uint64_t)(uint32_t)psl[si++];
+            arr[i].meta.region.ptr = rgl ? sp + soff : NULL;
+            arr[i].meta.region.len = rgl;
+            soff += (size_t)rgl;
+            arr[i].meta.version = (int32_t)pm[3 * i + 1];
+            size_t ic = (size_t)(uint32_t)pm[3 * i + 2];
+            arr[i].items.count = (uint64_t)ic;
+            arr[i].items.items = ic ? pool : NULL;
+            for (size_t j = 0; j < ic; j++) {
+                uint64_t skul = (uint64_t)(uint32_t)psl[si++];
+                pool[j].sku.ptr = skul ? sp + soff : NULL;
+                pool[j].sku.len = skul;
+                soff += (size_t)skul;
+                pool[j].qty = (int32_t)pq[ki];
+                pool[j].price_minor = (int64_t)pp[ki];
+                ki++;
+            }
+            pool += ic;
+        }
+
+        if (nested) {
+            err = batch
+                ? kiln_asm_encode_bench_nested_row_batch((const bench_nested_row_t *)arr, cnt, out, g_out.cap, NULL, &res)
+                : kiln_asm_encode_bench_nested_row((const bench_nested_row_t *)&arr[0], out, g_out.cap, NULL, &res);
+        } else {
+            err = batch
+                ? kiln_asm_encode_bench_document_batch(arr, cnt, out, g_out.cap, NULL, &res)
+                : kiln_asm_encode_bench_document(&arr[0], out, g_out.cap, NULL, &res);
+        }
     }
 
-    (*env)->ReleasePrimitiveArrayCritical(env, strLens, psl, JNI_ABORT);
+    if (psl) (*env)->ReleasePrimitiveArrayCritical(env, strLens, psl, JNI_ABORT);
     if (ps) (*env)->ReleasePrimitiveArrayCritical(env, strUtf8, ps, JNI_ABORT);
     if (pp) (*env)->ReleasePrimitiveArrayCritical(env, itemPrices, pp, JNI_ABORT);
     if (pq) (*env)->ReleasePrimitiveArrayCritical(env, itemQtys, pq, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, docMeta3n, pm, JNI_ABORT);
+    if (pm) (*env)->ReleasePrimitiveArrayCritical(env, docMeta3n, pm, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodeDocument:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodeDocument", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -338,59 +354,63 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeDocument(
     jint *pi = (jint *)(*env)->GetPrimitiveArrayCritical(env, outItemInts3m, NULL);
     jlong *pp = (jlong *)(*env)->GetPrimitiveArrayCritical(env, outItemPrices, NULL);
 
-    const uint8_t *w = (const uint8_t *)pw;
     kiln_result_t res = {0, 0};
-    kiln_err_t err;
-    bench_document_t single;
-    bench_document_t *arr = &single;
-    size_t cnt = 1;
-
-    if (nested) {
-        if (batch) {
-            bench_nested_row_t *na = NULL;
-            err = kiln_asm_decode_bench_nested_row_batch(w, (size_t)wlen, &na, &cnt, &arena, NULL, &res);
-            arr = (bench_document_t *)na;
-        } else {
-            err = kiln_asm_decode_bench_nested_row(w, (size_t)wlen, (bench_nested_row_t *)&single, &arena, NULL, &res);
-        }
-    } else {
-        if (batch) {
-            err = kiln_asm_decode_bench_document_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res);
-        } else {
-            err = kiln_asm_decode_bench_document(w, (size_t)wlen, &single, &arena, NULL, &res);
-        }
-    }
-
+    kiln_err_t err = KILN_OK;
     jint rc = -1;
-    if (err == KILN_OK) {
-        size_t totItems = 0;
-        for (size_t i = 0; i < cnt; i++) totItems += (size_t)arr[i].items.count;
-        if ((jsize)cnt > capDocs || (jsize)totItems > capItems) {
-            rc = -(jint)(cnt > totItems ? cnt : totItems) - 16;
-        } else {
-            size_t ki = 0;
-            for (size_t i = 0; i < cnt; i++) {
-                pd[7 * i + 0] = arr[i].status;
-                pd[7 * i + 1] = arr[i].meta.version;
-                pd[7 * i + 2] = (jint)arr[i].items.count;
-                store_str_off(w, arr[i].id, &pd[7 * i + 3]);
-                store_str_off(w, arr[i].meta.region, &pd[7 * i + 5]);
-                for (uint64_t j = 0; j < arr[i].items.count; j++) {
-                    pi[3 * ki + 0] = arr[i].items.items[j].qty;
-                    store_str_off(w, arr[i].items.items[j].sku, &pi[3 * ki + 1]);
-                    pp[ki] = arr[i].items.items[j].price_minor;
-                    ki++;
-                }
+    int crit_ok = pw && pd && pi && pp;
+    if (crit_ok) {
+        const uint8_t *w = (const uint8_t *)pw;
+        bench_document_t single;
+        bench_document_t *arr = &single;
+        size_t cnt = 1;
+
+        if (nested) {
+            if (batch) {
+                bench_nested_row_t *na = NULL;
+                err = kiln_asm_decode_bench_nested_row_batch(w, (size_t)wlen, &na, &cnt, &arena, NULL, &res);
+                arr = (bench_document_t *)na;
+            } else {
+                err = kiln_asm_decode_bench_nested_row(w, (size_t)wlen, (bench_nested_row_t *)&single, &arena, NULL, &res);
             }
-            rc = (jint)cnt;
+        } else {
+            if (batch) {
+                err = kiln_asm_decode_bench_document_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res);
+            } else {
+                err = kiln_asm_decode_bench_document(w, (size_t)wlen, &single, &arena, NULL, &res);
+            }
+        }
+
+        if (err == KILN_OK) {
+            size_t totItems = 0;
+            for (size_t i = 0; i < cnt; i++) totItems += (size_t)arr[i].items.count;
+            if ((jsize)cnt > capDocs || (jsize)totItems > capItems) {
+                rc = -(jint)(cnt > totItems ? cnt : totItems) - 16;
+            } else {
+                size_t ki = 0;
+                for (size_t i = 0; i < cnt; i++) {
+                    pd[7 * i + 0] = arr[i].status;
+                    pd[7 * i + 1] = arr[i].meta.version;
+                    pd[7 * i + 2] = (jint)arr[i].items.count;
+                    store_str_off(w, arr[i].id, &pd[7 * i + 3]);
+                    store_str_off(w, arr[i].meta.region, &pd[7 * i + 5]);
+                    for (uint64_t j = 0; j < arr[i].items.count; j++) {
+                        pi[3 * ki + 0] = arr[i].items.items[j].qty;
+                        store_str_off(w, arr[i].items.items[j].sku, &pi[3 * ki + 1]);
+                        pp[ki] = arr[i].items.items[j].price_minor;
+                        ki++;
+                    }
+                }
+                rc = (jint)cnt;
+            }
         }
     }
 
-    (*env)->ReleasePrimitiveArrayCritical(env, outItemPrices, pp, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outItemInts3m, pi, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outDocInts7n, pd, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
+    if (pp) (*env)->ReleasePrimitiveArrayCritical(env, outItemPrices, pp, 0);
+    if (pi) (*env)->ReleasePrimitiveArrayCritical(env, outItemInts3m, pi, 0);
+    if (pd) (*env)->ReleasePrimitiveArrayCritical(env, outDocInts7n, pd, 0);
+    if (pw) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "decodeDocument:critical", -1); return -1; }
     if (err != KILN_OK) { throw_err(env, "decodeDocument", (int)err); return -1; }
     return rc;
 }
@@ -416,44 +436,49 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeTelemet
     jbyte *ps = strLen > 0 ? (jbyte *)(*env)->GetPrimitiveArrayCritical(env, strUtf8, NULL) : NULL;
     jint *psl = (jint *)(*env)->GetPrimitiveArrayCritical(env, strLens, NULL);
 
-    bench_telemetry_t *arr = (bench_telemetry_t *)enc;
-    kiln_str_t *tpool = (kiln_str_t *)(enc + headBytes);
-    const uint8_t *sp = (const uint8_t *)ps;
-    size_t soff = 0, si = 0, vi = 0;
+    kiln_result_t res = {0, 0};
+    kiln_err_t err = KILN_OK;
+    int crit_ok = pts && pc && psl && (totalVals <= 0 || pv) && (strLen <= 0 || ps);
+    if (crit_ok) {
+        bench_telemetry_t *arr = (bench_telemetry_t *)enc;
+        kiln_str_t *tpool = (kiln_str_t *)(enc + headBytes);
+        const uint8_t *sp = (const uint8_t *)ps;
+        size_t soff = 0, si = 0, vi = 0;
 
-    for (size_t i = 0; i < cnt; i++) {
-        uint64_t sl = (uint64_t)(uint32_t)psl[si++];
-        arr[i].source.ptr = sl ? sp + soff : NULL;
-        arr[i].source.len = sl;
-        soff += (size_t)sl;
-        arr[i].ts = (int64_t)pts[i];
-        size_t nt = (size_t)(uint32_t)pc[2 * i + 0];
-        size_t nv = (size_t)(uint32_t)pc[2 * i + 1];
-        arr[i].tags.count = (uint64_t)nt;
-        arr[i].tags.items = nt ? tpool : NULL;
-        for (size_t j = 0; j < nt; j++) {
-            uint64_t tl = (uint64_t)(uint32_t)psl[si++];
-            tpool[j].ptr = tl ? sp + soff : NULL;
-            tpool[j].len = tl;
-            soff += (size_t)tl;
+        for (size_t i = 0; i < cnt; i++) {
+            uint64_t sl = (uint64_t)(uint32_t)psl[si++];
+            arr[i].source.ptr = sl ? sp + soff : NULL;
+            arr[i].source.len = sl;
+            soff += (size_t)sl;
+            arr[i].ts = (int64_t)pts[i];
+            size_t nt = (size_t)(uint32_t)pc[2 * i + 0];
+            size_t nv = (size_t)(uint32_t)pc[2 * i + 1];
+            arr[i].tags.count = (uint64_t)nt;
+            arr[i].tags.items = nt ? tpool : NULL;
+            for (size_t j = 0; j < nt; j++) {
+                uint64_t tl = (uint64_t)(uint32_t)psl[si++];
+                tpool[j].ptr = tl ? sp + soff : NULL;
+                tpool[j].len = tl;
+                soff += (size_t)tl;
+            }
+            tpool += nt;
+            arr[i].values.count = (uint64_t)nv;
+            arr[i].values.items = nv ? (double *)(pv + vi) : NULL;
+            vi += nv;
         }
-        tpool += nt;
-        arr[i].values.count = (uint64_t)nv;
-        arr[i].values.items = nv ? (double *)(pv + vi) : NULL;
-        vi += nv;
+
+        err = batch
+            ? kiln_asm_encode_bench_telemetry_batch(arr, cnt, out, g_out.cap, NULL, &res)
+            : kiln_asm_encode_bench_telemetry(&arr[0], out, g_out.cap, NULL, &res);
     }
 
-    kiln_result_t res = {0, 0};
-    kiln_err_t err = batch
-        ? kiln_asm_encode_bench_telemetry_batch(arr, cnt, out, g_out.cap, NULL, &res)
-        : kiln_asm_encode_bench_telemetry(&arr[0], out, g_out.cap, NULL, &res);
-
-    (*env)->ReleasePrimitiveArrayCritical(env, strLens, psl, JNI_ABORT);
+    if (psl) (*env)->ReleasePrimitiveArrayCritical(env, strLens, psl, JNI_ABORT);
     if (ps) (*env)->ReleasePrimitiveArrayCritical(env, strUtf8, ps, JNI_ABORT);
     if (pv) (*env)->ReleasePrimitiveArrayCritical(env, vals, pv, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, counts2n, pc, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, ts, pts, JNI_ABORT);
+    if (pc) (*env)->ReleasePrimitiveArrayCritical(env, counts2n, pc, JNI_ABORT);
+    if (pts) (*env)->ReleasePrimitiveArrayCritical(env, ts, pts, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodeTelemetry:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodeTelemetry", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -478,53 +503,58 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeTelemetry(
     jint *ps = (jint *)(*env)->GetPrimitiveArrayCritical(env, outStrOffLen, NULL);
     jdouble *pv = (jdouble *)(*env)->GetPrimitiveArrayCritical(env, outVals, NULL);
 
-    const uint8_t *w = (const uint8_t *)pw;
     kiln_result_t res = {0, 0};
-    bench_telemetry_t single;
-    bench_telemetry_t *arr = &single;
-    size_t cnt = 1;
-    kiln_err_t err = batch
-        ? kiln_asm_decode_bench_telemetry_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res)
-        : kiln_asm_decode_bench_telemetry(w, (size_t)wlen, &single, &arena, NULL, &res);
-
+    kiln_err_t err = KILN_OK;
     jint rc = -1;
-    if (err == KILN_OK) {
-        size_t totStrs = cnt, totVals = 0;
-        for (size_t i = 0; i < cnt; i++) {
-            totStrs += (size_t)arr[i].tags.count;
-            totVals += (size_t)arr[i].values.count;
-        }
-        if ((jsize)cnt > capDocs || (jsize)totStrs > capStrs || (jsize)totVals > capVals) {
-            size_t mx = cnt > totStrs ? cnt : totStrs;
-            if (totVals > mx) mx = totVals;
-            rc = -(jint)mx - 16;
-        } else {
-            size_t si = 0, vi = 0;
+    int crit_ok = pw && pts && pc && ps && pv;
+    if (crit_ok) {
+        const uint8_t *w = (const uint8_t *)pw;
+        bench_telemetry_t single;
+        bench_telemetry_t *arr = &single;
+        size_t cnt = 1;
+        err = batch
+            ? kiln_asm_decode_bench_telemetry_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res)
+            : kiln_asm_decode_bench_telemetry(w, (size_t)wlen, &single, &arena, NULL, &res);
+
+        if (err == KILN_OK) {
+            size_t totStrs = cnt, totVals = 0;
             for (size_t i = 0; i < cnt; i++) {
-                pts[i] = arr[i].ts;
-                pc[2 * i + 0] = (jint)arr[i].tags.count;
-                pc[2 * i + 1] = (jint)arr[i].values.count;
-                store_str_off(w, arr[i].source, &ps[2 * si]);
-                si++;
-                for (uint64_t j = 0; j < arr[i].tags.count; j++) {
-                    store_str_off(w, arr[i].tags.items[j], &ps[2 * si]);
-                    si++;
-                }
-                if (arr[i].values.count > 0) {
-                    memcpy(pv + vi, arr[i].values.items, (size_t)arr[i].values.count * sizeof(double));
-                    vi += (size_t)arr[i].values.count;
-                }
+                totStrs += (size_t)arr[i].tags.count;
+                totVals += (size_t)arr[i].values.count;
             }
-            rc = (jint)cnt;
+            if ((jsize)cnt > capDocs || (jsize)totStrs > capStrs || (jsize)totVals > capVals) {
+                size_t mx = cnt > totStrs ? cnt : totStrs;
+                if (totVals > mx) mx = totVals;
+                rc = -(jint)mx - 16;
+            } else {
+                size_t si = 0, vi = 0;
+                for (size_t i = 0; i < cnt; i++) {
+                    pts[i] = arr[i].ts;
+                    pc[2 * i + 0] = (jint)arr[i].tags.count;
+                    pc[2 * i + 1] = (jint)arr[i].values.count;
+                    store_str_off(w, arr[i].source, &ps[2 * si]);
+                    si++;
+                    for (uint64_t j = 0; j < arr[i].tags.count; j++) {
+                        store_str_off(w, arr[i].tags.items[j], &ps[2 * si]);
+                        si++;
+                    }
+                    if (arr[i].values.count > 0) {
+                        memcpy(pv + vi, arr[i].values.items, (size_t)arr[i].values.count * sizeof(double));
+                        vi += (size_t)arr[i].values.count;
+                    }
+                }
+                rc = (jint)cnt;
+            }
         }
     }
 
-    (*env)->ReleasePrimitiveArrayCritical(env, outVals, pv, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outStrOffLen, ps, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outCounts2n, pc, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outTs, pts, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
+    if (pv) (*env)->ReleasePrimitiveArrayCritical(env, outVals, pv, 0);
+    if (ps) (*env)->ReleasePrimitiveArrayCritical(env, outStrOffLen, ps, 0);
+    if (pc) (*env)->ReleasePrimitiveArrayCritical(env, outCounts2n, pc, 0);
+    if (pts) (*env)->ReleasePrimitiveArrayCritical(env, outTs, pts, 0);
+    if (pw) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "decodeTelemetry:critical", -1); return -1; }
     if (err != KILN_OK) { throw_err(env, "decodeTelemetry", (int)err); return -1; }
     return rc;
 }
@@ -547,33 +577,38 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeStrings
     jbyte *ps = strLen > 0 ? (jbyte *)(*env)->GetPrimitiveArrayCritical(env, strUtf8, NULL) : NULL;
     jint *psl = (jint *)(*env)->GetPrimitiveArrayCritical(env, strLens, NULL);
 
-    bench_strings_t *arr = (bench_strings_t *)enc;
-    kiln_str_t *pool = (kiln_str_t *)(enc + headBytes);
-    const uint8_t *sp = (const uint8_t *)ps;
-    size_t soff = 0, si = 0;
+    kiln_result_t res = {0, 0};
+    kiln_err_t err = KILN_OK;
+    int crit_ok = pc && psl && (strLen <= 0 || ps);
+    if (crit_ok) {
+        bench_strings_t *arr = (bench_strings_t *)enc;
+        kiln_str_t *pool = (kiln_str_t *)(enc + headBytes);
+        const uint8_t *sp = (const uint8_t *)ps;
+        size_t soff = 0, si = 0;
 
-    for (size_t i = 0; i < cnt; i++) {
-        size_t m = (size_t)(uint32_t)pc[i];
-        arr[i].items.count = (uint64_t)m;
-        arr[i].items.items = m ? pool : NULL;
-        for (size_t j = 0; j < m; j++) {
-            uint64_t l = (uint64_t)(uint32_t)psl[si++];
-            pool[j].ptr = l ? sp + soff : NULL;
-            pool[j].len = l;
-            soff += (size_t)l;
+        for (size_t i = 0; i < cnt; i++) {
+            size_t m = (size_t)(uint32_t)pc[i];
+            arr[i].items.count = (uint64_t)m;
+            arr[i].items.items = m ? pool : NULL;
+            for (size_t j = 0; j < m; j++) {
+                uint64_t l = (uint64_t)(uint32_t)psl[si++];
+                pool[j].ptr = l ? sp + soff : NULL;
+                pool[j].len = l;
+                soff += (size_t)l;
+            }
+            pool += m;
         }
-        pool += m;
+
+        err = batch
+            ? kiln_asm_encode_bench_strings_batch(arr, cnt, out, g_out.cap, NULL, &res)
+            : kiln_asm_encode_bench_strings(&arr[0], out, g_out.cap, NULL, &res);
     }
 
-    kiln_result_t res = {0, 0};
-    kiln_err_t err = batch
-        ? kiln_asm_encode_bench_strings_batch(arr, cnt, out, g_out.cap, NULL, &res)
-        : kiln_asm_encode_bench_strings(&arr[0], out, g_out.cap, NULL, &res);
-
-    (*env)->ReleasePrimitiveArrayCritical(env, strLens, psl, JNI_ABORT);
+    if (psl) (*env)->ReleasePrimitiveArrayCritical(env, strLens, psl, JNI_ABORT);
     if (ps) (*env)->ReleasePrimitiveArrayCritical(env, strUtf8, ps, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, counts, pc, JNI_ABORT);
+    if (pc) (*env)->ReleasePrimitiveArrayCritical(env, counts, pc, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodeStrings:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodeStrings", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -594,38 +629,43 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeStrings(
     jint *pc = (jint *)(*env)->GetPrimitiveArrayCritical(env, outCounts, NULL);
     jint *ps = (jint *)(*env)->GetPrimitiveArrayCritical(env, outStrOffLen, NULL);
 
-    const uint8_t *w = (const uint8_t *)pw;
     kiln_result_t res = {0, 0};
-    bench_strings_t single;
-    bench_strings_t *arr = &single;
-    size_t cnt = 1;
-    kiln_err_t err = batch
-        ? kiln_asm_decode_bench_strings_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res)
-        : kiln_asm_decode_bench_strings(w, (size_t)wlen, &single, &arena, NULL, &res);
-
+    kiln_err_t err = KILN_OK;
     jint rc = -1;
-    if (err == KILN_OK) {
-        size_t tot = 0;
-        for (size_t i = 0; i < cnt; i++) tot += (size_t)arr[i].items.count;
-        if ((jsize)cnt > capDocs || (jsize)tot > capStrs) {
-            rc = -(jint)(cnt > tot ? cnt : tot) - 16;
-        } else {
-            size_t si = 0;
-            for (size_t i = 0; i < cnt; i++) {
-                pc[i] = (jint)arr[i].items.count;
-                for (uint64_t j = 0; j < arr[i].items.count; j++) {
-                    store_str_off(w, arr[i].items.items[j], &ps[2 * si]);
-                    si++;
+    int crit_ok = pw && pc && ps;
+    if (crit_ok) {
+        const uint8_t *w = (const uint8_t *)pw;
+        bench_strings_t single;
+        bench_strings_t *arr = &single;
+        size_t cnt = 1;
+        err = batch
+            ? kiln_asm_decode_bench_strings_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res)
+            : kiln_asm_decode_bench_strings(w, (size_t)wlen, &single, &arena, NULL, &res);
+
+        if (err == KILN_OK) {
+            size_t tot = 0;
+            for (size_t i = 0; i < cnt; i++) tot += (size_t)arr[i].items.count;
+            if ((jsize)cnt > capDocs || (jsize)tot > capStrs) {
+                rc = -(jint)(cnt > tot ? cnt : tot) - 16;
+            } else {
+                size_t si = 0;
+                for (size_t i = 0; i < cnt; i++) {
+                    pc[i] = (jint)arr[i].items.count;
+                    for (uint64_t j = 0; j < arr[i].items.count; j++) {
+                        store_str_off(w, arr[i].items.items[j], &ps[2 * si]);
+                        si++;
+                    }
                 }
+                rc = (jint)cnt;
             }
-            rc = (jint)cnt;
         }
     }
 
-    (*env)->ReleasePrimitiveArrayCritical(env, outStrOffLen, ps, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outCounts, pc, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
+    if (ps) (*env)->ReleasePrimitiveArrayCritical(env, outStrOffLen, ps, 0);
+    if (pc) (*env)->ReleasePrimitiveArrayCritical(env, outCounts, pc, 0);
+    if (pw) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "decodeStrings:critical", -1); return -1; }
     if (err != KILN_OK) { throw_err(env, "decodeStrings", (int)err); return -1; }
     return rc;
 }
@@ -650,41 +690,46 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeEvent(
     jbyte *ps = strLen > 0 ? (jbyte *)(*env)->GetPrimitiveArrayCritical(env, strUtf8, NULL) : NULL;
     jint *psl = (jint *)(*env)->GetPrimitiveArrayCritical(env, strLens, NULL);
 
-    bench_event_t *arr = (bench_event_t *)enc;
-    bench_event_event_attr_t *pool = (bench_event_event_attr_t *)(enc + headBytes);
-    const uint8_t *sp = (const uint8_t *)ps;
-    size_t soff = 0, si = 0;
+    kiln_result_t res = {0, 0};
+    kiln_err_t err = KILN_OK;
+    int crit_ok = pt && pc && psl && (strLen <= 0 || ps);
+    if (crit_ok) {
+        bench_event_t *arr = (bench_event_t *)enc;
+        bench_event_event_attr_t *pool = (bench_event_event_attr_t *)(enc + headBytes);
+        const uint8_t *sp = (const uint8_t *)ps;
+        size_t soff = 0, si = 0;
 
-    for (size_t i = 0; i < cnt; i++) {
-        uint64_t l0 = (uint64_t)(uint32_t)psl[si++];
-        arr[i].event_id.ptr = l0 ? sp + soff : NULL; arr[i].event_id.len = l0; soff += (size_t)l0;
-        uint64_t l1 = (uint64_t)(uint32_t)psl[si++];
-        arr[i].event_type.ptr = l1 ? sp + soff : NULL; arr[i].event_type.len = l1; soff += (size_t)l1;
-        arr[i].occurred_at = (int64_t)pt[i];
-        uint64_t l2 = (uint64_t)(uint32_t)psl[si++];
-        arr[i].producer.ptr = l2 ? sp + soff : NULL; arr[i].producer.len = l2; soff += (size_t)l2;
-        size_t na = (size_t)(uint32_t)pc[i];
-        arr[i].attrs.count = (uint64_t)na;
-        arr[i].attrs.items = na ? pool : NULL;
-        for (size_t j = 0; j < na; j++) {
-            uint64_t lk = (uint64_t)(uint32_t)psl[si++];
-            pool[j].key.ptr = lk ? sp + soff : NULL; pool[j].key.len = lk; soff += (size_t)lk;
-            uint64_t lv = (uint64_t)(uint32_t)psl[si++];
-            pool[j].value.ptr = lv ? sp + soff : NULL; pool[j].value.len = lv; soff += (size_t)lv;
+        for (size_t i = 0; i < cnt; i++) {
+            uint64_t l0 = (uint64_t)(uint32_t)psl[si++];
+            arr[i].event_id.ptr = l0 ? sp + soff : NULL; arr[i].event_id.len = l0; soff += (size_t)l0;
+            uint64_t l1 = (uint64_t)(uint32_t)psl[si++];
+            arr[i].event_type.ptr = l1 ? sp + soff : NULL; arr[i].event_type.len = l1; soff += (size_t)l1;
+            arr[i].occurred_at = (int64_t)pt[i];
+            uint64_t l2 = (uint64_t)(uint32_t)psl[si++];
+            arr[i].producer.ptr = l2 ? sp + soff : NULL; arr[i].producer.len = l2; soff += (size_t)l2;
+            size_t na = (size_t)(uint32_t)pc[i];
+            arr[i].attrs.count = (uint64_t)na;
+            arr[i].attrs.items = na ? pool : NULL;
+            for (size_t j = 0; j < na; j++) {
+                uint64_t lk = (uint64_t)(uint32_t)psl[si++];
+                pool[j].key.ptr = lk ? sp + soff : NULL; pool[j].key.len = lk; soff += (size_t)lk;
+                uint64_t lv = (uint64_t)(uint32_t)psl[si++];
+                pool[j].value.ptr = lv ? sp + soff : NULL; pool[j].value.len = lv; soff += (size_t)lv;
+            }
+            pool += na;
         }
-        pool += na;
+
+        err = batch
+            ? kiln_asm_encode_bench_event_batch(arr, cnt, out, g_out.cap, NULL, &res)
+            : kiln_asm_encode_bench_event(&arr[0], out, g_out.cap, NULL, &res);
     }
 
-    kiln_result_t res = {0, 0};
-    kiln_err_t err = batch
-        ? kiln_asm_encode_bench_event_batch(arr, cnt, out, g_out.cap, NULL, &res)
-        : kiln_asm_encode_bench_event(&arr[0], out, g_out.cap, NULL, &res);
-
-    (*env)->ReleasePrimitiveArrayCritical(env, strLens, psl, JNI_ABORT);
+    if (psl) (*env)->ReleasePrimitiveArrayCritical(env, strLens, psl, JNI_ABORT);
     if (ps) (*env)->ReleasePrimitiveArrayCritical(env, strUtf8, ps, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, attrCounts, pc, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, occurredAt, pt, JNI_ABORT);
+    if (pc) (*env)->ReleasePrimitiveArrayCritical(env, attrCounts, pc, JNI_ABORT);
+    if (pt) (*env)->ReleasePrimitiveArrayCritical(env, occurredAt, pt, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodeEvent:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodeEvent", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -707,43 +752,48 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeEvent(
     jint *pc = (jint *)(*env)->GetPrimitiveArrayCritical(env, outAttrCounts, NULL);
     jint *ps = (jint *)(*env)->GetPrimitiveArrayCritical(env, outStrOffLen, NULL);
 
-    const uint8_t *w = (const uint8_t *)pw;
     kiln_result_t res = {0, 0};
-    bench_event_t single;
-    bench_event_t *arr = &single;
-    size_t cnt = 1;
-    kiln_err_t err = batch
-        ? kiln_asm_decode_bench_event_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res)
-        : kiln_asm_decode_bench_event(w, (size_t)wlen, &single, &arena, NULL, &res);
-
+    kiln_err_t err = KILN_OK;
     jint rc = -1;
-    if (err == KILN_OK) {
-        size_t totStrs = 3 * cnt;
-        for (size_t i = 0; i < cnt; i++) totStrs += 2 * (size_t)arr[i].attrs.count;
-        if ((jsize)cnt > capDocs || (jsize)totStrs > capStrs) {
-            rc = -(jint)(cnt > totStrs ? cnt : totStrs) - 16;
-        } else {
-            size_t si = 0;
-            for (size_t i = 0; i < cnt; i++) {
-                pt[i] = arr[i].occurred_at;
-                pc[i] = (jint)arr[i].attrs.count;
-                store_str_off(w, arr[i].event_id, &ps[2 * si++]);
-                store_str_off(w, arr[i].event_type, &ps[2 * si++]);
-                store_str_off(w, arr[i].producer, &ps[2 * si++]);
-                for (uint64_t j = 0; j < arr[i].attrs.count; j++) {
-                    store_str_off(w, arr[i].attrs.items[j].key, &ps[2 * si++]);
-                    store_str_off(w, arr[i].attrs.items[j].value, &ps[2 * si++]);
+    int crit_ok = pw && pt && pc && ps;
+    if (crit_ok) {
+        const uint8_t *w = (const uint8_t *)pw;
+        bench_event_t single;
+        bench_event_t *arr = &single;
+        size_t cnt = 1;
+        err = batch
+            ? kiln_asm_decode_bench_event_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res)
+            : kiln_asm_decode_bench_event(w, (size_t)wlen, &single, &arena, NULL, &res);
+
+        if (err == KILN_OK) {
+            size_t totStrs = 3 * cnt;
+            for (size_t i = 0; i < cnt; i++) totStrs += 2 * (size_t)arr[i].attrs.count;
+            if ((jsize)cnt > capDocs || (jsize)totStrs > capStrs) {
+                rc = -(jint)(cnt > totStrs ? cnt : totStrs) - 16;
+            } else {
+                size_t si = 0;
+                for (size_t i = 0; i < cnt; i++) {
+                    pt[i] = arr[i].occurred_at;
+                    pc[i] = (jint)arr[i].attrs.count;
+                    store_str_off(w, arr[i].event_id, &ps[2 * si++]);
+                    store_str_off(w, arr[i].event_type, &ps[2 * si++]);
+                    store_str_off(w, arr[i].producer, &ps[2 * si++]);
+                    for (uint64_t j = 0; j < arr[i].attrs.count; j++) {
+                        store_str_off(w, arr[i].attrs.items[j].key, &ps[2 * si++]);
+                        store_str_off(w, arr[i].attrs.items[j].value, &ps[2 * si++]);
+                    }
                 }
+                rc = (jint)cnt;
             }
-            rc = (jint)cnt;
         }
     }
 
-    (*env)->ReleasePrimitiveArrayCritical(env, outStrOffLen, ps, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outAttrCounts, pc, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outOccurredAt, pt, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
+    if (ps) (*env)->ReleasePrimitiveArrayCritical(env, outStrOffLen, ps, 0);
+    if (pc) (*env)->ReleasePrimitiveArrayCritical(env, outAttrCounts, pc, 0);
+    if (pt) (*env)->ReleasePrimitiveArrayCritical(env, outOccurredAt, pt, 0);
+    if (pw) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "decodeEvent:critical", -1); return -1; }
     if (err != KILN_OK) { throw_err(env, "decodeEvent", (int)err); return -1; }
     return rc;
 }
@@ -771,45 +821,50 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeSignal(
     jbyte *ps = strLen > 0 ? (jbyte *)(*env)->GetPrimitiveArrayCritical(env, strUtf8, NULL) : NULL;
     jint *psl = (jint *)(*env)->GetPrimitiveArrayCritical(env, strLens2n, NULL);
 
-    bench_signal_t *arr = (bench_signal_t *)enc;
-    bench_signal_signal_leg_t *pool = (bench_signal_signal_leg_t *)(enc + headBytes);
-    const uint8_t *sp = (const uint8_t *)ps;
-    size_t soff = 0, ki = 0;
+    kiln_result_t res = {0, 0};
+    kiln_err_t err = KILN_OK;
+    int crit_ok = pl && pi && psl && (totalLegs <= 0 || (plid && pli)) && (strLen <= 0 || ps);
+    if (crit_ok) {
+        bench_signal_t *arr = (bench_signal_t *)enc;
+        bench_signal_signal_leg_t *pool = (bench_signal_signal_leg_t *)(enc + headBytes);
+        const uint8_t *sp = (const uint8_t *)ps;
+        size_t soff = 0, ki = 0;
 
-    for (size_t i = 0; i < cnt; i++) {
-        arr[i].seq = (int64_t)pl[3 * i + 0];
-        arr[i].ts = (int64_t)pl[3 * i + 1];
-        arr[i].price_mantissa = (int64_t)pl[3 * i + 2];
-        arr[i].qty = (int32_t)pi[3 * i + 0];
-        arr[i].flags = (int32_t)pi[3 * i + 1];
-        uint64_t l0 = (uint64_t)(uint32_t)psl[2 * i + 0];
-        arr[i].symbol.ptr = l0 ? sp + soff : NULL; arr[i].symbol.len = l0; soff += (size_t)l0;
-        uint64_t l1 = (uint64_t)(uint32_t)psl[2 * i + 1];
-        arr[i].venue.ptr = l1 ? sp + soff : NULL; arr[i].venue.len = l1; soff += (size_t)l1;
-        size_t nl = (size_t)(uint32_t)pi[3 * i + 2];
-        arr[i].legs.count = (uint64_t)nl;
-        arr[i].legs.items = nl ? pool : NULL;
-        for (size_t j = 0; j < nl; j++) {
-            pool[j].leg_id = (int64_t)plid[ki];
-            pool[j].leg_qty = (int32_t)pli[2 * ki + 0];
-            pool[j].leg_pad = (int32_t)pli[2 * ki + 1];
-            ki++;
+        for (size_t i = 0; i < cnt; i++) {
+            arr[i].seq = (int64_t)pl[3 * i + 0];
+            arr[i].ts = (int64_t)pl[3 * i + 1];
+            arr[i].price_mantissa = (int64_t)pl[3 * i + 2];
+            arr[i].qty = (int32_t)pi[3 * i + 0];
+            arr[i].flags = (int32_t)pi[3 * i + 1];
+            uint64_t l0 = (uint64_t)(uint32_t)psl[2 * i + 0];
+            arr[i].symbol.ptr = l0 ? sp + soff : NULL; arr[i].symbol.len = l0; soff += (size_t)l0;
+            uint64_t l1 = (uint64_t)(uint32_t)psl[2 * i + 1];
+            arr[i].venue.ptr = l1 ? sp + soff : NULL; arr[i].venue.len = l1; soff += (size_t)l1;
+            size_t nl = (size_t)(uint32_t)pi[3 * i + 2];
+            arr[i].legs.count = (uint64_t)nl;
+            arr[i].legs.items = nl ? pool : NULL;
+            for (size_t j = 0; j < nl; j++) {
+                pool[j].leg_id = (int64_t)plid[ki];
+                pool[j].leg_qty = (int32_t)pli[2 * ki + 0];
+                pool[j].leg_pad = (int32_t)pli[2 * ki + 1];
+                ki++;
+            }
+            pool += nl;
         }
-        pool += nl;
+
+        err = batch
+            ? kiln_asm_encode_bench_signal_batch(arr, cnt, out, g_out.cap, NULL, &res)
+            : kiln_asm_encode_bench_signal(&arr[0], out, g_out.cap, NULL, &res);
     }
 
-    kiln_result_t res = {0, 0};
-    kiln_err_t err = batch
-        ? kiln_asm_encode_bench_signal_batch(arr, cnt, out, g_out.cap, NULL, &res)
-        : kiln_asm_encode_bench_signal(&arr[0], out, g_out.cap, NULL, &res);
-
-    (*env)->ReleasePrimitiveArrayCritical(env, strLens2n, psl, JNI_ABORT);
+    if (psl) (*env)->ReleasePrimitiveArrayCritical(env, strLens2n, psl, JNI_ABORT);
     if (ps) (*env)->ReleasePrimitiveArrayCritical(env, strUtf8, ps, JNI_ABORT);
     if (pli) (*env)->ReleasePrimitiveArrayCritical(env, legInts2m, pli, JNI_ABORT);
     if (plid) (*env)->ReleasePrimitiveArrayCritical(env, legIds, plid, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, ints3n, pi, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, longs3n, pl, JNI_ABORT);
+    if (pi) (*env)->ReleasePrimitiveArrayCritical(env, ints3n, pi, JNI_ABORT);
+    if (pl) (*env)->ReleasePrimitiveArrayCritical(env, longs3n, pl, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodeSignal:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodeSignal", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -834,49 +889,54 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeSignal(
     jlong *plid = (jlong *)(*env)->GetPrimitiveArrayCritical(env, outLegIds, NULL);
     jint *pli = (jint *)(*env)->GetPrimitiveArrayCritical(env, outLegInts2m, NULL);
 
-    const uint8_t *w = (const uint8_t *)pw;
     kiln_result_t res = {0, 0};
-    bench_signal_t single;
-    bench_signal_t *arr = &single;
-    size_t cnt = 1;
-    kiln_err_t err = batch
-        ? kiln_asm_decode_bench_signal_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res)
-        : kiln_asm_decode_bench_signal(w, (size_t)wlen, &single, &arena, NULL, &res);
-
+    kiln_err_t err = KILN_OK;
     jint rc = -1;
-    if (err == KILN_OK) {
-        size_t totLegs = 0;
-        for (size_t i = 0; i < cnt; i++) totLegs += (size_t)arr[i].legs.count;
-        if ((jsize)cnt > capDocs || (jsize)totLegs > capLegs) {
-            rc = -(jint)(cnt > totLegs ? cnt : totLegs) - 16;
-        } else {
-            size_t ki = 0;
-            for (size_t i = 0; i < cnt; i++) {
-                pl[3 * i + 0] = arr[i].seq;
-                pl[3 * i + 1] = arr[i].ts;
-                pl[3 * i + 2] = arr[i].price_mantissa;
-                pi[7 * i + 0] = arr[i].qty;
-                pi[7 * i + 1] = arr[i].flags;
-                pi[7 * i + 2] = (jint)arr[i].legs.count;
-                store_str_off(w, arr[i].symbol, &pi[7 * i + 3]);
-                store_str_off(w, arr[i].venue, &pi[7 * i + 5]);
-                for (uint64_t j = 0; j < arr[i].legs.count; j++) {
-                    plid[ki] = arr[i].legs.items[j].leg_id;
-                    pli[2 * ki + 0] = arr[i].legs.items[j].leg_qty;
-                    pli[2 * ki + 1] = arr[i].legs.items[j].leg_pad;
-                    ki++;
+    int crit_ok = pw && pl && pi && plid && pli;
+    if (crit_ok) {
+        const uint8_t *w = (const uint8_t *)pw;
+        bench_signal_t single;
+        bench_signal_t *arr = &single;
+        size_t cnt = 1;
+        err = batch
+            ? kiln_asm_decode_bench_signal_batch(w, (size_t)wlen, &arr, &cnt, &arena, NULL, &res)
+            : kiln_asm_decode_bench_signal(w, (size_t)wlen, &single, &arena, NULL, &res);
+
+        if (err == KILN_OK) {
+            size_t totLegs = 0;
+            for (size_t i = 0; i < cnt; i++) totLegs += (size_t)arr[i].legs.count;
+            if ((jsize)cnt > capDocs || (jsize)totLegs > capLegs) {
+                rc = -(jint)(cnt > totLegs ? cnt : totLegs) - 16;
+            } else {
+                size_t ki = 0;
+                for (size_t i = 0; i < cnt; i++) {
+                    pl[3 * i + 0] = arr[i].seq;
+                    pl[3 * i + 1] = arr[i].ts;
+                    pl[3 * i + 2] = arr[i].price_mantissa;
+                    pi[7 * i + 0] = arr[i].qty;
+                    pi[7 * i + 1] = arr[i].flags;
+                    pi[7 * i + 2] = (jint)arr[i].legs.count;
+                    store_str_off(w, arr[i].symbol, &pi[7 * i + 3]);
+                    store_str_off(w, arr[i].venue, &pi[7 * i + 5]);
+                    for (uint64_t j = 0; j < arr[i].legs.count; j++) {
+                        plid[ki] = arr[i].legs.items[j].leg_id;
+                        pli[2 * ki + 0] = arr[i].legs.items[j].leg_qty;
+                        pli[2 * ki + 1] = arr[i].legs.items[j].leg_pad;
+                        ki++;
+                    }
                 }
+                rc = (jint)cnt;
             }
-            rc = (jint)cnt;
         }
     }
 
-    (*env)->ReleasePrimitiveArrayCritical(env, outLegInts2m, pli, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outLegIds, plid, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outInts7n, pi, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outLongs3n, pl, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
+    if (pli) (*env)->ReleasePrimitiveArrayCritical(env, outLegInts2m, pli, 0);
+    if (plid) (*env)->ReleasePrimitiveArrayCritical(env, outLegIds, plid, 0);
+    if (pi) (*env)->ReleasePrimitiveArrayCritical(env, outInts7n, pi, 0);
+    if (pl) (*env)->ReleasePrimitiveArrayCritical(env, outLongs3n, pl, 0);
+    if (pw) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "decodeSignal:critical", -1); return -1; }
     if (err != KILN_OK) { throw_err(env, "decodeSignal", (int)err); return -1; }
     return rc;
 }
@@ -898,41 +958,46 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeTableCo
     jbyte *ps = strLen > 0 ? (jbyte *)(*env)->GetPrimitiveArrayCritical(env, strUtf8, NULL) : NULL;
     jint *psl = (jint *)(*env)->GetPrimitiveArrayCritical(env, strLens2n, NULL);
 
-    kiln_str_t *s0 = (kiln_str_t *)enc;
-    kiln_str_t *s1 = s0 + cnt;
-    const uint8_t *sp = (const uint8_t *)ps;
-    size_t soff = 0;
-    for (size_t r = 0; r < cnt; r++) {
-        uint64_t l0 = (uint64_t)(uint32_t)psl[r];
-        s0[r].ptr = l0 ? sp + soff : NULL; s0[r].len = l0; soff += (size_t)l0;
-    }
-    for (size_t r = 0; r < cnt; r++) {
-        uint64_t l1 = (uint64_t)(uint32_t)psl[cnt + r];
-        s1[r].ptr = l1 ? sp + soff : NULL; s1[r].len = l1; soff += (size_t)l1;
-    }
-
-    bench_table_columns_t tc;
-    bench_table_columns_list_f64_t *fcols = &tc.f_float_0;
-    bench_table_columns_list_i64_t *icols = &tc.f_int_0;
-    for (int c = 0; c < 16; c++) {
-        fcols[c].items = (double *)(pf + (size_t)c * cnt);
-        fcols[c].count = (uint64_t)cnt;
-    }
-    for (int c = 0; c < 4; c++) {
-        icols[c].items = (int64_t *)(pi + (size_t)c * cnt);
-        icols[c].count = (uint64_t)cnt;
-    }
-    tc.f_str_0.items = s0; tc.f_str_0.count = (uint64_t)cnt;
-    tc.f_str_1.items = s1; tc.f_str_1.count = (uint64_t)cnt;
-
     kiln_result_t res = {0, 0};
-    kiln_err_t err = kiln_asm_encode_bench_table_columns(&tc, out, g_out.cap, NULL, &res);
+    kiln_err_t err = KILN_OK;
+    int crit_ok = pf && pi && psl && (strLen <= 0 || ps);
+    if (crit_ok) {
+        kiln_str_t *s0 = (kiln_str_t *)enc;
+        kiln_str_t *s1 = s0 + cnt;
+        const uint8_t *sp = (const uint8_t *)ps;
+        size_t soff = 0;
+        for (size_t r = 0; r < cnt; r++) {
+            uint64_t l0 = (uint64_t)(uint32_t)psl[r];
+            s0[r].ptr = l0 ? sp + soff : NULL; s0[r].len = l0; soff += (size_t)l0;
+        }
+        for (size_t r = 0; r < cnt; r++) {
+            uint64_t l1 = (uint64_t)(uint32_t)psl[cnt + r];
+            s1[r].ptr = l1 ? sp + soff : NULL; s1[r].len = l1; soff += (size_t)l1;
+        }
 
-    (*env)->ReleasePrimitiveArrayCritical(env, strLens2n, psl, JNI_ABORT);
+        bench_table_columns_t tc;
+        bench_table_columns_list_f64_t *fcols = &tc.f_float_0;
+        bench_table_columns_list_i64_t *icols = &tc.f_int_0;
+        for (int c = 0; c < 16; c++) {
+            fcols[c].items = (double *)(pf + (size_t)c * cnt);
+            fcols[c].count = (uint64_t)cnt;
+        }
+        for (int c = 0; c < 4; c++) {
+            icols[c].items = (int64_t *)(pi + (size_t)c * cnt);
+            icols[c].count = (uint64_t)cnt;
+        }
+        tc.f_str_0.items = s0; tc.f_str_0.count = (uint64_t)cnt;
+        tc.f_str_1.items = s1; tc.f_str_1.count = (uint64_t)cnt;
+
+        err = kiln_asm_encode_bench_table_columns(&tc, out, g_out.cap, NULL, &res);
+    }
+
+    if (psl) (*env)->ReleasePrimitiveArrayCritical(env, strLens2n, psl, JNI_ABORT);
     if (ps) (*env)->ReleasePrimitiveArrayCritical(env, strUtf8, ps, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, ints4n, pi, JNI_ABORT);
-    (*env)->ReleasePrimitiveArrayCritical(env, floats16n, pf, JNI_ABORT);
+    if (pi) (*env)->ReleasePrimitiveArrayCritical(env, ints4n, pi, JNI_ABORT);
+    if (pf) (*env)->ReleasePrimitiveArrayCritical(env, floats16n, pf, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodeTableColumns:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodeTableColumns", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -953,38 +1018,43 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeTableColumns(
     jlong *pi = (jlong *)(*env)->GetPrimitiveArrayCritical(env, outInts4n, NULL);
     jint *ps = (jint *)(*env)->GetPrimitiveArrayCritical(env, outStrOffLen4n, NULL);
 
-    const uint8_t *w = (const uint8_t *)pw;
-    bench_table_columns_t tc;
     kiln_result_t res = {0, 0};
-    kiln_err_t err = kiln_asm_decode_bench_table_columns(w, (size_t)wlen, &tc, &arena, NULL, &res);
-
+    kiln_err_t err = KILN_OK;
     jint rc = -1;
-    if (err == KILN_OK) {
-        size_t n = (size_t)tc.f_float_0.count;
-        if ((jsize)n > capRows) {
-            rc = -(jint)n - 16;
-        } else {
-            const bench_table_columns_list_f64_t *fcols = &tc.f_float_0;
-            const bench_table_columns_list_i64_t *icols = &tc.f_int_0;
-            for (int c = 0; c < 16; c++) {
-                if (n > 0) memcpy(pf + (size_t)c * n, fcols[c].items, n * sizeof(double));
+    int crit_ok = pw && pf && pi && ps;
+    if (crit_ok) {
+        const uint8_t *w = (const uint8_t *)pw;
+        bench_table_columns_t tc;
+        err = kiln_asm_decode_bench_table_columns(w, (size_t)wlen, &tc, &arena, NULL, &res);
+
+        if (err == KILN_OK) {
+            size_t n = (size_t)tc.f_float_0.count;
+            if ((jsize)n > capRows) {
+                rc = -(jint)n - 16;
+            } else {
+                const bench_table_columns_list_f64_t *fcols = &tc.f_float_0;
+                const bench_table_columns_list_i64_t *icols = &tc.f_int_0;
+                for (int c = 0; c < 16; c++) {
+                    if (n > 0) memcpy(pf + (size_t)c * n, fcols[c].items, n * sizeof(double));
+                }
+                for (int c = 0; c < 4; c++) {
+                    if (n > 0) memcpy(pi + (size_t)c * n, icols[c].items, n * sizeof(int64_t));
+                }
+                for (size_t r = 0; r < n; r++) {
+                    store_str_off(w, tc.f_str_0.items[r], &ps[2 * r]);
+                    store_str_off(w, tc.f_str_1.items[r], &ps[2 * (n + r)]);
+                }
+                rc = (jint)n;
             }
-            for (int c = 0; c < 4; c++) {
-                if (n > 0) memcpy(pi + (size_t)c * n, icols[c].items, n * sizeof(int64_t));
-            }
-            for (size_t r = 0; r < n; r++) {
-                store_str_off(w, tc.f_str_0.items[r], &ps[2 * r]);
-                store_str_off(w, tc.f_str_1.items[r], &ps[2 * (n + r)]);
-            }
-            rc = (jint)n;
         }
     }
 
-    (*env)->ReleasePrimitiveArrayCritical(env, outStrOffLen4n, ps, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outInts4n, pi, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, outFloats16n, pf, 0);
-    (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
+    if (ps) (*env)->ReleasePrimitiveArrayCritical(env, outStrOffLen4n, ps, 0);
+    if (pi) (*env)->ReleasePrimitiveArrayCritical(env, outInts4n, pi, 0);
+    if (pf) (*env)->ReleasePrimitiveArrayCritical(env, outFloats16n, pf, 0);
+    if (pw) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "decodeTableColumns:critical", -1); return -1; }
     if (err != KILN_OK) { throw_err(env, "decodeTableColumns", (int)err); return -1; }
     return rc;
 }
@@ -999,6 +1069,7 @@ JNIEXPORT jdoubleArray JNICALL Java_benchmark_serializers_KilnAsmJni_decodeTable
     kiln_arena_init(&arena, abuf, g_arena.cap);
 
     jbyte *pw = (jbyte *)(*env)->GetPrimitiveArrayCritical(env, wire, NULL);
+    if (!pw) { throw_err(env, "decodeTableProject:critical", -1); return NULL; }
     kiln_read_opts_t opts = {0, 0, 0, KILN_OPT_EMBEDDED};
     bench_table_project_t proj;
     kiln_result_t res = {0, 0};
@@ -1013,6 +1084,7 @@ JNIEXPORT jdoubleArray JNICALL Java_benchmark_serializers_KilnAsmJni_decodeTable
     }
     (*env)->ReleasePrimitiveArrayCritical(env, wire, pw, JNI_ABORT);
 
+    if (err == KILN_OK && nbytes > 0 && !tmp) { throw_err(env, "oom", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "decodeTableProject", (int)err); return NULL; }
     jdoubleArray out = (*env)->NewDoubleArray(env, (jsize)n);
     if (!out) return NULL;
@@ -1030,6 +1102,7 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeTensor(
     if (!out) { throw_err(env, "oom", -1); return NULL; }
 
     jfloat *pv = nbytes > 0 ? (jfloat *)(*env)->GetPrimitiveArrayCritical(env, values, NULL) : NULL;
+    if (nbytes > 0 && !pv) { throw_err(env, "encodeTensor:critical", -1); return NULL; }
     kiln_tensor_t t;
     set_tensor_2d(&t, KILN_DTYPE_F32, (uint64_t)rows, (uint64_t)cols, pv, nbytes);
     kiln_tensor_dir_t dir = {&t, 1, 0, 2, 2};
@@ -1052,6 +1125,7 @@ JNIEXPORT jfloatArray JNICALL Java_benchmark_serializers_KilnAsmJni_decodeTensor
     kiln_arena_init(&arena, abuf, g_arena.cap);
 
     jbyte *pw = (jbyte *)(*env)->GetPrimitiveArrayCritical(env, wire, NULL);
+    if (!pw) { throw_err(env, "decodeTensor:critical", -1); return NULL; }
     kiln_tensor_dir_t dir;
     kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
     kiln_result_t res = {0, 0};
@@ -1079,9 +1153,11 @@ JNIEXPORT jfloatArray JNICALL Java_benchmark_serializers_KilnAsmJni_decodeTensor
     if (dataLen > 0) {
         jbyte *pw2 = (jbyte *)(*env)->GetPrimitiveArrayCritical(env, wire, NULL);
         jfloat *po = (jfloat *)(*env)->GetPrimitiveArrayCritical(env, out, NULL);
-        memcpy(po, (const uint8_t *)pw2 + dataOff, dataLen);
-        (*env)->ReleasePrimitiveArrayCritical(env, out, po, 0);
-        (*env)->ReleasePrimitiveArrayCritical(env, wire, pw2, JNI_ABORT);
+        int ok2 = pw2 && po;
+        if (ok2) memcpy(po, (const uint8_t *)pw2 + dataOff, dataLen);
+        if (po) (*env)->ReleasePrimitiveArrayCritical(env, out, po, 0);
+        if (pw2) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw2, JNI_ABORT);
+        if (!ok2) { throw_err(env, "decodeTensor:critical", -1); return NULL; }
     }
     return out;
 }
@@ -1096,6 +1172,7 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeTensorView(
     kiln_arena_init(&arena, abuf, g_arena.cap);
 
     jbyte *pw = (jbyte *)(*env)->GetPrimitiveArrayCritical(env, wire, NULL);
+    if (!pw) { throw_err(env, "decodeTensorView:critical", -1); return -1; }
     kiln_tensor_dir_t dir;
     kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
     kiln_result_t res = {0, 0};
@@ -1131,19 +1208,24 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodePrompt(
     jlong *p1 = nbytes > 0 ? (jlong *)(*env)->GetPrimitiveArrayCritical(env, mask, NULL) : NULL;
     jlong *p2 = nbytes > 0 ? (jlong *)(*env)->GetPrimitiveArrayCritical(env, pos, NULL) : NULL;
 
-    kiln_tensor_t ts[3];
-    set_tensor_2d(&ts[0], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p0, nbytes);
-    set_tensor_2d(&ts[1], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p1, nbytes);
-    set_tensor_2d(&ts[2], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p2, nbytes);
-    kiln_tensor_dir_t dir = {ts, 3, 0, 2, 2};
-    kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
     kiln_result_t res = {0, 0};
-    kiln_err_t err = kiln_asm_encode_tensors(&dir, out, g_out.cap, &opts, &res);
+    kiln_err_t err = KILN_OK;
+    int crit_ok = (nbytes == 0) || (p0 && p1 && p2);
+    if (crit_ok) {
+        kiln_tensor_t ts[3];
+        set_tensor_2d(&ts[0], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p0, nbytes);
+        set_tensor_2d(&ts[1], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p1, nbytes);
+        set_tensor_2d(&ts[2], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p2, nbytes);
+        kiln_tensor_dir_t dir = {ts, 3, 0, 2, 2};
+        kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
+        err = kiln_asm_encode_tensors(&dir, out, g_out.cap, &opts, &res);
+    }
 
     if (p2) (*env)->ReleasePrimitiveArrayCritical(env, pos, p2, JNI_ABORT);
     if (p1) (*env)->ReleasePrimitiveArrayCritical(env, mask, p1, JNI_ABORT);
     if (p0) (*env)->ReleasePrimitiveArrayCritical(env, ids, p0, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodePrompt:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodePrompt", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -1158,6 +1240,7 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodePrompt(
     kiln_arena_init(&arena, abuf, g_arena.cap);
 
     jbyte *pw = (jbyte *)(*env)->GetPrimitiveArrayCritical(env, wire, NULL);
+    if (!pw) { throw_err(env, "decodePrompt:critical", -1); return -1; }
     kiln_tensor_dir_t dir;
     kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
     kiln_result_t res = {0, 0};
@@ -1189,12 +1272,18 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodePrompt(
     }
     if (nbytes > 0) {
         jbyte *pw2 = (jbyte *)(*env)->GetPrimitiveArrayCritical(env, wire, NULL);
-        for (int i = 0; i < 3; i++) {
+        int ok2 = pw2 != NULL;
+        for (int i = 0; ok2 && i < 3; i++) {
             jlong *po = (jlong *)(*env)->GetPrimitiveArrayCritical(env, arrs[i], NULL);
-            memcpy(po, (const uint8_t *)pw2 + offs[i], nbytes);
-            (*env)->ReleasePrimitiveArrayCritical(env, arrs[i], po, 0);
+            if (po) {
+                memcpy(po, (const uint8_t *)pw2 + offs[i], nbytes);
+                (*env)->ReleasePrimitiveArrayCritical(env, arrs[i], po, 0);
+            } else {
+                ok2 = 0;
+            }
         }
-        (*env)->ReleasePrimitiveArrayCritical(env, wire, pw2, JNI_ABORT);
+        if (pw2) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw2, JNI_ABORT);
+        if (!ok2) { throw_err(env, "decodePrompt:critical", -1); return -1; }
     }
     for (int i = 0; i < 3; i++) (*env)->SetObjectArrayElement(env, outArrays3, i, arrs[i]);
     return 0;
@@ -1216,21 +1305,26 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeShard(
     jfloat *p2 = b2 ? (jfloat *)(*env)->GetPrimitiveArrayCritical(env, ffnW, NULL) : NULL;
     jfloat *p3 = b3 ? (jfloat *)(*env)->GetPrimitiveArrayCritical(env, norm, NULL) : NULL;
 
-    kiln_tensor_t ts[4];
-    set_tensor_2d(&ts[0], KILN_DTYPE_F32, (uint64_t)vocab, (uint64_t)hidden, p0, b0);
-    set_tensor_2d(&ts[1], KILN_DTYPE_F32, (uint64_t)hidden, (uint64_t)hidden, p1, b1);
-    set_tensor_2d(&ts[2], KILN_DTYPE_F32, (uint64_t)ffn, (uint64_t)hidden, p2, b2);
-    set_tensor_1d(&ts[3], KILN_DTYPE_F32, (uint64_t)hidden, p3, b3);
-    kiln_tensor_dir_t dir = {ts, 4, 0, 2, 2};
-    kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
     kiln_result_t res = {0, 0};
-    kiln_err_t err = kiln_asm_encode_tensors(&dir, out, g_out.cap, &opts, &res);
+    kiln_err_t err = KILN_OK;
+    int crit_ok = (!b0 || p0) && (!b1 || p1) && (!b2 || p2) && (!b3 || p3);
+    if (crit_ok) {
+        kiln_tensor_t ts[4];
+        set_tensor_2d(&ts[0], KILN_DTYPE_F32, (uint64_t)vocab, (uint64_t)hidden, p0, b0);
+        set_tensor_2d(&ts[1], KILN_DTYPE_F32, (uint64_t)hidden, (uint64_t)hidden, p1, b1);
+        set_tensor_2d(&ts[2], KILN_DTYPE_F32, (uint64_t)ffn, (uint64_t)hidden, p2, b2);
+        set_tensor_1d(&ts[3], KILN_DTYPE_F32, (uint64_t)hidden, p3, b3);
+        kiln_tensor_dir_t dir = {ts, 4, 0, 2, 2};
+        kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
+        err = kiln_asm_encode_tensors(&dir, out, g_out.cap, &opts, &res);
+    }
 
     if (p3) (*env)->ReleasePrimitiveArrayCritical(env, norm, p3, JNI_ABORT);
     if (p2) (*env)->ReleasePrimitiveArrayCritical(env, ffnW, p2, JNI_ABORT);
     if (p1) (*env)->ReleasePrimitiveArrayCritical(env, attn, p1, JNI_ABORT);
     if (p0) (*env)->ReleasePrimitiveArrayCritical(env, tok, p0, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodeShard:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodeShard", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -1245,6 +1339,7 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeShard(
     kiln_arena_init(&arena, abuf, g_arena.cap);
 
     jbyte *pw = (jbyte *)(*env)->GetPrimitiveArrayCritical(env, wire, NULL);
+    if (!pw) { throw_err(env, "decodeShard:critical", -1); return -1; }
     kiln_tensor_dir_t dir;
     kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
     kiln_result_t res = {0, 0};
@@ -1275,14 +1370,20 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeShard(
         if (!arrs[i]) return -1;
     }
     jbyte *pw2 = (jbyte *)(*env)->GetPrimitiveArrayCritical(env, wire, NULL);
-    for (int i = 0; i < 4; i++) {
+    int ok2 = pw2 != NULL;
+    for (int i = 0; ok2 && i < 4; i++) {
         if (lens[i] > 0) {
             jfloat *po = (jfloat *)(*env)->GetPrimitiveArrayCritical(env, arrs[i], NULL);
-            memcpy(po, (const uint8_t *)pw2 + offs[i], lens[i]);
-            (*env)->ReleasePrimitiveArrayCritical(env, arrs[i], po, 0);
+            if (po) {
+                memcpy(po, (const uint8_t *)pw2 + offs[i], lens[i]);
+                (*env)->ReleasePrimitiveArrayCritical(env, arrs[i], po, 0);
+            } else {
+                ok2 = 0;
+            }
         }
     }
-    (*env)->ReleasePrimitiveArrayCritical(env, wire, pw2, JNI_ABORT);
+    if (pw2) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw2, JNI_ABORT);
+    if (!ok2) { throw_err(env, "decodeShard:critical", -1); return -1; }
     for (int i = 0; i < 4; i++) (*env)->SetObjectArrayElement(env, outArrays4, i, arrs[i]);
     return 0;
 }
@@ -1302,30 +1403,35 @@ JNIEXPORT jbyteArray JNICALL Java_benchmark_serializers_KilnAsmJni_encodeRequest
     jlong *p1 = nbytes > 0 ? (jlong *)(*env)->GetPrimitiveArrayCritical(env, mask, NULL) : NULL;
     jlong *p2 = nbytes > 0 ? (jlong *)(*env)->GetPrimitiveArrayCritical(env, pos, NULL) : NULL;
 
-    kiln_tensor_t ts[3];
-    set_tensor_2d(&ts[0], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p0, nbytes);
-    set_tensor_2d(&ts[1], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p1, nbytes);
-    set_tensor_2d(&ts[2], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p2, nbytes);
-    bench_request_t br;
-    br.request_id = (int64_t)reqId;
-    br.model.ptr = (const uint8_t *)pm;
-    br.model.len = (uint64_t)mlen;
-    br.temperature = (float)temp;
-    br.inputs.items = ts;
-    br.inputs.count = 3;
-    br.inputs.block_length = 0;
-    br.inputs.flags = 2;
-    br.inputs.version = 2;
-
-    kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
     kiln_result_t res = {0, 0};
-    kiln_err_t err = kiln_asm_encode_bench_request(&br, out, g_out.cap, &opts, &res);
+    kiln_err_t err = KILN_OK;
+    int crit_ok = (mlen <= 0 || pm) && (nbytes == 0 || (p0 && p1 && p2));
+    if (crit_ok) {
+        kiln_tensor_t ts[3];
+        set_tensor_2d(&ts[0], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p0, nbytes);
+        set_tensor_2d(&ts[1], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p1, nbytes);
+        set_tensor_2d(&ts[2], KILN_DTYPE_I64, (uint64_t)batch, (uint64_t)seq, p2, nbytes);
+        bench_request_t br;
+        br.request_id = (int64_t)reqId;
+        br.model.ptr = (const uint8_t *)pm;
+        br.model.len = (uint64_t)mlen;
+        br.temperature = (float)temp;
+        br.inputs.items = ts;
+        br.inputs.count = 3;
+        br.inputs.block_length = 0;
+        br.inputs.flags = 2;
+        br.inputs.version = 2;
+
+        kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
+        err = kiln_asm_encode_bench_request(&br, out, g_out.cap, &opts, &res);
+    }
 
     if (p2) (*env)->ReleasePrimitiveArrayCritical(env, pos, p2, JNI_ABORT);
     if (p1) (*env)->ReleasePrimitiveArrayCritical(env, mask, p1, JNI_ABORT);
     if (p0) (*env)->ReleasePrimitiveArrayCritical(env, ids, p0, JNI_ABORT);
     if (pm) (*env)->ReleasePrimitiveArrayCritical(env, modelUtf8, pm, JNI_ABORT);
 
+    if (!crit_ok) { throw_err(env, "encodeRequest:critical", -1); return NULL; }
     if (err != KILN_OK) { throw_err(env, "encodeRequest", (int)err); return NULL; }
     return make_byte_array(env, out, (size_t)res.bytes);
 }
@@ -1341,6 +1447,7 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeRequest(
     kiln_arena_init(&arena, abuf, g_arena.cap);
 
     jbyte *pw = (jbyte *)(*env)->GetPrimitiveArrayCritical(env, wire, NULL);
+    if (!pw) { throw_err(env, "decodeRequest:critical", -1); return -1; }
     bench_request_t br;
     kiln_read_opts_t opts = {KILN_LARGE_CAP, KILN_LARGE_CAP, 0, 0};
     kiln_result_t res = {0, 0};
@@ -1380,12 +1487,18 @@ JNIEXPORT jint JNICALL Java_benchmark_serializers_KilnAsmJni_decodeRequest(
     }
     if (nbytes > 0) {
         jbyte *pw2 = (jbyte *)(*env)->GetPrimitiveArrayCritical(env, wire, NULL);
-        for (int i = 0; i < 3; i++) {
+        int ok2 = pw2 != NULL;
+        for (int i = 0; ok2 && i < 3; i++) {
             jlong *po = (jlong *)(*env)->GetPrimitiveArrayCritical(env, arrs[i], NULL);
-            memcpy(po, (const uint8_t *)pw2 + offs[i], nbytes);
-            (*env)->ReleasePrimitiveArrayCritical(env, arrs[i], po, 0);
+            if (po) {
+                memcpy(po, (const uint8_t *)pw2 + offs[i], nbytes);
+                (*env)->ReleasePrimitiveArrayCritical(env, arrs[i], po, 0);
+            } else {
+                ok2 = 0;
+            }
         }
-        (*env)->ReleasePrimitiveArrayCritical(env, wire, pw2, JNI_ABORT);
+        if (pw2) (*env)->ReleasePrimitiveArrayCritical(env, wire, pw2, JNI_ABORT);
+        if (!ok2) { throw_err(env, "decodeRequest:critical", -1); return -1; }
     }
     for (int i = 0; i < 3; i++) (*env)->SetObjectArrayElement(env, outArrays3, i, arrs[i]);
     return 0;

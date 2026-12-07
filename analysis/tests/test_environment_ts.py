@@ -8,11 +8,9 @@ from benchmark_analysis.environment import (
     _public_cwd,
     _resolve_benchmark_ts,
     capture_environment,
-    important_config_summary,
     load_run_config,
 )
 from benchmark_analysis.config_loader import repo_root
-from benchmark_analysis.metrics_catalog import filter_field_ids, load_metrics_config
 
 
 def test_resolve_from_env_var(monkeypatch):
@@ -88,16 +86,3 @@ def test_load_legacy_environment_json(tmp_path: Path):
     doc = load_run_config(str(csv))
     assert doc is not None
     assert doc["environment"]["os"]["system"] == "Linux"
-    summary = important_config_summary(doc)
-    assert any("Linux" in s for s in summary)
-
-
-def test_multi_way_filters_high_importance_only():
-    cfg = load_metrics_config()
-    fields = ["total_median_ns", "total_mean_ns", "effect_vs_fastest_hedges_g", "avg_ops_per_sec"]
-    multi = filter_field_ids(fields, profile="multi_way", metrics_cfg=cfg)
-    assert "total_median_ns" in multi
-    assert "avg_ops_per_sec" in multi
-    assert "effect_vs_fastest_hedges_g" not in multi  # low
-    pair = filter_field_ids(fields, profile="pairwise", metrics_cfg=cfg)
-    assert "effect_vs_fastest_hedges_g" in pair

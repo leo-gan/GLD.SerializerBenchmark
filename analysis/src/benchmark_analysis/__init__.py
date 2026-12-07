@@ -1,6 +1,6 @@
 """Benchmark analysis package for serializer performance data."""
 
-__version__ = "0.1.0"
+__version__ = "0.9.0"
 
 __all__ = [
     "parse_csv_file",

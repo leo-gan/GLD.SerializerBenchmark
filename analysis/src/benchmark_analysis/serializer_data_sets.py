@@ -14,7 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from benchmark_analysis.config_loader import language_entries, load_master_config
+from benchmark_analysis.config_loader import language_entries, load_master_config, load_yaml
 from benchmark_analysis.dimensions import data_set_for_type, data_set_membership
 
 # Runners whose comma-separated filter is case-insensitive exact names.
@@ -155,9 +155,7 @@ def allow_list(
 
 def data_set_for_run_config(path: str | Path) -> str:
     """The single data set measured by a library run config."""
-    import yaml
-
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    raw = load_yaml(Path(path))
     if not isinstance(raw, dict):
         raise SerializerDataSetError(f"{path} is not a run config")
     rows = raw.get("types") or []

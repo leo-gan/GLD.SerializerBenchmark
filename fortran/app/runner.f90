@@ -282,12 +282,15 @@ contains
     if (n > 0) buf(1:n) = payload(1:n)
   end subroutine
 
-  subroutine run_trial(items, type_id, reps, rep, ser_index, type_hash, run_order, pos, failed)
+  subroutine run_trial(items, type_id, reps, rep, ser_index, type_hash, run_order, pos, failed, &
+                       comp_done, gz_cache, zs_cache)
     type(fixture_t), intent(in), target :: items(:)
     character(len=*), intent(in) :: type_id, type_hash
     integer, intent(in) :: reps, rep, ser_index, pos
     integer, intent(inout) :: run_order
     logical, intent(out) :: failed
+    logical, intent(inout) :: comp_done
+    integer(int64), intent(inout) :: gz_cache, zs_cache
     type(fixture_t), allocatable :: got(:)
     character(len=:), allocatable :: text
     integer(int8), allocatable :: payload(:)
@@ -373,17 +376,29 @@ contains
       failed = .true.
       return
     end if
-    select case (ser_index)
-    case (ser_jf, ser_jonquil, ser_rojff, ser_toml)
-      call copy_text(text, out_len)
-    case (ser_mp)
-      call copy_payload(payload, out_len)
-    end select
-    gz_c = 0
-    zs_c = 0
-    call bench_compress_sizes(c_loc(buf), int(out_len, c_size_t), gz_c, zs_c)
-    gz = int(gz_c, int64)
-    zs = int(zs_c, int64)
+    if (.not. comp_done) then
+      select case (ser_index)
+      case (ser_jf, ser_jonquil, ser_rojff, ser_toml)
+        call copy_text(text, out_len)
+      case (ser_mp)
+        call copy_payload(payload, out_len)
+      end select
+      gz_c = 0
+      zs_c = 0
+      call bench_compress_sizes(c_loc(buf), int(out_len, c_size_t), gz_c, zs_c)
+      gz_cache = int(gz_c, int64)
+      zs_cache = int(zs_c, int64)
+      comp_done = .true.
+    else
+      select case (ser_index)
+      case (ser_jf, ser_jonquil, ser_rojff, ser_toml)
+        out_len = len(text)
+      case (ser_mp)
+        out_len = size(payload)
+      end select
+    end if
+    gz = gz_cache
+    zs = zs_cache
     ro = -1
     sp = -1
     if (record_ro) then
@@ -405,7 +420,8 @@ contains
     integer, intent(inout) :: run_order
     type(fixture_t), allocatable :: items(:)
     integer :: kind_id, i, ready(max_sers), nready, order(max_sers), rep, pos, si
-    logical :: failed(max_sers), trial_failed
+    logical :: failed(max_sers), comp_done(max_sers), trial_failed
+    integer(int64) :: gz_cache(max_sers), zs_cache(max_sers)
     integer(c_int64_t) :: shuf
     kind_id = kind_from_name(type_id)
     if (kind_id < 0) return
@@ -420,6 +436,9 @@ contains
     end do
     nready = 0
     failed = .false.
+    comp_done = .false.
+    gz_cache = 0_int64
+    zs_cache = 0_int64
     do i = 1, nser
       if (.not. ser_is_suite(i)) cycle
       if (.not. ser_selected(ser_names(i), filter_ser)) cycle
@@ -435,7 +454,8 @@ contains
         si = ready(i)
         do rep = 0, reps - 1
           if (failed(si)) exit
-          call run_trial(items, type_id, reps, rep, si, type_hash, run_order, 0, trial_failed)
+          call run_trial(items, type_id, reps, rep, si, type_hash, run_order, 0, trial_failed, &
+                         comp_done(si), gz_cache(si), zs_cache(si))
           failed(si) = trial_failed
         end do
       end do
@@ -446,7 +466,8 @@ contains
         do pos = 1, nready
           si = ready(order(pos))
           if (failed(si)) cycle
-          call run_trial(items, type_id, reps, rep, si, type_hash, run_order, pos - 1, trial_failed)
+          call run_trial(items, type_id, reps, rep, si, type_hash, run_order, pos - 1, trial_failed, &
+                         comp_done(si), gz_cache(si), zs_cache(si))
           failed(si) = trial_failed
         end do
       end do
@@ -461,7 +482,8 @@ contains
     integer, intent(inout) :: run_order
     real(real64), allocatable :: values(:, :)
     integer :: i, nready, ready(max_sers), order(max_sers), rep, pos, si
-    logical :: failed(max_sers), trial_failed, is_window
+    logical :: failed(max_sers), comp_done(max_sers), trial_failed, is_window
+    integer(int64) :: gz_cache(max_sers), zs_cache(max_sers)
     integer(c_int64_t) :: shuf
     is_window = kind_id == kind_grid_window
     if (nx < 1 .or. ny < 1) return
@@ -471,6 +493,9 @@ contains
     call make_grid(values, seed, kind_id, 0)
     nready = 0
     failed = .false.
+    comp_done = .false.
+    gz_cache = 0_int64
+    zs_cache = 0_int64
     if (ser_selected(ser_names(ser_ad), filter_ser)) then
       call ad_setup_cell(nx, ny, i)
       if (i /= 0) then
@@ -494,7 +519,8 @@ contains
         do rep = 0, reps - 1
           if (failed(si)) exit
           call run_grid_trial(values, is_window, x0, y0, wx, wy, type_id, reps, rep, si, &
-                              type_hash, run_order, 0, trial_failed)
+                              type_hash, run_order, 0, trial_failed, &
+                              comp_done(si), gz_cache(si), zs_cache(si))
           failed(si) = trial_failed
         end do
       end do
@@ -506,7 +532,8 @@ contains
           si = ready(order(pos))
           if (failed(si)) cycle
           call run_grid_trial(values, is_window, x0, y0, wx, wy, type_id, reps, rep, si, &
-                              type_hash, run_order, pos - 1, trial_failed)
+                              type_hash, run_order, pos - 1, trial_failed, &
+                              comp_done(si), gz_cache(si), zs_cache(si))
           failed(si) = trial_failed
         end do
       end do
@@ -515,13 +542,15 @@ contains
   end subroutine
 
   subroutine run_grid_trial(values, is_window, x0, y0, wx, wy, type_id, reps, rep, ser_index, &
-                            type_hash, run_order, pos, failed)
+                            type_hash, run_order, pos, failed, comp_done, gz_cache, zs_cache)
     real(real64), intent(in) :: values(:, :)
     logical, intent(in) :: is_window
     integer, intent(in) :: x0, y0, wx, wy, reps, rep, ser_index, pos
     character(len=*), intent(in) :: type_id, type_hash
     integer, intent(inout) :: run_order
     logical, intent(out) :: failed
+    logical, intent(inout) :: comp_done
+    integer(int64), intent(inout) :: gz_cache, zs_cache
     real(real64), allocatable, target :: got(:, :), win(:, :)
     integer(int8), allocatable, target :: payload(:)
     integer(int64) :: t0, t1, t2, gz, zs
@@ -638,34 +667,57 @@ contains
       failed = .true.
       return
     end if
-    if (ser_index == ser_h5) then
-      call copy_payload(payload, out_len)
-    else if (ser_index == ser_ga) then
-      call copy_grid_bytes(values, out_len)
-    else if (ser_index == ser_kiln) then
-      ! buf(1:out_len) already holds the encoded KLNT payload.
-    else if (ser_index == ser_nc) then
-      call slurp_file(trim(nc_path), out_len)
-      call nc_remove(trim(nc_path))
-      out_len = int(mark)
+    if (.not. comp_done) then
+      if (ser_index == ser_h5) then
+        call copy_payload(payload, out_len)
+      else if (ser_index == ser_ga) then
+        call copy_grid_bytes(values, out_len)
+      else if (ser_index == ser_kiln) then
+        ! buf(1:out_len) already holds the encoded KLNT payload.
+      else if (ser_index == ser_nc) then
+        call slurp_file(trim(nc_path), out_len)
+        call nc_remove(trim(nc_path))
+        out_len = int(mark)
+      else
+        call ad_slurp(trim(ad_path), buf, out_len, buf_cap)
+        call ad_remove(trim(ad_path))
+        out_len = int(mark)
+      end if
+      if (out_len < 0) out_len = 0
+      if (out_len > buf_cap) then
+        call csv_error(type_id, trim(ser_names(ser_index)), io_mode, rep, "payload exceeds buf_cap")
+        failed = .true.
+        return
+      end if
+      gz_c = 0
+      zs_c = 0
+      if (out_len > 0) call bench_compress_sizes(c_loc(buf), int(out_len, c_size_t), gz_c, zs_c)
+      gz_cache = int(gz_c, int64)
+      zs_cache = int(zs_c, int64)
+      comp_done = .true.
     else
-      call ad_slurp(trim(ad_path), buf, out_len, buf_cap)
-      call ad_remove(trim(ad_path))
-      out_len = int(mark)
+      if (ser_index == ser_h5) then
+        out_len = size(payload)
+      else if (ser_index == ser_ga) then
+        out_len = size(values) * 8
+      else if (ser_index == ser_kiln) then
+        ! out_len already set by kiln_asm_write_grid.
+      else if (ser_index == ser_nc) then
+        call nc_remove(trim(nc_path))
+        out_len = int(mark)
+      else
+        call ad_remove(trim(ad_path))
+        out_len = int(mark)
+      end if
+      if (out_len < 0) out_len = 0
+      if (out_len > buf_cap) then
+        call csv_error(type_id, trim(ser_names(ser_index)), io_mode, rep, "payload exceeds buf_cap")
+        failed = .true.
+        return
+      end if
     end if
-    if (out_len < 0) out_len = 0
-    if (out_len > buf_cap) then
-      if (ser_index == ser_nc) call nc_remove(trim(nc_path))
-      if (ser_index == ser_ad) call ad_remove(trim(ad_path))
-      call csv_error(type_id, trim(ser_names(ser_index)), io_mode, rep, "payload exceeds buf_cap")
-      failed = .true.
-      return
-    end if
-    gz_c = 0
-    zs_c = 0
-    if (out_len > 0) call bench_compress_sizes(c_loc(buf), int(out_len, c_size_t), gz_c, zs_c)
-    gz = int(gz_c, int64)
-    zs = int(zs_c, int64)
+    gz = gz_cache
+    zs = zs_cache
     ro = -1
     sp = -1
     if (record_ro) then

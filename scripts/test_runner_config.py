@@ -115,6 +115,36 @@ class RunnerConfigTest(unittest.TestCase):
                 "all-single|10|||10",
             )
 
+    def test_bench_resolve_targets_populates_targets_array(self) -> None:
+        res = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'set -euo pipefail; source "{CONFIG_SH}"; '
+                'bench_resolve_targets zig mojo cs py; '
+                'printf "OUT:%s\\n" "${TARGETS[*]}"',
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        # Must populate TARGETS silently without printing targets to stdout.
+        self.assertEqual(res.stdout.strip(), "OUT:zig mojo csharp python")
+
+        res_default = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'set -euo pipefail; source "{CONFIG_SH}"; '
+                'bench_resolve_targets; '
+                'printf "COUNT:%d FIRST:%s\\n" "${#TARGETS[@]}" "${TARGETS[0]}"',
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(res_default.stdout.strip(), "COUNT:15 FIRST:analysis")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,11 +9,13 @@ source "$PROJECT_ROOT/scripts/lib/config.sh"
 bench_init_runner javascript JSON "$@"
 
 cd "$JS_DIR"
-if [[ ! -d node_modules ]]; then
-  echo "[INFO] npm install..."
-  npm install --no-fund --no-audit 2>&1 | tail -8
+if [[ "${BENCHMARK_SKIP_BUILD:-0}" != "1" || ! -d node_modules ]]; then
+  if [[ ! -d node_modules ]]; then
+    echo "[INFO] npm install..."
+    npm install --no-fund --no-audit 2>&1 | tail -8
+  fi
+  "$SCRIPT_DIR/build-kiln-asm-napi.sh"
 fi
-"$SCRIPT_DIR/build-kiln-asm-napi.sh"
 
 echo "[INFO] node src/runner.js ${ARGS[*]} (mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)"
 node src/runner.js "${ARGS[@]}"

@@ -190,6 +190,7 @@ zig/zig-pkg/
 
 # Mojo
 mojo/.pixi/
+mojo/build/
 mojo/serializer-benchmark-mojo
 mojo/vendor/gld-cbor/
 mojo/vendor/gld-protobuf/

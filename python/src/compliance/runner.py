@@ -52,6 +52,7 @@ def run_suites(
     for adapter in adapter_list:
         by_format.setdefault(adapter.format, []).append(adapter)
 
+    decode_cache: dict[tuple[str, str, bytes, str], tuple[bool, object, str | None]] = {}
     for suite in suite_list:
         chosen = _adapters_for_suite(suite, by_format.get(suite.format, []))
         if not chosen:
@@ -61,7 +62,7 @@ def run_suites(
             continue
         for adapter in chosen:
             for case in suite.cases:
-                report.results.append(_run_one(suite, case, adapter))
+                report.results.append(_run_one(suite, case, adapter, decode_cache))
 
     LAST_REPORT = report
     return report
@@ -122,23 +123,36 @@ def _result(suite: Suite, case: Case, adapter: Adapter, outcome: str, **kwargs) 
     )
 
 
-def _run_one(suite: Suite, case: Case, adapter: Adapter) -> CaseResult:
+def _run_one(
+    suite: Suite,
+    case: Case,
+    adapter: Adapter,
+    decode_cache: dict[tuple[str, str, bytes, str], tuple[bool, object, str | None]] | None = None,
+) -> CaseResult:
     if adapter.name in case.skip_adapters:
         return _result(suite, case, adapter, "skip", detail="listed in skip_adapters")
 
     raw = case.input_bytes()
-    token = current_schema.set(case.schema)
-    try:
+    schema_key = repr(case.schema) if case.schema is not None else ""
+    cache_key = (adapter.name, adapter.format, raw, schema_key)
+    cached = decode_cache.get(cache_key) if decode_cache is not None else None
+    if cached is not None:
+        decoded_ok, observed, decode_error = cached
+    else:
+        token = current_schema.set(case.schema)
         try:
-            observed = adapter.decode(raw)
-            decoded_ok = True
-            decode_error: str | None = None
-        except Exception as exc:  # noqa: BLE001 — library under test
-            observed = None
-            decoded_ok = False
-            decode_error = f"{type(exc).__name__}: {exc}"
-    finally:
-        current_schema.reset(token)
+            try:
+                observed = adapter.decode(raw)
+                decoded_ok = True
+                decode_error = None
+            except Exception as exc:  # noqa: BLE001 — library under test
+                observed = None
+                decoded_ok = False
+                decode_error = f"{type(exc).__name__}: {exc}"
+        finally:
+            current_schema.reset(token)
+        if decode_cache is not None:
+            decode_cache[cache_key] = (decoded_ok, observed, decode_error)
 
     if case.expect == "any":
         return _result(

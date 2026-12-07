@@ -92,11 +92,6 @@ body.dash-view-compliance #experiments {
   color: var(--color-blue, #1a73e8);
 }
 
-.cmp-ver {
-  font-weight: 400;
-  color: var(--text-muted);
-}
-
 .cmp-heat td small {
   display: block;
   color: inherit;
@@ -284,50 +279,4 @@ body.dash-view-compliance #experiments {
   font-size: 0.7rem;
   color: var(--text-muted);
   white-space: normal;
-}
-
-.cmp-filter-count {
-  font-size: 0.8rem;
-  color: var(--text-muted);
-  padding-bottom: 0.35rem;
-}
-
-.cmp-pill {
-  display: inline-block;
-  padding: 0.1rem 0.45rem;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
-.cmp-pill-fail {
-  background: var(--bg-red-light);
-  color: var(--color-red);
-}
-
-.cmp-pill-pass {
-  background: var(--bg-green-light);
-  color: var(--color-green);
-}
-
-.cmp-pill-skip {
-  background: var(--bg-blue-light);
-  color: var(--color-blue);
-}
-
-.cmp-obs {
-  max-width: 22rem;
-  font-size: 0.78rem;
-  color: var(--text-secondary);
-}
-
-.cmp-cases td a {
-  color: var(--color-blue);
-}
-
-@media (max-width: 720px) {
-  .cmp-obs {
-    max-width: 12rem;
-  }
 }

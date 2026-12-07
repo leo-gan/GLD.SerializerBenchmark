@@ -16,8 +16,7 @@ if [[ ! -x "$PY_BIN" ]]; then
     PY_BIN="$(command -v python3)"
 fi
 
-PY_INC="$("$PY_BIN" -c 'import sysconfig; print(sysconfig.get_path("include"))')"
-EXT_SUFFIX="$("$PY_BIN" -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX") or ".so")')"
+IFS=$'\t' read -r PY_INC EXT_SUFFIX < <("$PY_BIN" -c 'import sysconfig; print(sysconfig.get_path("include"), sysconfig.get_config_var("EXT_SUFFIX") or ".so", sep="\t")')
 
 SRC="$PY_DIR/src/benchmark/serializers/_kiln_asm_ext.c"
 OUT="$PY_DIR/src/benchmark/serializers/_kiln_asm_ext${EXT_SUFFIX}"

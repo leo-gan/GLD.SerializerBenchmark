@@ -28,9 +28,12 @@ import os
 import platform
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from .config_loader import infer_language_from_path, repo_root
 
 
 def _safe_run(cmd: list[str], **kwargs) -> str:
@@ -58,10 +61,12 @@ def _cpu_info() -> Dict[str, Any]:
                     break
     except OSError:
         pass
-    nproc = _safe_run(["nproc", "--all"])
-    if nproc:
-        info["cpu_count"] = int(nproc)
-        if not info.get("logical_cores"):
+    if info.get("logical_cores"):
+        info["cpu_count"] = info["logical_cores"]
+    else:
+        nproc = _safe_run(["nproc", "--all"])
+        if nproc:
+            info["cpu_count"] = int(nproc)
             info["logical_cores"] = int(nproc)
     if "model" not in info:
         model = _safe_run(["sysctl", "-n", "machdep.cpu.brand_string"])
@@ -97,43 +102,38 @@ def _memory_info() -> Dict[str, Any]:
     return info
 
 
+_RUNTIME_PROBES = (
+    ("node", ["node", "--version"], lambda s: s.lstrip("v")),
+    ("dotnet", ["dotnet", "--version"], lambda s: s),
+    ("rustc", ["rustc", "--version"], lambda s: s),
+    ("gcc", ["gcc", "--version"], lambda s: s.split("\n")[0]),
+    ("g++", ["g++", "--version"], lambda s: s.split("\n")[0]),
+    ("java", ["java", "-version"], lambda s: s.split("\n")[0]),
+    ("go", ["go", "version"], lambda s: s),
+    ("swift", ["swift", "--version"], lambda s: s.split("\n")[0]),
+)
+
+
 def _runtime_versions() -> Dict[str, str]:
-    versions: Dict[str, str] = {}
-    versions["python"] = platform.python_version()
-    node = _safe_run(["node", "--version"])
-    if node:
-        versions["node"] = node.lstrip("v")
-    dotnet = _safe_run(["dotnet", "--version"])
-    if dotnet:
-        versions["dotnet"] = dotnet
-    rustc = _safe_run(["rustc", "--version"])
-    if rustc:
-        versions["rustc"] = rustc
-    gcc = _safe_run(["gcc", "--version"])
-    if gcc:
-        versions["gcc"] = gcc.split("\n")[0]
-    gxx = _safe_run(["g++", "--version"])
-    if gxx:
-        versions["g++"] = gxx.split("\n")[0]
-    java = _safe_run(["java", "-version"])
-    # java -version writes to stderr; _safe_run may capture either stream
-    if java:
-        versions["java"] = java.split("\n")[0]
-    go = _safe_run(["go", "version"])
-    if go:
-        versions["go"] = go
-    swift = _safe_run(["swift", "--version"])
-    if swift:
-        versions["swift"] = swift.split("\n")[0]
+    versions: Dict[str, str] = {"python": platform.python_version()}
+    with ThreadPoolExecutor(max_workers=len(_RUNTIME_PROBES)) as pool:
+        futs = [(name, pool.submit(_safe_run, cmd), fmt) for name, cmd, fmt in _RUNTIME_PROBES]
+        for name, fut, fmt in futs:
+            raw = fut.result()
+            if raw:
+                versions[name] = fmt(raw)
     return versions
 
 
-def _git_info() -> Dict[str, str]:
+def _git_info() -> Dict[str, Any]:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_commit = pool.submit(_safe_run, ["git", "rev-parse", "--short", "HEAD"])
+        f_dirty = pool.submit(_safe_run, ["git", "status", "--porcelain"])
+        commit = f_commit.result()
+        dirty = f_dirty.result()
     info: Dict[str, Any] = {}
-    commit = _safe_run(["git", "rev-parse", "--short", "HEAD"])
     if commit:
         info["commit"] = commit
-    dirty = _safe_run(["git", "status", "--porcelain"])
     if dirty is not None:
         info["dirty"] = bool(dirty)
     return info
@@ -157,24 +157,10 @@ def _resolve_benchmark_ts(result_csv_path: Optional[str] = None) -> str:
 
 
 def _infer_language(result_csv_path: Optional[str]) -> str:
-    if not result_csv_path:
-        return (os.environ.get("BENCHMARK_LANGUAGE") or "").strip()
-    low = str(result_csv_path).replace("\\", "/").lower()
-    # Longer ids first so /logs/cpp/ is not mistaken for bare c.
-    for token in ("csharp", "python", "rust", "javascript", "kotlin", "fortran", "java", "php", "cpp", "swift", "zig", "mojo", "go"):
-        if f"/{token}/" in low:
-            return token
-    parts = [p for p in low.split("/") if p]
-    if "cpp" in parts or "c++" in parts or "cxx" in parts:
-        return "cpp"
-    if "kotlin" in parts:
-        return "kotlin"
-    if "java" in parts:
-        return "java"
-    if "swift" in parts:
-        return "swift"
-    if "c" in parts:
-        return "c"
+    if result_csv_path:
+        inferred = infer_language_from_path(result_csv_path)
+        if inferred:
+            return inferred
     return (os.environ.get("BENCHMARK_LANGUAGE") or "").strip()
 
 
@@ -256,18 +242,8 @@ def _public_cwd(cwd: Optional[str] = None) -> str:
     This keeps ``*.configs.json`` sidecars free of host home-directory paths.
     """
     cwd_path = Path(cwd or os.getcwd()).resolve()
-    try:
-        from .config_loader import repo_root
-
-        root = repo_root().resolve()
-    except Exception:
-        root = None
-        for p in [cwd_path, *cwd_path.parents]:
-            if (p / "config" / "benchmark_config.yaml").is_file():
-                root = p
-                break
-    if root is None:
-        # Outside monorepo: never emit a full home path; last component only.
+    root = repo_root().resolve()
+    if not (root / "config" / "benchmark_config.yaml").is_file():
         return cwd_path.name or "."
 
     repo_name = root.name
@@ -321,7 +297,7 @@ def _gather_environment() -> Dict[str, Any]:
         "version": platform.version(),
         "architecture": platform.machine(),
     }
-    gov = _cpu_governor()
+    gov = cpu.get("governor") or _cpu_governor()
     env: Dict[str, Any] = {
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "os": os_block,
@@ -452,78 +428,6 @@ def load_run_config(result_csv_path: str) -> Optional[Dict[str, Any]]:
             }
         return data
     return None
-
-
-def important_config_summary(doc: Optional[Dict[str, Any]]) -> List[str]:
-    """Human-readable lines for Results pages / plot provenance."""
-    if not doc:
-        return []
-    lines: List[str] = []
-    env = doc.get("environment") if isinstance(doc.get("environment"), dict) else doc
-    if not isinstance(env, dict):
-        env = {}
-    ts = doc.get("benchmark_ts") or env.get("benchmark_ts")
-    if ts:
-        lines.append(f"run={ts}")
-    lang = doc.get("language")
-    if lang:
-        lines.append(f"language={lang}")
-    os_b = env.get("os") if isinstance(env.get("os"), dict) else {}
-    cpu = env.get("cpu") if isinstance(env.get("cpu"), dict) else {}
-    mem = env.get("memory") if isinstance(env.get("memory"), dict) else {}
-    if os_b.get("system"):
-        rel = os_b.get("release") or ""
-        lines.append(f"os={os_b.get('system')} {rel}".strip())
-    if cpu.get("model"):
-        cores = cpu.get("logical_cores") or cpu.get("cpu_count") or ""
-        lines.append(f"cpu={cpu['model']}" + (f" ({cores} threads)" if cores else ""))
-    if mem.get("total_bytes"):
-        gib = float(mem["total_bytes"]) / (1024**3)
-        lines.append(f"ram={gib:.1f} GiB")
-    runtimes = env.get("runtimes") if isinstance(env.get("runtimes"), dict) else {}
-    if runtimes:
-        # Prefer the language runtime if known
-        prefer = []
-        lang_l = (lang or "").lower()
-        key_map = {
-            "python": "python",
-            "csharp": "dotnet",
-            "javascript": "node",
-            "rust": "rustc",
-            "go": "go",
-            "c": "gcc",
-            "cpp": "g++",
-            "java": "java",
-            "kotlin": "java",
-            "swift": "swift",
-        }
-        k = key_map.get(lang_l)
-        if k and runtimes.get(k):
-            prefer.append(f"{k}={runtimes[k]}")
-        for rk, rv in list(runtimes.items())[:4]:
-            if k and rk == k:
-                continue
-            prefer.append(f"{rk}={rv}")
-        if prefer:
-            lines.append("runtimes: " + ", ".join(prefer[:3]))
-    git = env.get("git") if isinstance(env.get("git"), dict) else {}
-    if git.get("commit"):
-        dirty = " dirty" if git.get("dirty") else ""
-        lines.append(f"git={git['commit']}{dirty}")
-    ds = doc.get("dataset") if isinstance(doc.get("dataset"), dict) else {}
-    if ds.get("seed"):
-        lines.append(f"seed={ds['seed']}")
-    if ds.get("mode"):
-        lines.append(f"mode={ds['mode']}")
-    if ds.get("warmup_repetitions") is not None:
-        lines.append(f"warmup_reps={ds['warmup_repetitions']}")
-    ser = doc.get("serializers") if isinstance(doc.get("serializers"), dict) else {}
-    if ser.get("count"):
-        lines.append(f"serializers={ser['count']}")
-    run = doc.get("run") if isinstance(doc.get("run"), dict) else {}
-    if run.get("metrics_profile"):
-        lines.append(f"metrics_profile={run['metrics_profile']}")
-    return lines
 
 
 # CLI entry point

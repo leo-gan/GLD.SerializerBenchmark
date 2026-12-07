@@ -10,19 +10,24 @@ source "$PROJECT_ROOT/scripts/lib/config.sh"
 bench_init_runner fortran json-fortran "$@"
 mkdir -p "$FORTRAN_DIR/build"
 
-if [[ ! -f "$PROJECT_ROOT/build/kiln-asm/libkiln_asm_bench.a" ]]; then
-  echo "[INFO] Building shared gld-kiln-asm benchmark library..."
-  "$PROJECT_ROOT/scripts/build-kiln-asm-bench.sh"
-fi
-
-echo "[INFO] Building Fortran benchmark (mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)..."
 export PATH="${HOME}/.local/bin:${PATH}"
 # shellcheck source=fpm-env.sh
 source "$SCRIPT_DIR/fpm-env.sh"
-(
-  cd "$FORTRAN_DIR"
-  fpm build --profile release
-)
+
+find_fortran_bin() {
+  find "$FORTRAN_DIR/build" -maxdepth 4 -type f -name serializer_benchmark_fortran -executable -print -quit 2>/dev/null || true
+}
+
+BIN="$(find_fortran_bin)"
+if [[ "${BENCHMARK_SKIP_BUILD:-0}" != "1" || -z "$BIN" ]]; then
+  bench_ensure_kiln_asm
+  echo "[INFO] Building Fortran benchmark (mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)..."
+  (
+    cd "$FORTRAN_DIR"
+    fpm build --profile release
+  )
+  BIN="$(find_fortran_bin)"
+fi
 
 CELLS="$(mktemp)"
 trap 'rm -f "$CELLS"' EXIT
@@ -53,10 +58,17 @@ for c in d["cells"]:
 ' > "$CELLS"
 
 echo "[INFO] Running serializer_benchmark_fortran"
-(
-  cd "$FORTRAN_DIR"
-  fpm run --profile release serializer_benchmark_fortran -- \
-    "$REPS" "$CELLS" "$LOG_DIR" "$BENCHMARK_TS" "$FILTER_SER" "$FILTER_DATA"
-)
+if [[ -n "$BIN" && -x "$BIN" ]]; then
+  (
+    cd "$FORTRAN_DIR"
+    "$BIN" "$REPS" "$CELLS" "$LOG_DIR" "$BENCHMARK_TS" "$FILTER_SER" "$FILTER_DATA"
+  )
+else
+  (
+    cd "$FORTRAN_DIR"
+    fpm run --profile release serializer_benchmark_fortran -- \
+      "$REPS" "$CELLS" "$LOG_DIR" "$BENCHMARK_TS" "$FILTER_SER" "$FILTER_DATA"
+  )
+fi
 
 bench_finish_runner Fortran

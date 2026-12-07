@@ -15,7 +15,8 @@ import {
   resizeCharts,
 } from './charts.js';
 import { paretoOptimalGroups } from './pareto.js';
-import { escapeHtml, fetchJsonMaybeGzip } from './page.js';
+import { downloadDataUrl, escapeHtml, fetchJsonMaybeGzip } from './page.js';
+import dimensionLabels from './public/data/dimension-labels.json' with { type: 'json' };
 import {
   exampleIsSingleRecord,
   exampleSummary,
@@ -215,8 +216,12 @@ let state = {
   sortKey: 'serializer',
   sortDirection: 'asc',
   allGroups: [],
-  /** @type {Record<string, object[]>} policy id → full group list for current language */
+  /** @type {Record<string, object[]>} policy id → lazily expanded group list for current language */
   groupsByPolicy: {},
+  /** @type {string[]} available policy ids for current language */
+  policyIds: [],
+  /** @type {((pid: string) => object[]) | null} */
+  policyLoader: null,
   /** @type {Record<string, object>} policy catalog from export or fallback */
   filterPolicies: { ...FILTER_POLICY_FALLBACK },
   filterPolicy: DEFAULT_FILTER_POLICY,
@@ -225,6 +230,8 @@ let state = {
   /** Registered suite serializers with no row in the published run. Not charted. */
   unmeasuredGroups: [],
   paretoSerializerNames: [],
+  /** @type {Map<string, object>} O(1) lookup for current filtered/unmeasured groups */
+  groupByKey: new Map(),
   serializerNames: [],
   detailSerializers: [],
   availableMetrics: [],
@@ -252,8 +259,6 @@ let state = {
   compareWriteOn: true,
   compareReadOn: true,
 
-  /** @type {Record<string, Record<string, object[]>>} lang → policy → groups */
-  crossLangGroupsByLangPolicy: {},
   crossLangGroupsByLang: {},
   xlTestData: '',
   xlMode: '',
@@ -273,6 +278,15 @@ let state = {
 
 let languageLoadToken = 0;
 let languageStatsPromise = null;
+/** @type {Map<string, { meta: object | null, statsObj: object, normalized: object }>} */
+const langDataCache = new Map();
+let suiteInitialized = false;
+let suiteInitPromise = null;
+let typeExamplesPromise = null;
+let historyLoaded = false;
+let historyPromise = null;
+let overviewDirty = false;
+let compareDirty = false;
 
 function languageLabel(langId) {
   if (langId === ALL_LANG) return 'ALL';
@@ -353,28 +367,54 @@ async function setLanguage(lang) {
 }
 
 function syncFixtureModeSelects() {
-  ['data-select'].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el && [...el.options].some((o) => o.value === state.currentTestData)) {
-      el.value = state.currentTestData;
-    }
-  });
-  ['mode-select', 'same-mode-select'].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el && [...el.options].some((o) => o.value === state.currentMode)) {
-      el.value = state.currentMode;
-    }
-  });
+  const el = document.getElementById('data-select');
+  if (el && [...el.options].some((o) => o.value === state.currentTestData)) {
+    el.value = state.currentTestData;
+  }
+}
+
+function ensureSuiteInitialized() {
+  if (suiteInitialized) return Promise.resolve();
+  if (!suiteInitPromise) {
+    suiteInitPromise = (async () => {
+      await Promise.all([loadSerializerSources(), loadLanguageData(state.currentLanguage)]);
+      suiteInitialized = true;
+      syncUrlFromState();
+    })().catch((err) => {
+      suiteInitPromise = null;
+      throw err;
+    });
+  }
+  return suiteInitPromise;
+}
+
+function ensureHistoryLoaded() {
+  if (historyLoaded) return Promise.resolve();
+  if (!historyPromise) {
+    historyPromise = (async () => {
+      await loadHistoryList();
+      await probeLogsAvailability();
+      historyLoaded = true;
+      updateHistoryUIForLanguage();
+    })().catch(() => {
+      historyPromise = null;
+    });
+  }
+  return historyPromise;
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
   initTheme();
   onThemeChange(() => {
-    if (state.filteredGroups.length) {
+    if (dashViewName === 'overview' && state.filteredGroups.length) {
       updateCharts(state.filteredGroups, state.paretoSerializerNames, state.displayMetric);
+    } else if (state.filteredGroups.length) {
+      overviewDirty = true;
     }
-    if (document.body.classList.contains('dash-view-compare') || document.querySelector('#compare-figures canvas')) {
+    if (dashViewName === 'compare' && state.filteredGroups.length) {
       renderCompareFigures();
+    } else if (state.filteredGroups.length) {
+      compareDirty = true;
     }
   });
   renderLanguageTabs();
@@ -384,13 +424,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupOrientationBanner();
   initCharts();
   applyUiFromState();
-  await loadSerializerSources();
-  await loadDimensionLabels();
-  await loadTypeExamples();
-  await loadHistoryList();
-  await probeLogsAvailability();
-  await loadLanguageData(state.currentLanguage);
-  syncUrlFromState();
+  applyDashView();
+  if (dashViewName === 'overview' || dashViewName === 'compare') {
+    await ensureSuiteInitialized();
+  }
 });
 
 /** Dismissible first-visit tip (visible by default; hidden after Got it). */
@@ -714,6 +751,7 @@ function applyDashView() {
   });
   document.getElementById('run-picker-toggle')?.setAttribute('aria-expanded', runOpen ? 'true' : 'false');
   if (runOpen) {
+    ensureHistoryLoaded();
     requestAnimationFrame(() => {
       document.getElementById('history-custom')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -724,9 +762,20 @@ function applyDashView() {
   } else if (entered) {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
+  if (view === 'overview' || view === 'compare') {
+    if (!suiteInitialized && document.readyState !== 'loading') {
+      ensureSuiteInitialized();
+    }
+  }
   if (view === 'overview') {
+    if (overviewDirty && state.allGroups.length) {
+      flushOverviewView();
+    }
     requestAnimationFrame(() => resizeCharts());
   } else if (view === 'compare') {
+    if (compareDirty && state.allGroups.length) {
+      flushCompareView();
+    }
     requestAnimationFrame(() => resizeCompareFigures());
   }
 }
@@ -810,8 +859,6 @@ function setupEventListeners() {
       syncDatasetSelect(resolved.sets);
     }
     const modeOptions = modeOptionsForSlice();
-    populateSelect('mode-select', modeOptions, modeDisplayLabel);
-    populateSelect('same-mode-select', modeOptions, modeDisplayLabel);
     if (!modeOptions.includes(state.currentMode)) state.currentMode = modeOptions[0] || '';
     syncFixtureModeSelects();
     saveSettings();
@@ -835,14 +882,19 @@ function setupEventListeners() {
     filterAndRefresh();
   });
 
-  const onModeChange = (e) => {
-    state.currentMode = e.target.value;
-    syncFixtureModeSelects();
-    saveSettings();
-    filterAndRefresh();
-  };
-  document.getElementById('mode-select')?.addEventListener('change', onModeChange);
-  document.getElementById('same-mode-select')?.addEventListener('change', onModeChange);
+  document.getElementById('filter-explain')?.addEventListener('toggle', (e) => {
+    if (e.target.open) ensureTypeExamplesLoaded();
+  });
+
+  document.getElementById('table-body')?.addEventListener('click', (e) => {
+    const btn = e.target.closest?.('button[data-expand-key]');
+    if (!btn) return;
+    const expandKey = btn.getAttribute('data-expand-key');
+    if (!expandKey) return;
+    if (expandedParents.has(expandKey)) expandedParents.delete(expandKey);
+    else expandedParents.add(expandKey);
+    renderTable();
+  });
 
   document.getElementById('btn-ops-sec')?.addEventListener('click', () => setViewMetric('ops'));
   document.getElementById('btn-time-ns')?.addEventListener('click', () => setViewMetric('time'));
@@ -879,10 +931,16 @@ function setupEventListeners() {
     if (url) downloadDataUrl(url, `ranking-${state.currentLanguage}.png`);
   });
 
+  let searchTimer = null;
   document.getElementById('table-search')?.addEventListener('input', (e) => {
-    state.searchQuery = e.target.value.toLowerCase().trim();
-    saveSettings();
-    renderTable();
+    const next = e.target.value.toLowerCase().trim();
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      state.searchQuery = next;
+      saveSettings();
+      renderTable();
+    }, 100);
   });
 
   const headers = [
@@ -1013,7 +1071,7 @@ function setupEventListeners() {
   document.getElementById('download-csv-btn')?.addEventListener('click', () => {
     const runId = document.getElementById('history-run-select').value;
     if (runId) {
-      triggerDownload(
+      downloadDataUrl(
         logsUrl(`${state.currentLanguage}/${runId}.csv`),
         `${state.currentLanguage}_${runId}.csv`
       );
@@ -1147,46 +1205,48 @@ async function loadLanguageData(lang, options = {}) {
     }
     return;
   }
-  const url = `data/${lang}_latest.json.gz`;
+  const cached = langDataCache.get(lang);
+  if (cached && cached.metaLoaded) {
+    const meta = cached.meta || {};
+    state.currentRunId = meta.run_id || '';
+    state.currentRunConfigs = meta.configs || {};
+    state.currentRunErrors = meta.errors || '';
+    state.currentRunCsv = meta.csv_data || '';
+    installNormalizedStats(cached.normalized, options);
+    updateRunMeta();
+    updateHistoryUIForLanguage();
+    return;
+  }
   try {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`Could not load stats for ${lang}`);
+    const [metaRes, statsRes] = await Promise.allSettled([
+      fetchJsonMaybeGzip(`data/${lang}_latest.json.gz`),
+      cached?.statsObj ? Promise.resolve(cached.statsObj) : loadStatsObjectForLanguage(lang, null),
+    ]);
+    if (token !== languageLoadToken) return;
 
-    let payload;
-    try {
-      payload = await response.clone().json();
-    } catch {
-      const ds = new DecompressionStream('gzip');
-      const text = await new Response(response.body.pipeThrough(ds)).text();
-      payload = JSON.parse(text);
+    const payload = metaRes.status === 'fulfilled' && metaRes.value ? metaRes.value : null;
+    let statsObj = statsRes.status === 'fulfilled' ? statsRes.value : null;
+    if ((!statsObj || (!statsObj.groups?.length && !statsObj.groups_by_policy)) && payload?.stats) {
+      statsObj = payload.stats;
     }
-    if (token !== languageLoadToken) return;
+    if (!statsObj || (!statsObj.groups?.length && !statsObj.groups_by_policy)) {
+      throw new Error(`Could not load stats for ${lang}`);
+    }
 
-    state.currentRunId = payload.run_id;
-    state.currentRunConfigs = payload.configs || {};
-    state.currentRunErrors = payload.errors || '';
-    state.currentRunCsv = payload.csv_data || '';
+    const normalized = cached?.normalized || normalizeStatsPayload(statsObj, lang);
+    langDataCache.set(lang, { meta: payload, metaLoaded: true, statsObj, normalized });
 
-    const statsObj = await loadStatsObjectForLanguage(lang, payload.stats);
-    if (token !== languageLoadToken) return;
-    processStatsData(statsObj, options);
+    state.currentRunId = payload?.run_id || '';
+    state.currentRunConfigs = payload?.configs || {};
+    state.currentRunErrors = payload?.errors || '';
+    state.currentRunCsv = payload?.csv_data || '';
+
+    installNormalizedStats(normalized, options);
     updateRunMeta();
     updateHistoryUIForLanguage();
   } catch (error) {
     console.error(error);
     if (token !== languageLoadToken) return;
-    // Last resort: stats-only file without gz package
-    try {
-      const statsObj = await loadStatsObjectForLanguage(lang, null);
-      if (statsObj.groups?.length || statsObj.groups_by_policy) {
-        processStatsData(statsObj, options);
-        updateRunMeta();
-        updateHistoryUIForLanguage();
-        return;
-      }
-    } catch (_) {
-      /* ignore */
-    }
     showNotification(`Error loading ${lang} stats. Please run sync script first.`, 'error');
     setKpiEmpty('No data');
   }
@@ -1502,24 +1562,20 @@ function hydrateMetricAliases(target) {
 }
 
 /**
- * Expand schema 2.2 identity+variants groups into flat per-policy rows.
- * Merges catalog label/description into each filter block (export omits them).
- * @param {object[]} slimGroups
- * @param {Record<string, object>} catalog
- * @returns {Record<string, object[]>}
+ * Prepare schema 2.2 slim groups for lazy per-policy expansion.
+ * Each policy is expanded on first demand instead of eagerly expanding all 4 policies.
  */
-function expandVariantGroups(slimGroups, catalog) {
-  /** @type {Record<string, object[]>} */
-  const byPolicy = {};
+function prepareSlimVariantGroups(slimGroups, catalog) {
+  const prepared = [];
+  const policySet = new Set();
   for (const g of slimGroups) {
-    const variants = g.variants;
+    const variants = g?.variants;
     if (!variants || typeof variants !== 'object') continue;
     const identity = {};
     for (const [k, v] of Object.entries(g)) {
       if (!GROUP_IDENTITY_KEYS.has(k) || k === 'variants') continue;
       identity[k] = v;
     }
-    // Always copy known identity fields even if null
     for (const k of [
       'serializer',
       'test_data',
@@ -1535,10 +1591,21 @@ function expandVariantGroups(slimGroups, catalog) {
     }
     if (g.StreamMode != null) identity.StreamMode = g.StreamMode;
     applyDimensionLabels(identity, dimensionLabels);
+    for (const pid of Object.keys(variants)) {
+      if (variants[pid] && typeof variants[pid] === 'object') policySet.add(pid);
+    }
+    prepared.push({ raw: g, identity });
+  }
 
-    for (const [pid, metrics] of Object.entries(variants)) {
+  /** @type {Record<string, object[]>} */
+  const cache = {};
+  const expandOnePolicy = (pid) => {
+    if (cache[pid]) return cache[pid];
+    const cat = catalog[pid] || FILTER_POLICY_FALLBACK[pid] || {};
+    const rows = [];
+    for (const { raw: g, identity } of prepared) {
+      const metrics = g.variants[pid];
       if (!metrics || typeof metrics !== 'object') continue;
-      const cat = catalog[pid] || FILTER_POLICY_FALLBACK[pid] || {};
       const filter = { ...(metrics.filter || {}) };
       if (filter.label == null && cat.label) filter.label = cat.label;
       if (filter.description == null && cat.description) filter.description = cat.description;
@@ -1590,11 +1657,12 @@ function expandVariantGroups(slimGroups, catalog) {
           ...childMetrics,
         });
       });
-      if (!byPolicy[pid]) byPolicy[pid] = [];
-      byPolicy[pid].push(row);
+      rows.push(row);
     }
-  }
-  return byPolicy;
+    cache[pid] = rows;
+    return rows;
+  };
+  return { policyIds: [...policySet], getPolicy: expandOnePolicy };
 }
 
 function groupsWithLanguage(list, languageHint, docLanguage) {
@@ -1607,11 +1675,8 @@ function groupsWithLanguage(list, languageHint, docLanguage) {
 }
 
 /**
- * Normalize a stats export (schema 2.0 / 2.1 / 2.2) into groupsByPolicy.
+ * Normalize a stats export (schema 2.0 / 2.1 / 2.2) into a lazy policy provider.
  * Bytes and stream peers are folded into one parent before the roster and charts.
- * @param {object} statsObj
- * @param {string} [languageHint] used when a group has no language of its own
- * @returns {{ groupsByPolicy: Record<string, object[]>, defaultPolicy: string, catalog: object }}
  */
 function normalizeStatsPayload(statsObj, languageHint = '') {
   const raw = statsObj || {};
@@ -1631,106 +1696,114 @@ function normalizeStatsPayload(statsObj, languageHint = '') {
   const mapGroups = (list) =>
     foldList(list).map((g) => ({
       ...g,
+      language: g.language || languageHint || raw.language || '',
       test_data: fixtureKey(g),
     }));
 
-  /** @type {Record<string, object[]>} */
-  let groupsByPolicy = {};
-
-  // Schema 2.2: identity once + variants
+  // Schema 2.2: identity once + variants (lazy per-policy expansion)
   const rawGroups = Array.isArray(raw.groups) ? raw.groups : [];
   const isSlimVariants =
     rawGroups.length > 0 &&
     rawGroups.some((g) => g && typeof g === 'object' && g.variants && typeof g.variants === 'object');
 
   if (isSlimVariants) {
-    groupsByPolicy = expandVariantGroups(foldList(rawGroups), catalog);
-  } else if (raw.groups_by_policy && typeof raw.groups_by_policy === 'object') {
-    // Schema 2.1
+    const { policyIds, getPolicy } = prepareSlimVariantGroups(foldList(rawGroups), catalog);
+    return { policyIds, getPolicy, defaultPolicy, catalog };
+  }
+
+  /** @type {Record<string, object[]>} */
+  const groupsByPolicy = {};
+  if (raw.groups_by_policy && typeof raw.groups_by_policy === 'object') {
     for (const [pid, list] of Object.entries(raw.groups_by_policy)) {
       groupsByPolicy[pid] = mapGroups(list);
     }
   }
-
-  // Schema 2.0 / fallback: flat groups = single policy
   if (!Object.keys(groupsByPolicy).length && rawGroups.length) {
     groupsByPolicy[defaultPolicy] = mapGroups(rawGroups);
-  } else if (rawGroups.length && !isSlimVariants && !groupsByPolicy[defaultPolicy]?.length) {
+  } else if (rawGroups.length && !groupsByPolicy[defaultPolicy]?.length) {
     groupsByPolicy[defaultPolicy] = mapGroups(rawGroups);
   }
-
-  return { groupsByPolicy, defaultPolicy, catalog };
+  return {
+    policyIds: Object.keys(groupsByPolicy),
+    getPolicy: (pid) => groupsByPolicy[pid] || [],
+    defaultPolicy,
+    catalog,
+  };
 }
 
-function stampLanguageOnGroups(lang) {
-  if (!lang || lang === ALL_LANG) return;
-  for (const list of Object.values(state.groupsByPolicy || {})) {
-    for (const group of list || []) {
-      if (group && !group.language) group.language = lang;
-    }
+function getOrLoadPolicyGroups(pid) {
+  if (state.groupsByPolicy[pid]) return state.groupsByPolicy[pid];
+  if (typeof state.policyLoader === 'function') {
+    const rows = state.policyLoader(pid) || [];
+    state.groupsByPolicy[pid] = rows;
+    return rows;
   }
+  return [];
+}
+
+function installNormalizedStats(normalized, options = {}) {
+  const { policyIds, getPolicy, defaultPolicy, catalog } = normalized;
+  state.groupsByPolicy = {};
+  state.policyIds = policyIds;
+  state.policyLoader = getPolicy;
+  state.defaultFilterPolicy = defaultPolicy;
+  state.filterPolicies = catalog;
+
+  if (!policyIds.includes(state.filterPolicy)) {
+    state.filterPolicy = policyIds.includes(defaultPolicy)
+      ? defaultPolicy
+      : policyIds[0] || DEFAULT_FILTER_POLICY;
+  }
+
+  applyFilterPolicyToAllGroups({
+    refreshSelectors: true,
+    preferPrimaryDataSet: !!options.preferPrimaryDataSet,
+  });
+  populateFilterPolicySelect();
+  syncLanguageSelects();
+  syncFixtureModeSelects();
+  discoverMetricKeys(state.allGroups);
+  filterAndRefresh();
 }
 
 function processStatsData(statsObj, options = {}) {
   const languageHint = state.currentLanguage && state.currentLanguage !== ALL_LANG
     ? state.currentLanguage
     : '';
-  const { groupsByPolicy, defaultPolicy, catalog } = normalizeStatsPayload(statsObj, languageHint);
-  state.groupsByPolicy = groupsByPolicy;
-  state.defaultFilterPolicy = defaultPolicy;
-  state.filterPolicies = catalog;
-  stampLanguageOnGroups(state.currentLanguage);
-
-  // Keep selection if still available; else fall back to export default
-  const available = Object.keys(groupsByPolicy);
-  if (!available.includes(state.filterPolicy)) {
-    state.filterPolicy = available.includes(defaultPolicy)
-      ? defaultPolicy
-      : available[0] || DEFAULT_FILTER_POLICY;
-  }
-
-  applyFilterPolicyToAllGroups({
-    refreshSelectors: true,
-    preferPrimaryDataSet: !!options.preferPrimaryDataSet,
-  });
-  populateFilterPolicySelect();
-  syncLanguageSelects();
-  syncFixtureModeSelects();
-  discoverMetricKeys(state.allGroups);
-  filterAndRefresh();
+  installNormalizedStats(normalizeStatsPayload(statsObj, languageHint), options);
 }
 
 function installAllLanguageGroups(options = {}) {
-  const byPolicy = {};
+  const policySet = new Set();
   for (const lang of LANGUAGE_CATALOG) {
-    const policies = state.crossLangGroupsByLangPolicy[lang.id] || {};
-    for (const [pid, list] of Object.entries(policies)) {
-      if (!byPolicy[pid]) byPolicy[pid] = [];
-      for (const group of list || []) {
-        byPolicy[pid].push({ ...group, language: group.language || lang.id });
+    const norm = langDataCache.get(lang.id)?.normalized;
+    for (const pid of norm?.policyIds || []) policySet.add(pid);
+  }
+  const available = [...policySet];
+  const loader = (pid) => {
+    const out = [];
+    for (const lang of LANGUAGE_CATALOG) {
+      const norm = langDataCache.get(lang.id)?.normalized;
+      if (!norm) continue;
+      for (const group of norm.getPolicy(pid) || []) {
+        out.push(group.language ? group : { ...group, language: lang.id });
       }
     }
-  }
-  state.groupsByPolicy = byPolicy;
+    return out;
+  };
   state.currentRunId = '';
   state.currentRunConfigs = {};
   state.currentRunErrors = '';
   state.currentRunCsv = '';
-  const available = Object.keys(byPolicy);
-  if (!available.includes(state.filterPolicy)) {
-    state.filterPolicy = available.includes(state.defaultFilterPolicy)
-      ? state.defaultFilterPolicy
-      : available[0] || DEFAULT_FILTER_POLICY;
-  }
-  applyFilterPolicyToAllGroups({
-    refreshSelectors: true,
-    preferPrimaryDataSet: !!options.preferPrimaryDataSet,
-  });
-  populateFilterPolicySelect();
-  syncLanguageSelects();
-  syncFixtureModeSelects();
-  discoverMetricKeys(state.allGroups);
-  filterAndRefresh();
+  installNormalizedStats(
+    {
+      policyIds: available,
+      getPolicy: loader,
+      defaultPolicy: state.defaultFilterPolicy || DEFAULT_FILTER_POLICY,
+      catalog: state.filterPolicies,
+    },
+    options,
+  );
   updateRunMeta();
   updateHistoryUIForLanguage();
 }
@@ -1738,11 +1811,10 @@ function installAllLanguageGroups(options = {}) {
 /** Bind state.allGroups from the active filter policy. */
 function applyFilterPolicyToAllGroups({ refreshSelectors = false, preferPrimaryDataSet = false } = {}) {
   const pid = state.filterPolicy;
-  const groups =
-    state.groupsByPolicy[pid] ||
-    state.groupsByPolicy[state.defaultFilterPolicy] ||
-    state.groupsByPolicy[DEFAULT_FILTER_POLICY] ||
-    [];
+  const fallbackPid = state.policyIds.includes(state.defaultFilterPolicy)
+    ? state.defaultFilterPolicy
+    : state.policyIds[0] || DEFAULT_FILTER_POLICY;
+  const groups = getOrLoadPolicyGroups(state.policyIds.includes(pid) ? pid : fallbackPid);
   state.allGroups = groups;
 
   if (refreshSelectors) {
@@ -1781,8 +1853,6 @@ function applyFilterPolicyToAllGroups({ refreshSelectors = false, preferPrimaryD
     }
     const modeOptions = modeOptionsForSlice();
 
-    populateSelect('mode-select', modeOptions, modeDisplayLabel);
-    populateSelect('same-mode-select', modeOptions, modeDisplayLabel);
     const wantMode = normalizeMode(state.currentMode) || state.currentMode;
     if (modeOptions.includes(wantMode)) {
       state.currentMode = wantMode;
@@ -1806,9 +1876,9 @@ function modeOptionsForSlice() {
 function populateFilterPolicySelect() {
   const sel = document.getElementById('filter-policy-select');
   if (!sel) return;
-  const available = FILTER_POLICY_ORDER.filter((id) => state.groupsByPolicy[id]?.length);
-  const extras = Object.keys(state.groupsByPolicy).filter((id) => !available.includes(id));
-  const ids = available.length ? [...available, ...extras] : Object.keys(state.groupsByPolicy);
+  const available = FILTER_POLICY_ORDER.filter((id) => state.policyIds.includes(id));
+  const extras = state.policyIds.filter((id) => !available.includes(id));
+  const ids = available.length ? [...available, ...extras] : [...state.policyIds];
 
   sel.innerHTML = '';
   if (!ids.length) {
@@ -1836,7 +1906,7 @@ function populateFilterPolicySelect() {
 
 function setFilterPolicy(policyId) {
   if (!policyId) return;
-  if (!(policyId in state.groupsByPolicy)) {
+  if (!state.policyIds.includes(policyId)) {
     showNotification(`Sample policy “${policyId}” not in this export.`, 'error');
     return;
   }
@@ -2011,38 +2081,28 @@ function discoverMetricKeys(groups) {
   }
 }
 
-function populateSelect(id, options, labelFn) {
-  const sel = document.getElementById(id);
-  if (!sel) return;
-  const prev = sel.value;
-  sel.innerHTML = '';
-  options.forEach((o) => {
-    const opt = document.createElement('option');
-    opt.value = o;
-    opt.textContent = typeof labelFn === 'function' ? labelFn(o) : o;
-    sel.appendChild(opt);
-  });
-  if (options.includes(prev)) sel.value = prev;
-}
-
-/**
- * Test Data select with grouped synthetic data-type labels.
- * @param {string[]} options
- * @param {{ selectId?: string, previous?: string }} [cfg]
- */
-let dimensionLabels = null;
 /** @type {{ seed?: number, n?: number, types?: Record<string, { note?: string, record?: unknown }> } | null} */
 let typeExamples = null;
 
-async function loadTypeExamples() {
-  try {
-    const response = await fetch('data/type-examples.json');
-    if (!response.ok) return;
-    typeExamples = await response.json();
-    updateTypeExample();
-  } catch (e) {
-    console.warn('Could not load data-type examples:', e);
+function ensureTypeExamplesLoaded() {
+  if (typeExamples) return Promise.resolve(typeExamples);
+  if (!typeExamplesPromise) {
+    typeExamplesPromise = fetch('data/type-examples.json')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) {
+          typeExamples = data;
+          updateTypeExample();
+        }
+        return typeExamples;
+      })
+      .catch((e) => {
+        console.warn('Could not load data-type examples:', e);
+        typeExamplesPromise = null;
+        return null;
+      });
   }
+  return typeExamplesPromise;
 }
 
 function updateTypeExample() {
@@ -2066,16 +2126,6 @@ function updateTypeExample() {
     singleRecord: exampleIsSingleRecord(state.currentTestData),
   });
   box.hidden = false;
-}
-
-async function loadDimensionLabels() {
-  try {
-    const response = await fetch('data/dimension-labels.json');
-    if (!response.ok) return;
-    dimensionLabels = await response.json();
-  } catch (e) {
-    console.warn('Could not load dimension labels:', e);
-  }
 }
 
 function populateStandardSelect() {
@@ -2583,11 +2633,33 @@ function namesWithMeasurements() {
   return state.serializerNames.filter((name) => measured.has(name));
 }
 
+function flushOverviewView() {
+  overviewDirty = false;
+  updateKPIs();
+  populateBaselineSelect();
+  renderTable();
+  updateCharts(state.filteredGroups, state.paretoSerializerNames, state.displayMetric);
+  updateSortIndicators();
+}
+
+function flushCompareView() {
+  compareDirty = false;
+  renderComparePicker();
+  renderMetricsChecklist();
+  renderCompareMatrix();
+  renderCompareFigures();
+}
+
 function filterAndRefresh() {
   state.filteredGroups = resolveFixtureGroups();
   state.unmeasuredGroups = overviewUnmeasuredGroups();
   stampChartFields(state.filteredGroups);
   stampChartFields(state.unmeasuredGroups);
+
+  const byKey = new Map();
+  for (const g of state.unmeasuredGroups) byKey.set(groupKey(g), g);
+  for (const g of state.filteredGroups) byKey.set(groupKey(g), g);
+  state.groupByKey = byKey;
 
   const measuredNames = [
     ...new Set(state.filteredGroups.map((g) => groupKey(g))),
@@ -2609,19 +2681,21 @@ function filterAndRefresh() {
   }
   ensureComparePicks();
 
-  updateKPIs();
   updateFilterPolicyMeta();
   updateDimensionExplain();
   updateStreamHonestyChip();
-  populateBaselineSelect();
-  renderComparePicker();
-  renderMetricsChecklist();
-  renderTable();
-  renderCompareMatrix();
-  renderCompareFigures();
-  updateCharts(state.filteredGroups, state.paretoSerializerNames, state.displayMetric);
-  updateSortIndicators();
   updateCompareStatusLine();
+
+  if (dashViewName === 'compare') {
+    overviewDirty = true;
+    flushCompareView();
+  } else if (dashViewName === 'overview' || !dashViewName) {
+    compareDirty = true;
+    flushOverviewView();
+  } else {
+    overviewDirty = true;
+    compareDirty = true;
+  }
   saveSettings();
 }
 
@@ -2860,12 +2934,6 @@ function normalizeMode(mode) {
   return m;
 }
 
-function modeDisplayLabel(norm) {
-  if (norm === 'bytes') return 'bytes / string';
-  if (norm === 'stream') return 'stream';
-  return norm || '—';
-}
-
 /** Canonical StreamMode on a group; empty/unknown → "". */
 function normalizeStreamMode(value) {
   let s = String(value || '')
@@ -2933,10 +3001,12 @@ function updateStreamHonestyChip() {
 }
 
 /**
- * Load multi-policy groups for one language (cross-lang compare).
- * @returns {Promise<Record<string, object[]>>} policy → groups
+ * Load normalized lazy policy provider for one language (cross-lang / ALL view).
+ * Reuses langDataCache entries already fetched by loadLanguageData.
  */
-async function fetchStatsGroupsByPolicy(langId) {
+async function fetchNormalizedLanguageStats(langId) {
+  const existing = langDataCache.get(langId);
+  if (existing?.normalized?.policyIds?.length) return existing.normalized;
   const urls = [
     `data/stats_${langId}_latest.json.gz`,
     `data/stats_${langId}_latest.json`,
@@ -2946,34 +3016,24 @@ async function fetchStatsGroupsByPolicy(langId) {
     try {
       const payload = await fetchJsonMaybeGzip(url);
       if (!payload) continue;
-      // standalone stats file vs language pack with embedded .stats
       const statsObj =
         payload.groups || payload.groups_by_policy || payload.default_filter_policy
           ? payload
           : payload.stats || payload;
-      const { groupsByPolicy, defaultPolicy, catalog } = normalizeStatsPayload(statsObj, langId);
-      if (!Object.keys(groupsByPolicy).length) continue;
-      const stamped = {};
-      for (const [pid, list] of Object.entries(groupsByPolicy)) {
-        stamped[pid] = list.map((g) => ({
-          ...g,
-          language: g.language || langId,
-          test_data: fixtureKey(g),
-        }));
-      }
-      if (!stamped[defaultPolicy] && Array.isArray(statsObj.groups) && !statsObj.groups[0]?.variants) {
-        stamped[defaultPolicy] = (statsObj.groups || []).map((g) => ({
-          ...g,
-          language: g.language || langId,
-          test_data: fixtureKey(g),
-        }));
-      }
-      return { groupsByPolicy: stamped, defaultPolicy, catalog };
+      const normalized = normalizeStatsPayload(statsObj, langId);
+      if (!normalized.policyIds.length) continue;
+      langDataCache.set(langId, {
+        meta: existing?.meta || null,
+        metaLoaded: existing?.metaLoaded || false,
+        statsObj,
+        normalized,
+      });
+      return normalized;
     } catch (e) {
       console.warn(`Cross-lang load failed for ${langId} via ${url}:`, e);
     }
   }
-  return { groupsByPolicy: {}, defaultPolicy: DEFAULT_FILTER_POLICY, catalog: null };
+  return { policyIds: [], getPolicy: () => [], defaultPolicy: DEFAULT_FILTER_POLICY, catalog: null };
 }
 
 async function ensureLanguageStatsLoaded() {
@@ -2982,19 +3042,16 @@ async function ensureLanguageStatsLoaded() {
     languageStatsPromise = (async () => {
       try {
         const entries = await Promise.all(
-          LANGUAGE_CATALOG.map(async (lang) => [lang.id, await fetchStatsGroupsByPolicy(lang.id)]),
+          LANGUAGE_CATALOG.map(async (lang) => [lang.id, await fetchNormalizedLanguageStats(lang.id)]),
         );
-        const byLang = {};
         let catalog = null;
         let defaultPolicy = state.defaultFilterPolicy || DEFAULT_FILTER_POLICY;
-        for (const [id, payload] of entries) {
-          byLang[id] = payload.groupsByPolicy || {};
-          if (!catalog && payload.catalog) {
-            catalog = payload.catalog;
-            defaultPolicy = payload.defaultPolicy || defaultPolicy;
+        for (const [, normalized] of entries) {
+          if (!catalog && normalized.catalog) {
+            catalog = normalized.catalog;
+            defaultPolicy = normalized.defaultPolicy || defaultPolicy;
           }
         }
-        state.crossLangGroupsByLangPolicy = byLang;
         state.defaultFilterPolicy = defaultPolicy;
         if (catalog) state.filterPolicies = { ...FILTER_POLICY_FALLBACK, ...catalog };
         state.crossLangLoaded = true;
@@ -3087,11 +3144,7 @@ function updateKPIs() {
 }
 
 function groupForSerializer(name) {
-  return (
-    state.filteredGroups.find((g) => groupKey(g) === name) ||
-    (state.unmeasuredGroups || []).find((g) => groupKey(g) === name) ||
-    null
-  );
+  return state.groupByKey.get(name) || null;
 }
 
 function populateBaselineSelect() {
@@ -3099,6 +3152,7 @@ function populateBaselineSelect() {
   if (!sels.length) return;
 
   const baselineNames = namesWithMeasurements();
+  const paretoSet = new Set(state.paretoSerializerNames);
   if (state.compareBaseline && baselineNames.includes(state.compareBaseline)) {
     // keep
   } else if (baselineNames.length) {
@@ -3107,18 +3161,19 @@ function populateBaselineSelect() {
   }
 
   sels.forEach((sel) => {
-    sel.innerHTML = '';
+    const frag = document.createDocumentFragment();
     baselineNames.forEach((name) => {
       const opt = document.createElement('option');
       opt.value = name;
       const g = groupForSerializer(name);
       const label = optionLabelForKey(name);
-      opt.textContent = label + (state.paretoSerializerNames.includes(name) ? ' ★' : '');
+      opt.textContent = label + (paretoSet.has(name) ? ' ★' : '');
       const full = g ? serializerLabelFromGroup(g) : name;
       const href = serializerSourceUrl(g?.language || state.currentLanguage, g?.serializer || name);
       opt.title = href ? `${full} · ${href}` : full;
-      sel.appendChild(opt);
+      frag.appendChild(opt);
     });
+    sel.replaceChildren(frag);
     if (state.compareBaseline && baselineNames.includes(state.compareBaseline)) {
       sel.value = state.compareBaseline;
     }
@@ -3417,10 +3472,13 @@ function renderTable() {
     return;
   }
 
+  const paretoSet = new Set(state.paretoSerializerNames);
+  const frag = document.createDocumentFragment();
   rows.forEach((r) => {
     const tr = document.createElement('tr');
-    const isBaseline = baselineGroup && groupKey(r) === state.compareBaseline;
-    const isOptimal = state.paretoSerializerNames.includes(groupKey(r));
+    const rk = groupKey(r);
+    const isBaseline = baselineGroup && rk === state.compareBaseline;
+    const isOptimal = paretoSet.has(rk);
     if (isBaseline) tr.classList.add('roster-baseline-row');
     if (isOptimal) tr.classList.add('roster-pareto-row');
 
@@ -3454,13 +3512,9 @@ function renderTable() {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tab-btn chart-tool-btn';
+      btn.dataset.expandKey = expandKey;
       btn.textContent = expandedParents.has(expandKey) ? 'Hide' : 'I/O';
       btn.title = 'Show the I/O levels under this average or raw-byte parent';
-      btn.addEventListener('click', () => {
-        if (expandedParents.has(expandKey)) expandedParents.delete(expandKey);
-        else expandedParents.add(expandKey);
-        renderTable();
-      });
       tdName.appendChild(document.createTextNode(' '));
       tdName.appendChild(btn);
     }
@@ -3496,11 +3550,12 @@ function renderTable() {
       tr.appendChild(td);
     });
 
-    tbody.appendChild(tr);
+    frag.appendChild(tr);
     if (children.length && expandedParents.has(expandKey)) {
-      children.forEach((child) => tbody.appendChild(renderChildRow(child, metricKeys, scales, baselineGroup)));
+      children.forEach((child) => frag.appendChild(renderChildRow(child, metricKeys, scales, baselineGroup)));
     }
   });
+  tbody.appendChild(frag);
   updateSortIndicators();
 }
 
@@ -3516,11 +3571,11 @@ function renderChildRow(child, metricKeys, scales, baselineGroup) {
   const tdHonesty = document.createElement('td');
   tdHonesty.className = 'str roster-col-honesty';
   tr.appendChild(tdHonesty);
+  const enriched = withOpsDerivedStats(child);
   metricKeys.forEach(({ key, higherIsBetter }) => {
     const td = document.createElement('td');
     if (key.startsWith('ops_')) td.classList.add('roster-col-ops');
     if (key.startsWith('total_')) td.classList.add('roster-col-latency');
-    const enriched = withOpsDerivedStats(child);
     const v = enriched[key];
     if (v === null || v === undefined) {
       td.textContent = '—';
@@ -4346,24 +4401,6 @@ function handleFileUpload(file) {
   reader.readAsText(file);
 }
 
-function triggerDownload(url, filename) {
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
-
-function downloadDataUrl(dataUrl, filename) {
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
-
 async function downloadFileWithFallback(url, fallbackUrl, filename) {
   try {
     let res = await fetch(url);
@@ -4371,7 +4408,7 @@ async function downloadFileWithFallback(url, fallbackUrl, filename) {
     if (!res.ok) throw new Error('Download failed');
     const blob = await res.blob();
     const obj = URL.createObjectURL(blob);
-    triggerDownload(obj, filename);
+    downloadDataUrl(obj, filename);
     URL.revokeObjectURL(obj);
   } catch (e) {
     showNotification('Download failed: ' + e.message, 'error');

@@ -6,7 +6,7 @@
  * New folders appear automatically after sync.
  */
 import './experiments.css';
-import { escapeHtml, fetchJsonMaybeGzip } from './page.js';
+import { escapeHtml, fetchJsonMaybeGzip, langLabel, unique } from './page.js';
 import { formatSig, formatRelativeCell, formatIntGrouped } from './format.js';
 import { loadSerializerSources, serializerNameHtml } from './serializer-sources.js';
 import {
@@ -23,7 +23,6 @@ import {
   isShapeSkip,
   librariesByDisplayTier,
   mixedLanguages,
-  peerRows,
   rowsToDelimited,
   toggleSeries,
   totalStdUs,
@@ -38,22 +37,6 @@ import {
 import { onThemeChange } from './theme.js';
 
 const CATALOG_URL = 'data/experiments/index.json';
-const LANG_LABELS = {
-  csharp: 'C#',
-  rust: 'Rust',
-  go: 'Go',
-  python: 'Python',
-  javascript: 'JavaScript',
-  c: 'C',
-  java: 'Java',
-  kotlin: 'Kotlin',
-  mojo: 'Mojo',
-  php: 'PHP',
-  cpp: 'C++',
-  swift: 'Swift',
-  zig: 'Zig',
-  fortran: 'Fortran',
-};
 const KIND_LABELS = {
   document: 'one order',
   message: 'flat record',
@@ -62,10 +45,6 @@ const KIND_LABELS = {
   strings: 'list of words',
 };
 const LATENCY_SCALE = { latency: { unit: 'µs', divisor: 1e3, header: 'µs' } };
-
-function langLabel(id) {
-  return LANG_LABELS[id] || id;
-}
 
 function kindLabel(value) {
   if (Array.isArray(value)) return value.map(kindLabel).join(', ');
@@ -105,20 +84,6 @@ function setHash(id, lang = '') {
   const next = formatExperimentsHash({ id: id || '', lang: lang || '' });
   if (window.location.hash !== next) window.location.hash = next;
   else render();
-}
-
-function unique(rows, key) {
-  const seen = [];
-  const have = new Set();
-  for (const row of rows) {
-    const v = row?.[key];
-    if (v == null || v === '') continue;
-    const s = String(v);
-    if (have.has(s)) continue;
-    have.add(s);
-    seen.push(v);
-  }
-  return seen;
 }
 
 function rowsFor(langBlock, filters) {
@@ -373,13 +338,6 @@ function chips(names, cls) {
   return names.map((n) => `<span class="exp-chip ${cls}">${escapeHtml(n)}</span>`).join('');
 }
 
-function bestAmong(row, rows, key) {
-  const nums = competingRows(peerRows(row, rows))
-    .map((r) => Number(r[key]))
-    .filter(Number.isFinite);
-  return nums.length ? Math.min(...nums) : null;
-}
-
 function renderTopGroup(group, rows) {
   if (!group && !rows.length) return '';
   // Chips follow the table's Vs fastest column. Stored top_group.close is often [].
@@ -441,16 +399,57 @@ function renderTable(rows) {
   const showIo = unique(rows, 'io').length > 1;
   const showGzip = rows.some((r) => r.size_gzip_bytes != null);
   const showZstd = rows.some((r) => r.size_zstd_bytes != null);
+  const langOrder = new Map(unique(rows, 'language').map((l, i) => [String(l), i]));
   const sorted = [...rows].sort((a, b) => {
     if (showLang && a.language !== b.language) {
-      const langs = unique(rows, 'language').map(String);
-      return langs.indexOf(String(a.language || '')) - langs.indexOf(String(b.language || ''));
+      const ia = langOrder.has(String(a.language || '')) ? langOrder.get(String(a.language || '')) : -1;
+      const ib = langOrder.has(String(b.language || '')) ? langOrder.get(String(b.language || '')) : -1;
+      return ia - ib;
     }
     const ac = isShapeSkip(a) ? 1 : 0;
     const bc = isShapeSkip(b) ? 1 : 0;
     if (ac !== bc) return ac - bc;
     return (Number(a.total_median_ns) || 1e18) - (Number(b.total_median_ns) || 1e18);
   });
+
+  const minKeyIn = (pool, key) => {
+    let best = Infinity;
+    for (const r of pool) {
+      const n = Number(r[key]);
+      if (Number.isFinite(n) && n < best) best = n;
+    }
+    return best < Infinity ? best : null;
+  };
+  const allCompeting = competingRows(sorted);
+  const byPeerLang = new Map();
+  for (const r of sorted) {
+    const lk = r.language == null || r.language === '' ? '' : String(r.language);
+    let list = byPeerLang.get(lk);
+    if (!list) {
+      list = [];
+      byPeerLang.set(lk, list);
+    }
+    list.push(r);
+  }
+  const bestByLang = new Map();
+  for (const [lk, list] of byPeerLang) {
+    const pool = competingRows(list);
+    bestByLang.set(lk, {
+      write: minKeyIn(pool, 'write_median_ns'),
+      read: minKeyIn(pool, 'read_median_ns'),
+      total: minKeyIn(pool, 'total_median_ns'),
+      size: minKeyIn(pool, 'size_bytes'),
+      gzip: minKeyIn(pool, 'size_gzip_bytes'),
+      zstd: minKeyIn(pool, 'size_zstd_bytes'),
+    });
+  }
+  const globalSizeBest = showLang
+    ? {
+        size: minKeyIn(allCompeting, 'size_bytes'),
+        gzip: minKeyIn(allCompeting, 'size_gzip_bytes'),
+        zstd: minKeyIn(allCompeting, 'size_zstd_bytes'),
+      }
+    : null;
 
   const head = `
     <tr>
@@ -477,17 +476,14 @@ function renderTable(rows) {
         row.runs != null
           ? `${formatIntGrouped(row.runs)}${row.runs_raw ? ` of ${formatIntGrouped(row.runs_raw)}` : ''}`
           : '—';
-      const bestWrite = bestAmong(row, sorted, 'write_median_ns');
-      const bestRead = bestAmong(row, sorted, 'read_median_ns');
-      const bestTotal = bestAmong(row, sorted, 'total_median_ns');
-      const sizePool = showLang ? competingRows(sorted) : competingRows(peerRows(row, sorted));
-      const minSize = (key) => {
-        const nums = sizePool.map((r) => Number(r[key])).filter(Number.isFinite);
-        return nums.length ? Math.min(...nums) : null;
-      };
-      const bestSize = minSize('size_bytes');
-      const bestGzip = minSize('size_gzip_bytes');
-      const bestZstd = minSize('size_zstd_bytes');
+      const lk = row.language == null || row.language === '' ? '' : String(row.language);
+      const bests = bestByLang.get(lk) || {};
+      const bestWrite = bests.write ?? null;
+      const bestRead = bests.read ?? null;
+      const bestTotal = bests.total ?? null;
+      const bestSize = (globalSizeBest ? globalSizeBest.size : bests.size) ?? null;
+      const bestGzip = (globalSizeBest ? globalSizeBest.gzip : bests.gzip) ?? null;
+      const bestZstd = (globalSizeBest ? globalSizeBest.zstd : bests.zstd) ?? null;
       return `
         <tr class="${compareClass(row, sorted)}">
           ${showLang ? `<td class="str">${escapeHtml(langLabel(row.language))}</td>` : ''}
@@ -547,20 +543,36 @@ function setExpStatus(root, msg) {
   if (el) el.textContent = msg || '';
 }
 
-function bindGraphControls(root) {
+function bindGraphControls(root, onUpdate) {
   root.querySelector('#exp-show')?.addEventListener('change', (e) => {
     graphUi.show = e.target.value;
-    render();
+    onUpdate();
   });
   const toggle = (which) => () => {
     const next = toggleSeries(graphUi.writeOn, graphUi.readOn, which);
     if (next.writeOn === graphUi.writeOn && next.readOn === graphUi.readOn) return;
     graphUi.writeOn = next.writeOn;
     graphUi.readOn = next.readOn;
-    render();
+    onUpdate();
   };
   root.querySelector('#exp-toggle-write')?.addEventListener('click', toggle('write'));
   root.querySelector('#exp-toggle-read')?.addEventListener('click', toggle('read'));
+}
+
+function wirePngButtons(root, ctx) {
+  const stem = (extra) => exportStem({ id: ctx.id, lang: ctx.lang, io: ctx.io, extra });
+  const pngClick = (which) => () => {
+    const url = figuresToPng(which);
+    if (!url) {
+      setExpStatus(root, 'Download failed');
+      return;
+    }
+    downloadDataUrl(url, `${stem(which)}.png`);
+    setExpStatus(root, '');
+  };
+  ['latency', 'split', 'size', 'compress', 'curve'].forEach((which) => {
+    root.querySelector(`#exp-png-${which}`)?.addEventListener('click', pngClick(which));
+  });
 }
 
 function wireExportControls(root, ctx) {
@@ -578,18 +590,7 @@ function wireExportControls(root, ctx) {
       .then(() => setExpStatus(root, 'Table copied'))
       .catch(() => setExpStatus(root, 'Clipboard unavailable'));
   });
-  const pngClick = (which) => () => {
-    const url = figuresToPng(which);
-    if (!url) {
-      setExpStatus(root, 'Download failed');
-      return;
-    }
-    downloadDataUrl(url, `${stem(which)}.png`);
-    setExpStatus(root, '');
-  };
-  ['latency', 'relative', 'split', 'size', 'compress', 'curve', 'vsn', 'ranks'].forEach((which) => {
-    root.querySelector(`#exp-png-${which}`)?.addEventListener('click', pngClick(which));
-  });
+  wirePngButtons(root, ctx);
 }
 
 function renderList(root) {
@@ -749,22 +750,27 @@ async function renderDetail(root, id, locLang = '') {
       root.querySelector('.exp-numbers')?.setAttribute('open', '');
       setExpStatus(root, 'Graphs need Chart.js (CDN). The table below has the same numbers.');
     }
-    mountExperimentFigures(root.querySelector('#exp-figures'), {
-      id,
-      meta,
-      rows: filtered,
-      allRows: allRows,
-      lang: ui.lang,
-      io: filters.io || ui.io,
-      kind: filters.kind || ui.kind,
-      n: filters.n || ui.n,
-      crossLang,
-      show: graphUi.show,
-      writeOn: graphUi.writeOn,
-      readOn: graphUi.readOn,
-    });
+    const remountFigures = () => {
+      destroyExperimentFigures();
+      mountExperimentFigures(root.querySelector('#exp-figures'), {
+        id,
+        meta,
+        rows: filtered,
+        allRows: allRows,
+        lang: ui.lang,
+        io: filters.io || ui.io,
+        kind: filters.kind || ui.kind,
+        n: filters.n || ui.n,
+        crossLang,
+        show: graphUi.show,
+        writeOn: graphUi.writeOn,
+        readOn: graphUi.readOn,
+      });
+      wirePngButtons(root, exportCtx);
+      bindGraphControls(root, remountFigures);
+    };
+    remountFigures();
     wireExportControls(root, exportCtx);
-    bindGraphControls(root);
   }
   bindExperimentSwitcher(root);
   root.querySelectorAll('[data-exp-lang]').forEach((btn) => {
@@ -796,9 +802,8 @@ async function render() {
   if (!root) return;
   const loc = parseHash();
   setExperimentsView(loc.view !== 'suite');
-  await loadCatalog();
   if (loc.view === 'suite') return;
-  await loadSerializerSources();
+  await Promise.all([loadCatalog(), loadSerializerSources()]);
   if (catalogError) {
     replaceExperimentsHtml(
       root,

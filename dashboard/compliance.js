@@ -6,7 +6,7 @@
  * Case rows are the failures the page can open.
  */
 import './compliance.css';
-import { escapeHtml, fetchJsonMaybeGzip } from './page.js';
+import { LANG_LABELS, escapeHtml, fetchJsonMaybeGzip, langLabel as sharedLangLabel, unique } from './page.js';
 import { serializerDisplayName, serializerSelectLabel } from './format.js';
 import {
   loadSerializerSources,
@@ -31,33 +31,34 @@ import {
   rowIsUnscored,
   standardMenuOptions,
 } from './compliance-groups.js';
+import { registeredEntries } from './compliance-classify.js';
 import { formatComplianceHash, parseComplianceHash } from './dash-hash.js';
-import { CATALOG } from './compliance-catalog.js';
 
 const DATA_URL = 'data/compliance.json.gz';
 const DATA_URL_PLAIN = 'data/compliance.json';
 const ALL_LANG = 'all';
-const LANG_LABELS = {
-  csharp: 'C#',
-  rust: 'Rust',
-  go: 'Go',
-  python: 'Python',
-  javascript: 'JavaScript',
-  c: 'C',
-  java: 'Java',
-  kotlin: 'Kotlin',
-  mojo: 'Mojo',
-  php: 'PHP',
-  cpp: 'C++',
-  swift: 'Swift',
-  zig: 'Zig',
-  fortran: 'Fortran',
-};
+const REGISTERED = registeredEntries();
 
 let payload = null;
 let loadError = null;
+let normalizedMatrix = [];
+/** @type {Map<string, object[]>} */
+let matrixByLang = new Map();
+/** @type {Map<string, object[]>} key = `${lang}\0${ser}\0${std}` */
+let matrixByCell = new Map();
+/** @type {Map<string, string>} key = `${lang}\0${ser}` */
+let versionByRowKey = new Map();
+/** @type {Map<string, string>} */
+let versionBySer = new Map();
+/** @type {Map<string, string>} */
+let specUrlByStd = new Map();
 let failureRows = null;
 let failurePromise = null;
+/** @type {Map<string, object[]>} key = `${lang}\0${ser}\0${std}` */
+let failuresByCell = new Map();
+/** @type {Map<string, object[]>} key = `${ser}\0${std}` */
+let failuresBySerStd = new Map();
+let rootBound = false;
 /** language → { serializer name → version from latest bench stats } */
 let benchVersions = null;
 let ui = {
@@ -68,8 +69,7 @@ let ui = {
 };
 
 function langLabel(id) {
-  if (id === ALL_LANG) return 'All';
-  return LANG_LABELS[id] || id;
+  return sharedLangLabel(id, 'All');
 }
 
 function isMultiLang() {
@@ -107,8 +107,8 @@ function groupingArgs(lang = ui.lang) {
   return {
     language: !lang || lang === ALL_LANG ? '' : lang,
     benchVersions: benchVersions || {},
-    matrix: Array.isArray(payload?.matrix) ? payload.matrix : [],
-    registered: CATALOG,
+    matrix: normalizedMatrix,
+    registered: REGISTERED,
   };
 }
 
@@ -199,6 +199,86 @@ async function loadBenchVersions() {
   return benchVersions;
 }
 
+function recordRowMeta(row, fallbackLang) {
+  if (!row || typeof row !== 'object') return;
+  const lang = String(row.language || fallbackLang || 'python');
+  const ser = serializerOf(row);
+  const ver = row.serializer_version == null ? '' : String(row.serializer_version).trim();
+  if (ver && ver !== 'unknown' && ver !== '—' && ser) {
+    const rk = `${lang}\0${ser}`;
+    if (!versionByRowKey.has(rk)) versionByRowKey.set(rk, ver);
+    if (!versionBySer.has(ser)) versionBySer.set(ser, ver);
+  }
+  const std = row.standard == null ? '' : String(row.standard);
+  if (std && !specUrlByStd.has(std)) {
+    if (String(row.standard_url || '').startsWith('http')) {
+      specUrlByStd.set(std, String(row.standard_url));
+    } else if (String(row.section_url || '').startsWith('http')) {
+      const docUrl = documentUrl(row.section_url);
+      if (docUrl) specUrlByStd.set(std, docUrl);
+    }
+  }
+}
+
+function indexMatrixPayload(doc) {
+  const fallback = doc?.language || '';
+  normalizedMatrix = (Array.isArray(doc?.matrix) ? doc.matrix : []).map((cell) =>
+    normalizeMatrixCell(cell, fallback),
+  );
+  matrixByLang = new Map();
+  matrixByCell = new Map();
+  versionByRowKey = new Map();
+  versionBySer = new Map();
+  specUrlByStd = new Map();
+  for (const cell of normalizedMatrix) {
+    const lang = String(cell.language || fallback || 'python');
+    let langList = matrixByLang.get(lang);
+    if (!langList) {
+      langList = [];
+      matrixByLang.set(lang, langList);
+    }
+    langList.push(cell);
+    const ck = `${lang}\0${serializerOf(cell)}\0${String(cell.standard || '')}`;
+    let cellList = matrixByCell.get(ck);
+    if (!cellList) {
+      cellList = [];
+      matrixByCell.set(ck, cellList);
+    }
+    cellList.push(cell);
+    recordRowMeta(cell, fallback);
+  }
+  if (Array.isArray(doc?.results)) {
+    failureRows = indexFailureRows(hydrateFailureRows(doc.results), fallback);
+  }
+}
+
+function indexFailureRows(rows, fallback = payload?.language || '') {
+  const normalized = rows.map((row) => normalizeMatrixCell(row, fallback));
+  failuresByCell = new Map();
+  failuresBySerStd = new Map();
+  for (const row of normalized) {
+    const lang = String(row.language || fallback || 'python');
+    const ser = serializerOf(row);
+    const std = String(row.standard || '');
+    const ck = `${lang}\0${ser}\0${std}`;
+    let list = failuresByCell.get(ck);
+    if (!list) {
+      list = [];
+      failuresByCell.set(ck, list);
+    }
+    list.push(row);
+    const sk = `${ser}\0${std}`;
+    let slist = failuresBySerStd.get(sk);
+    if (!slist) {
+      slist = [];
+      failuresBySerStd.set(sk, slist);
+    }
+    slist.push(row);
+    recordRowMeta(row, fallback);
+  }
+  return normalized;
+}
+
 async function loadPayload() {
   if (payload || loadError) return;
   try {
@@ -207,6 +287,7 @@ async function loadPayload() {
     } catch (err) {
       payload = await fetchJsonMaybeGzip(DATA_URL_PLAIN);
     }
+    indexMatrixPayload(payload);
   } catch (err) {
     loadError = err;
   }
@@ -245,7 +326,7 @@ function hydrateFailureRows(rows) {
 function loadFailures() {
   if (failureRows) return Promise.resolve(failureRows);
   if (Array.isArray(payload?.results)) {
-    failureRows = hydrateFailureRows(payload.results);
+    failureRows = indexFailureRows(hydrateFailureRows(payload.results));
     return Promise.resolve(failureRows);
   }
   if (!failurePromise) {
@@ -253,7 +334,7 @@ function loadFailures() {
       .then((doc) => {
         const rows = Array.isArray(doc) ? doc : doc?.results;
         if (!Array.isArray(rows)) throw new Error('failure payload is empty');
-        failureRows = hydrateFailureRows(rows);
+        failureRows = indexFailureRows(hydrateFailureRows(rows));
         return failureRows;
       })
       .catch((err) => {
@@ -262,20 +343,6 @@ function loadFailures() {
       });
   }
   return failurePromise;
-}
-
-function unique(rows, keyFn) {
-  const seen = [];
-  const have = new Set();
-  for (const row of rows) {
-    const v = typeof keyFn === 'function' ? keyFn(row) : row?.[keyFn];
-    if (v == null || v === '') continue;
-    const s = String(v);
-    if (have.has(s)) continue;
-    have.add(s);
-    seen.push(s);
-  }
-  return seen;
 }
 
 function rateClass(rate) {
@@ -309,19 +376,30 @@ function noSpecEntries(lang) {
   return computeNoSpecEntries(groupingArgs(lang));
 }
 
-function rowsForLang() {
-  const source = failureRows || (Array.isArray(payload?.results) ? payload.results : []);
-  const rows = source.map((row) => normalizeMatrixCell(row, payload?.language || ''));
-  if (!ui.lang || ui.lang === ALL_LANG) return rows;
-  return rows.filter((row) => String(row.language || payload.language || 'python') === ui.lang);
+function matrixForLang() {
+  if (!ui.lang || ui.lang === ALL_LANG) return normalizedMatrix;
+  return matrixByLang.get(ui.lang) || [];
 }
 
-function matrixForLang() {
-  const matrix = (Array.isArray(payload?.matrix) ? payload.matrix : []).map((cell) =>
-    normalizeMatrixCell(cell, payload?.language || ''),
+function cellFailureRows(serializer, standard) {
+  const parsed = parseRowIdentity(serializer);
+  const ser = parsed.serializer || serializer;
+  const lang = parsed.language || (ui.lang && ui.lang !== ALL_LANG ? ui.lang : '');
+  const list = lang
+    ? failuresByCell.get(`${lang}\0${ser}\0${standard}`) || []
+    : failuresBySerStd.get(`${ser}\0${standard}`) || [];
+  if (!ui.format) return list;
+  return list.filter((row) => String(row.format) === ui.format);
+}
+
+function cellMatrixRows(serializer, standard) {
+  const parsed = parseRowIdentity(serializer);
+  const ser = parsed.serializer || serializer;
+  const lang = parsed.language || (ui.lang && ui.lang !== ALL_LANG ? ui.lang : '');
+  if (lang) return matrixByCell.get(`${lang}\0${ser}\0${standard}`) || [];
+  return matrixForLang().filter(
+    (cell) => matchesRow(cell, serializer) && String(cell.standard) === standard,
   );
-  if (!ui.lang || ui.lang === ALL_LANG) return matrix;
-  return matrix.filter((cell) => String(cell.language || payload.language || 'python') === ui.lang);
 }
 
 function selectHtml(id, label, values, current, labelFn) {
@@ -397,20 +475,16 @@ function documentUrl(url) {
   return hash === -1 ? raw : raw.slice(0, hash);
 }
 
-function columnSpecUrl(column, rows) {
+function columnSpecUrl(column) {
   if (column.standard_url && String(column.standard_url).startsWith('http')) {
     return String(column.standard_url);
   }
-  const forCol = rows.filter((row) => String(row.standard) === column.key);
-  const suiteUrl = forCol.find((row) => String(row.standard_url || '').startsWith('http'));
-  if (suiteUrl) return String(suiteUrl.standard_url);
-  const sectionUrl = forCol.find((row) => String(row.section_url || '').startsWith('http'));
-  return documentUrl(sectionUrl?.section_url);
+  return specUrlByStd.get(String(column.key)) || '';
 }
 
-function columnTitleHtml(column, rows) {
+function columnTitleHtml(column) {
   const label = escapeHtml(column.standard);
-  const href = columnSpecUrl(column, rows);
+  const href = columnSpecUrl(column);
   if (!href) return label;
   return `<a class="cmp-col-spec" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="Open the published standard">${label}</a>`;
 }
@@ -474,8 +548,7 @@ function renderHeatmap(matrix) {
   if (!rows.length) {
     return '<p class="section-help">No results for this standard.</p><div id="cmp-fail-panel" class="cmp-fail-panel" hidden></div>';
   }
-  const caseRows = rowsForLang();
-  const head = columns.map((c) => `<th>${columnTitleHtml(c, caseRows)}</th>`).join('');
+  const head = columns.map((c) => `<th>${columnTitleHtml(c)}</th>`).join('');
   const multiLang = isMultiLang();
   const body = rows
     .map((row) => {
@@ -520,21 +593,11 @@ function renderHeatmap(matrix) {
 let openToken = 0;
 
 function paintCellPanel(serializer, standard) {
-  const rows = rowsForLang().filter(
-    (row) =>
-      matchesRow(row, serializer) &&
-      String(row.standard) === standard &&
-      (!ui.format || String(row.format) === ui.format),
-  );
+  const rows = cellFailureRows(serializer, standard);
   const fails = rows.filter((row) => row.outcome === 'fail' || row.outcome === 'error');
   const panel = document.getElementById('cmp-fail-panel');
   if (!panel) return;
-  const sample =
-    rows[0] ||
-    matrixForLang().find(
-      (cell) => matchesRow(cell, serializer) && String(cell.standard) === standard,
-    ) ||
-    {};
+  const sample = rows[0] || cellMatrixRows(serializer, standard)[0] || {};
   const heading = `${serializerLabel(sample) || serializer} × ${standard}`;
   if (!fails.length) {
     const quiet = quietCases(serializer, standard);
@@ -613,9 +676,7 @@ function kpisFromMatrix(cells) {
 /** Cases that passed or were skipped. Their text is not in the payload. */
 function quietCases(serializer, standard) {
   let n = 0;
-  for (const cell of matrixForLang()) {
-    if (!matchesRow(cell, serializer)) continue;
-    if (String(cell.standard) !== standard) continue;
+  for (const cell of cellMatrixRows(serializer, standard)) {
     if (ui.format && String(cell.format) !== ui.format) continue;
     n += (Number(cell.passed) || 0) + (Number(cell.skipped) || 0);
   }
@@ -637,7 +698,44 @@ function renderLangTabs(tabIds) {
     </div>`;
 }
 
+function bindComplianceRoot(root) {
+  if (rootBound || !root) return;
+  rootBound = true;
+  root.addEventListener('click', (e) => {
+    const langBtn = e.target.closest?.('[data-cmp-lang]');
+    if (langBtn && root.contains(langBtn)) {
+      ui.lang = langBtn.getAttribute('data-cmp-lang') || '';
+      ui.serializer = '';
+      ui.panel = null;
+      setHashFromUi();
+      return;
+    }
+    const cellBtn = e.target.closest?.('.cmp-cell-btn');
+    if (cellBtn && root.contains(cellBtn)) {
+      openCellPanel(
+        cellBtn.getAttribute('data-cmp-ser') || '',
+        cellBtn.getAttribute('data-cmp-std') || '',
+      );
+    }
+  });
+  root.addEventListener('change', (e) => {
+    const id = e.target?.id;
+    if (id === 'cmp-filter-standard') {
+      const next = e.target.value;
+      if (next === EMPTY_STANDARDS_SEP_ID) return;
+      ui.format = next;
+      ui.serializer = '';
+      ui.panel = null;
+      setHashFromUi();
+    } else if (id === 'cmp-filter-serializer') {
+      ui.serializer = e.target.value;
+      setHashFromUi();
+    }
+  });
+}
+
 function renderMain(root) {
+  bindComplianceRoot(root);
   const langIds = languageIds();
   const tabIds = langIds.length ? [...langIds, ALL_LANG] : [ALL_LANG];
   if (!ui.lang || !tabIds.includes(ui.lang)) ui.lang = langIds[0] || ALL_LANG;
@@ -645,13 +743,13 @@ function renderMain(root) {
   const noSpec = ui.format === NO_SPEC;
   const allStandards = !ui.format;
   const matrix = matrixForLang();
-  const langRows = rowsForLang();
   const kpis = noSpec ? { passed: 0, failed: 0, skipped: 0, errors: 0, total: 0 } : kpisFromMatrix(matrix);
   const judged = kpis.passed + kpis.failed;
   const rate = judged ? kpis.passed / judged : null;
   const group = groupingArgs();
   const roster = rosterEntries(group);
   const noSpecList = noSpecEntries(ui.lang);
+  const noSpecByKey = new Map(noSpecList.map((e) => [e.key, e]));
   const formats = standardMenuOptions(group);
   const serializers = noSpec
     ? noSpecList.map((e) => e.key)
@@ -695,23 +793,16 @@ function renderMain(root) {
         const language = qualified.language;
         const ser = qualified.serializer || name;
         if (noSpec) {
-          const hit = noSpecList.find((e) => e.serializer === ser && (!language || e.language === language));
+          const hit = noSpecByKey.get(name) || noSpecList.find((e) => e.serializer === ser && (!language || e.language === language));
           return hit ? noSpecLabel(hit, { withLang: isMultiLang() }) : name;
         }
         if (language) {
-          const sample = langRows.find(
-            (r) => serializerOf(r) === ser && languageOf(r) === language,
-          );
-          const ver = sample
-            ? versionForLabel(sample)
-            : benchVersion(language, ser);
+          const ver = versionByRowKey.get(`${language}\0${ser}`) || benchVersion(language, ser);
           const label = serializerSelectLabel(ser, ver, namesInList);
           return isMultiLang() ? `${langLabel(language)} · ${label}` : label;
         }
-        const sample = langRows.find((r) => serializerOf(r) === name);
-        return sample
-          ? serializerSelectLabel(serializerOf(sample), versionForLabel(sample), namesInList)
-          : name;
+        const ver = versionBySer.get(name) || '';
+        return ver ? serializerSelectLabel(name, ver, namesInList) : name;
       })}
     </div>
     <h3 class="cmp-kicker">${noSpec ? 'Serializers not scored under a public spec family' : 'Pass rate by serializer × standard version'}</h3>
@@ -725,31 +816,6 @@ function renderMain(root) {
     ${renderHeatmap(matrix)}
   `;
 
-  root.querySelectorAll('[data-cmp-lang]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ui.lang = btn.getAttribute('data-cmp-lang') || '';
-      ui.serializer = '';
-      ui.panel = null;
-      setHashFromUi();
-    });
-  });
-  document.getElementById('cmp-filter-standard')?.addEventListener('change', (e) => {
-    const next = e.target.value;
-    if (next === EMPTY_STANDARDS_SEP_ID) return;
-    ui.format = next;
-    ui.serializer = '';
-    ui.panel = null;
-    setHashFromUi();
-  });
-  document.getElementById('cmp-filter-serializer')?.addEventListener('change', (e) => {
-    ui.serializer = e.target.value;
-    setHashFromUi();
-  });
-  root.querySelectorAll('.cmp-cell-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      openCellPanel(btn.getAttribute('data-cmp-ser') || '', btn.getAttribute('data-cmp-std') || '');
-    });
-  });
   if (ui.serializer) {
     root.querySelector('.cmp-heat-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -780,8 +846,6 @@ async function render() {
   if (ui.lang && !tabIds.includes(ui.lang)) ui.lang = langIds[0] || ALL_LANG;
   renderMain(root);
   if (loc.lang) syncHashQuiet();
-  // Case text is not needed for the table. Fetch it after the first paint.
-  loadFailures().catch((err) => console.warn('compliance failures', err));
 }
 
 function bindNav() {

@@ -20,31 +20,14 @@ sys.path.insert(0, str(ROOT / "analysis" / "src"))
 sys.path.insert(0, str(ROOT / "python" / "src"))
 
 from benchmark.data_v2.generator import make_one  # noqa: E402
+from benchmark_analysis.config_loader import all_data_set_types  # noqa: E402
 from benchmark_analysis.run_config_v2 import load_catalog, resolve_type_config  # noqa: E402
 
 OUT = ROOT / "dashboard" / "public" / "data" / "type-examples.json"
 SEED = 42
 
-# Order matches the dashboard data-type menus.
-TYPE_IDS = [
-    "message",
-    "document",
-    "telemetry",
-    "strings",
-    "event",
-    "table",
-    "table_project",
-    "nested_table",
-    "signal",
-    "graph",
-    "grid",
-    "grid_window",
-    "tensor",
-    "tensor_view",
-    "prompt",
-    "shard",
-    "request",
-]
+# Order matches config/benchmark_config.yaml data_sets (same order as dashboard menus).
+TYPE_IDS = list(all_data_set_types())
 
 NOTES = {
     "table_project": "The write is this row. The timed read returns f_float_0 only.",

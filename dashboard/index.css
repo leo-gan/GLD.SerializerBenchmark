@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap');
-
 :root {
   color-scheme: light;
 
@@ -750,15 +748,9 @@ option.std-opt-sep {
 
 /* `.display: flex` beats the UA [hidden] rule — keep hide reliable */
 .filter-group[hidden],
-.xl-add-panel[hidden],
 .compare-inline-add[hidden],
 .chip-groups[hidden],
-#compare-same-panel[hidden],
-#compare-xl-filters[hidden],
-#compare-same-filters[hidden],
 #compare-xl-disclaimer[hidden],
-#same-selection-chips[hidden],
-#xl-selection-chips[hidden],
 [hidden] {
   display: none !important;
 }
@@ -1185,68 +1177,6 @@ select option {
 .xl-table-wrap {
   border: 1px solid var(--border-color);
   border-radius: 6px;
-}
-
-#xl-compare-table th,
-#xl-compare-table td {
-  text-align: right;
-}
-
-#xl-compare-table th:first-child,
-#xl-compare-table td:first-child {
-  text-align: left;
-  position: sticky;
-  left: 0;
-  background: var(--bg-subtle);
-  z-index: 1;
-}
-
-#xl-compare-table td:first-child {
-  background: var(--bg-surface);
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-#xl-compare-table th {
-  cursor: default;
-  vertical-align: bottom;
-  white-space: normal;
-  min-width: 7rem;
-  max-width: 11rem;
-  line-height: 1.25;
-}
-
-#xl-compare-table th:hover {
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-}
-
-#xl-compare-table .xl-col-lang {
-  display: block;
-  font-size: 0.7rem;
-  font-weight: 500;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-}
-
-#xl-compare-table .xl-col-name {
-  display: block;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  word-break: break-word;
-}
-
-#xl-compare-table td.xl-best {
-  background: var(--bg-green-light);
-  color: var(--color-green);
-  font-weight: 600;
-}
-
-#xl-compare-table td.xl-missing {
-  color: var(--text-muted);
-  font-style: italic;
 }
 
 /* Single-serializer metrics explorer */
@@ -1923,20 +1853,6 @@ tr.roster-baseline-row td.num.baseline-col {
   margin-bottom: 0.75rem;
 }
 
-/* Must stay row — column was stacking lang/ser/Add and blowing vertical space */
-.xl-add-panel {
-  margin-top: 0;
-  display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 0.3rem;
-}
-
-.xl-add-panel[hidden] {
-  display: none !important;
-}
-
 .utility-card {
   gap: 0.75rem;
 }
@@ -2033,51 +1949,6 @@ tr.roster-baseline-row td.num.baseline-col {
   gap: 0.3rem;
   flex: 1 1 auto;
   min-width: 0;
-}
-
-#xl-add-panel.compare-inline-add,
-#xl-add-panel.xl-add-panel {
-  flex: 0 0 auto;
-  flex-direction: row !important;
-  flex-wrap: nowrap !important;
-  justify-content: flex-start;
-  align-items: center;
-  margin-top: 0;
-  gap: 0.3rem;
-  width: auto;
-  max-width: none;
-}
-
-#xl-add-panel .select-wrapper {
-  flex: 0 0 auto;
-  display: inline-block;
-  position: relative;
-  width: auto;
-}
-
-#xl-add-panel #xl-add-lang {
-  width: 5.25rem;
-  max-width: 5.25rem;
-  min-width: 5.25rem;
-  font-size: 0.78rem;
-  padding: 0.25rem 1.35rem 0.25rem 0.4rem;
-}
-
-#xl-add-panel .xl-add-ser-wrap {
-  flex: 0 0 auto;
-  width: 11rem;
-  max-width: 11rem;
-  min-width: 11rem;
-}
-
-#xl-add-panel .xl-add-ser-wrap select {
-  width: 100%;
-  font-size: 0.78rem;
-  padding: 0.25rem 1.35rem 0.25rem 0.4rem;
-}
-
-#xl-add-panel #xl-add-btn {
-  flex: 0 0 auto;
 }
 
 .compare-sel-actions {
@@ -2782,22 +2653,17 @@ td.ratio-visual-cell {
     flex-basis: 100%;
   }
   .compare-ctrl-row-main,
-  .compare-inline-add,
-  #xl-add-panel.compare-inline-add {
+  .compare-inline-add {
     flex-wrap: wrap;
   }
-  .compare-add-select-wrap,
-  #xl-add-panel .xl-add-ser-wrap {
+  .compare-add-select-wrap {
     flex: 1 1 100%;
     width: 100%;
     min-width: 0;
     max-width: 100%;
   }
   .compare-add-select-wrap select,
-  #compare-same-filters #compare-baseline-select,
-  #compare-xl-filters #compare-xl-baseline-select,
   #roster-baseline-select,
-  #xl-add-panel #xl-add-serializer,
   #cmp-filter-serializer {
     width: 100%;
     min-width: 0;
@@ -2892,22 +2758,7 @@ td.ratio-visual-cell {
   max-width: 7rem;
 }
 
-/* When same-panel is shown, same grid applies */
-#compare-same-panel.compare-inline-add {
-  flex-direction: row;
-  flex-wrap: nowrap;
-  width: auto;
-  align-items: center;
-}
-
-#compare-same-filters .select-wrapper select {
-  max-width: 12rem;
-}
-
-#compare-same-filters #compare-baseline-select,
-#compare-xl-filters #compare-xl-baseline-select,
-#roster-baseline-select,
-#xl-add-panel #xl-add-serializer {
+#roster-baseline-select {
   width: max-content;
   min-width: 14rem;
   max-width: none;
@@ -3095,54 +2946,20 @@ td.ratio-visual-cell {
   color: var(--text-muted);
 }
 
-#xl-add-panel #xl-add-lang {
-  max-width: 5.5rem;
-  min-width: 4rem;
-  font-size: 0.78rem;
-  padding: 0.25rem 1.4rem 0.25rem 0.4rem;
-}
-
-#xl-add-panel .xl-add-ser-wrap {
-  flex: 0 0 auto;
-  width: auto;
-  max-width: none;
-  min-width: 14rem;
-}
-
 .compare-lab-filters-inline .select-wrapper select {
   max-width: 12rem;
   font-size: 0.78rem;
   padding: 0.25rem 1.4rem 0.25rem 0.4rem;
 }
 
-.comparison-section .glass-panel,
-.comparison-section.glass-panel {
-  /* section itself is glass-panel */
-}
-
 /* Phones: the desktop min-width would widen the page. Stack the serializer
    selects so encoding/json/v2 stays on screen. */
 @media (max-width: 720px) {
-  .compare-ctrl-row-main,
-  #compare-same-panel.compare-inline-add,
-  #xl-add-panel.compare-inline-add,
-  #xl-add-panel.xl-add-panel {
-    /* Beat the desktop `flex-wrap: nowrap !important` on the cross-language row. */
+  .compare-ctrl-row-main {
     flex-wrap: wrap !important;
     max-width: 100%;
   }
-  #compare-same-panel .compare-add-select-wrap,
-  #xl-add-panel .xl-add-ser-wrap {
-    flex: 1 1 100%;
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-  }
-  #compare-same-panel #same-ser-add-select,
-  #compare-same-filters #compare-baseline-select,
-  #compare-xl-filters #compare-xl-baseline-select,
-  #roster-baseline-select,
-  #xl-add-panel #xl-add-serializer {
+  #roster-baseline-select {
     width: 100%;
     min-width: 0;
     max-width: 100%;

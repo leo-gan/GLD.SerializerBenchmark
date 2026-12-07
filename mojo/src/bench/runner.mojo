@@ -83,6 +83,15 @@ def _csv_escape(s: String) -> String:
     return out^
 
 
+def _in_list(items: List[String], target: String) -> Bool:
+    var i = 0
+    while i < len(items):
+        if items[i] == target:
+            return True
+        i += 1
+    return False
+
+
 def _ops(ns: Int) -> String:
     if ns <= 0:
         return ""
@@ -456,8 +465,10 @@ def run() raises:
     var header = String(
         "Language,StringOrStream,TestDataName,Repetitions,RepetitionIndex,SerializerName,SerializerVersion,TimeSer,TimeDeser,Size,TimeSerAndDeser,OpPerSecSer,OpPerSecDeser,OpPerSecSerAndDeser,MemoryPeakBytes,FidelityScore,NativeKind,StreamMode,DataTypeInstanceCount,TypeConfigHash,RunOrder,SchedulePosition,SizeGzip,SizeZstd\n"
     )
-    var lines = header
-    var errors = String("TestDataName,SerializerName,StringOrStream,Repetition,ErrorText\n")
+    var rows = List[String]()
+    rows.append(header)
+    var error_rows = List[String]()
+    error_rows.append(String("TestDataName,SerializerName,StringOrStream,Repetition,ErrorText\n"))
     var have_err = False
     var sched = strategy()
     var record_ro = record_run_order()
@@ -591,10 +602,11 @@ def run() raises:
                 ready.append(nm)
             except e:
                 print("[ERROR] prepare", nm, "/", fx.type_id, ":", String(e))
-                errors += fx.type_id + "," + nm + ",prepare,0," + _csv_escape(String(e)) + "\n"
+                error_rows.append(fx.type_id + "," + nm + ",prepare,0," + _csv_escape(String(e)) + "\n")
                 have_err = True
             ri += 1
 
+        var failed = List[String]()
         var mi = 0
         while mi < len(modes):
             if budget.stop_run:
@@ -604,15 +616,24 @@ def run() raises:
             while rep < budget.rep_limit:
                 if budget.before_rep(rep):
                     break
-                var order = ready.copy()
+                var eligible = List[String]()
+                var ei = 0
+                while ei < len(ready):
+                    if not _in_list(failed, ready[ei]):
+                        eligible.append(ready[ei])
+                    ei += 1
+                if len(eligible) == 0:
+                    break
+                var order = eligible.copy()
                 if sched != "none":
-                    order = shuffle(ready, Int(seed), fx.type_id, fx.n, fx.hash, mode, rep)
-                var pos = 0
+                    order = shuffle(eligible, Int(seed), fx.type_id, fx.n, fx.hash, mode, rep)
                 var oi = 0
                 while oi < len(order):
                     var nm = order[oi]
-                    pos += 1
-                    run_order += 1
+                    var pos = oi
+                    if _in_list(failed, nm):
+                        oi += 1
+                        continue
                     try:
                         var ser_ns: Int = 0
                         var deser_ns: Int = 0
@@ -932,12 +953,16 @@ def run() raises:
                             if not fidelity(fx, back):
                                 ok = 0.0
                         if ok < 1.0:
-                            errors += fx.type_id + "," + nm + "," + mode + "," + String(rep) + ",fidelity\n"
+                            error_rows.append(fx.type_id + "," + nm + "," + mode + "," + String(rep) + ",fidelity\n")
                             have_err = True
+                            failed.append(nm)
                         var tot = ser_ns + deser_ns
                         var ro = ""
+                        var sp = ""
                         if record_ro:
                             ro = String(run_order)
+                            sp = String(pos)
+                            run_order += 1
                         var native_kind = "message"
                         var stream_mode = ""
                         if _columnar_name(nm):
@@ -946,7 +971,7 @@ def run() raises:
                         elif _array_name(nm):
                             native_kind = "grid"
                             stream_mode = "adapted"
-                        lines += (
+                        rows.append(
                             "mojo,"
                             + mode
                             + ","
@@ -986,13 +1011,14 @@ def run() raises:
                             + ","
                             + ro
                             + ","
-                            + String(pos)
+                            + sp
                             + ",0,0\n"
                         )
                     except e:
                         print("[ERROR]", nm, "/", fx.type_id, "/", mode, ":", String(e))
-                        errors += fx.type_id + "," + nm + "," + mode + "," + String(rep) + "," + _csv_escape(String(e)) + "\n"
+                        error_rows.append(fx.type_id + "," + nm + "," + mode + "," + String(rep) + "," + _csv_escape(String(e)) + "\n")
                         have_err = True
+                        failed.append(nm)
                     oi += 1
                 rep += 1
             mi += 1
@@ -1000,9 +1026,15 @@ def run() raises:
 
     var csv_path = log_dir + "/" + ts + ".csv"
     with open(csv_path, "w") as f:
-        f.write(lines)
+        var wi = 0
+        while wi < len(rows):
+            f.write(rows[wi])
+            wi += 1
     if have_err:
         var err_path = log_dir + "/" + ts + ".errors.csv"
         with open(err_path, "w") as f:
-            f.write(errors)
+            var ei = 0
+            while ei < len(error_rows):
+                f.write(error_rows[ei])
+                ei += 1
     print("[PROGRESS] Complete. Results:", csv_path)

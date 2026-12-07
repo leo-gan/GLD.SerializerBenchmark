@@ -339,6 +339,17 @@ tasks.named("distTar") {
     dependsOn(tasks.named("shadowJar"))
 }
 
+tasks.register("writeRuntimeClasspath") {
+    dependsOn(tasks.named("classes"))
+    val outFile = layout.buildDirectory.file("runtime-classpath.txt")
+    outputs.file(outFile)
+    doLast {
+        val f = outFile.get().asFile
+        f.parentFile.mkdirs()
+        f.writeText(sourceSets["main"].runtimeClasspath.asPath)
+    }
+}
+
 tasks.named("build") {
     dependsOn(tasks.named("shadowJar"))
 }

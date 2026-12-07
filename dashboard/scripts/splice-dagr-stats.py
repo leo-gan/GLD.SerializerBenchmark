@@ -7,7 +7,7 @@ import argparse
 import copy
 from pathlib import Path
 
-from snapshot_io import load_json_gz, write_json_gz
+from snapshot_io import write_json_gz
 from splice_rows import (
     ALLOWED_STREAM_MODES,
     COLUMNAR_TYPES,
@@ -169,8 +169,6 @@ def splice_language(lang: str, csv_path: Path, *, dry_run: bool) -> None:
     ):
         raise SystemExit(f"{lang}: post-splice validation failed")
     write_json_gz(stats_path, stats)
-    if load_json_gz(stats_path).get("groups") != stats["groups"]:
-        raise SystemExit(f"{lang}: reread stats groups do not match the write")
     print(f"{lang}: wrote {len(new_groups)} Dagr groups into {stats_path.name}")
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from benchmark_analysis.serializer_data_sets import load_serializer_data_sets
 from snapshot_io import write_json_gz
 from splice_rows import (
     ARRAY_TYPES,
@@ -23,6 +24,8 @@ from splice_rows import (
     export_stats,
     load_published_stats,
     now_iso,
+    serializer_census,
+    strip_effect_vs_fastest,
     validate_csv_records,
     validate_group_variants,
 )
@@ -31,21 +34,11 @@ NAME = "gld-kiln-asm"
 VERSION = "0.2.0"
 MIN_REPS = 100
 
-# Data sets from serializer_data_sets.gld-kiln-asm. PHP has no adapter.
+# Derived directly from config/benchmark_config.yaml serializer_data_sets.
 RUNS: dict[str, tuple[str, ...]] = {
-    "c": ("suite", "columnar", "array", "tensor"),
-    "cpp": ("suite", "columnar", "array", "tensor"),
-    "csharp": ("suite", "columnar", "array", "tensor"),
-    "fortran": ("suite", "array"),
-    "go": ("suite", "columnar", "tensor"),
-    "java": ("suite", "columnar", "tensor"),
-    "javascript": ("suite", "columnar", "array", "tensor"),
-    "kotlin": ("suite", "columnar"),
-    "mojo": ("suite", "columnar", "array", "tensor"),
-    "python": ("suite", "columnar", "array", "tensor"),
-    "rust": ("suite", "columnar", "array", "tensor"),
-    "swift": ("suite", "tensor"),
-    "zig": ("suite", "tensor"),
+    lang: tuple(sets)
+    for lang, mapping in load_serializer_data_sets().items()
+    if (sets := mapping.get(NAME))
 }
 
 _COLUMNAR_N = {
@@ -72,21 +65,6 @@ def _csv(lang: str, kind: str) -> Path:
     return REPO / "logs" / lang / f"kiln-asm-{kind}.csv"
 
 
-def _census(groups: list) -> dict[tuple, int]:
-    out: dict[tuple, int] = {}
-    for group in groups:
-        if str(group.get("serializer") or "") == NAME:
-            continue
-        key = (
-            str(group.get("serializer") or ""),
-            _base(group.get("test_data")),
-            _norm(group.get("data_type_instance_count")),
-            str(group.get("io_mode") or group.get("mode") or ""),
-        )
-        out[key] = out.get(key, 0) + 1
-    return out
-
-
 def _analyze(lang: str, csv_path: Path, kind: str) -> tuple[list, dict]:
     records, reps = validate_csv_records(csv_path, lang, MIN_REPS)
     want = _cells(kind)
@@ -99,11 +77,7 @@ def _analyze(lang: str, csv_path: Path, kind: str) -> tuple[list, dict]:
         )
     fresh = export_stats(records, lang)
     groups = list(fresh.get("groups") or [])
-    for group in groups:
-        for metrics in (group.get("variants") or {}).values():
-            if isinstance(metrics, dict):
-                for key in [k for k in metrics if k == "fastest_in_group" or str(k).startswith("effect_vs_fastest")]:
-                    metrics.pop(key, None)
+    strip_effect_vs_fastest(groups)
     return groups, {"rows": len(records), "reps": reps}
 
 
@@ -147,7 +121,7 @@ def splice_language(lang: str, *, dry_run: bool) -> None:
         _validate(lang, groups, published, kind)
         new_groups.extend(groups)
         meta.append(f"{kind} {info['rows']} rows")
-    before = _census(published)
+    before = serializer_census(published, exclude=NAME)
     stats_keep = [g for g in published if str(g.get("serializer") or "") != NAME]
     replaced = len(published) - len(stats_keep)
     print(f"{lang}: {', '.join(meta)}; {len(new_groups)} groups, replace {replaced}")
@@ -167,7 +141,7 @@ def splice_language(lang: str, *, dry_run: bool) -> None:
             "(100 repetitions, seed 42) and appended. Other serializers were not recomputed."
         ),
     }
-    if _census(stats["groups"]) != before:
+    if serializer_census(stats["groups"], exclude=NAME) != before:
         raise SystemExit(f"{lang}: other serializers changed")
     write_json_gz(stats_path, stats)
     print(f"{lang}: wrote {len(new_groups)} gld-kiln-asm groups")

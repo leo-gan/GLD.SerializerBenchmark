@@ -11,14 +11,19 @@ import json
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from benchmark_analysis.config_loader import data_sets as configured_data_sets
+from benchmark_analysis.config_loader import data_sets as configured_data_sets, load_yaml, repo_root
 from benchmark_analysis.run_config_v2 import DEFAULT_CATALOG
 
-_REPO_ROOT = DEFAULT_CATALOG.parents[1]
+_REPO_ROOT = repo_root()
 DEFAULT_DIMENSIONS = _REPO_ROOT / "config" / "dimensions.yaml"
 DEFAULT_STANDARDS = _REPO_ROOT / "compliance" / "serializer-standards.json"
+
+_LABEL_CACHE: dict[str, Any] = {}
+
+
+def clear_dimension_caches() -> None:
+    """Test helper: drop cached catalog, dimensions, standards, and indices."""
+    _LABEL_CACHE.clear()
 
 
 class DimensionError(ValueError):
@@ -26,19 +31,29 @@ class DimensionError(ValueError):
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
-    with path.open(encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    data = load_yaml(path)
     if not isinstance(data, dict):
         raise DimensionError(f"expected a mapping: {path}")
     return data
 
 
 def load_dimensions(path: Path | None = None) -> dict[str, Any]:
-    return _load_yaml(path or DEFAULT_DIMENSIONS)
+    if path is None:
+        if "dimensions" not in _LABEL_CACHE:
+            _LABEL_CACHE["dimensions"] = _load_yaml(DEFAULT_DIMENSIONS)
+        return _LABEL_CACHE["dimensions"]
+    return _load_yaml(path)
 
 
 def load_standards(path: Path | None = None) -> dict[str, Any]:
-    raw = json.loads((path or DEFAULT_STANDARDS).read_text(encoding="utf-8"))
+    if path is None:
+        if "standards" not in _LABEL_CACHE:
+            raw = json.loads(DEFAULT_STANDARDS.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or "languages" not in raw:
+                raise DimensionError("serializer-standards.json is missing languages")
+            _LABEL_CACHE["standards"] = raw
+        return _LABEL_CACHE["standards"]
+    raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or "languages" not in raw:
         raise DimensionError("serializer-standards.json is missing languages")
     return raw
@@ -46,6 +61,9 @@ def load_standards(path: Path | None = None) -> dict[str, Any]:
 
 def data_set_membership() -> dict[str, str]:
     """type id → data set id from ``benchmark_config.yaml`` ``data_sets``."""
+    cached = _LABEL_CACHE.get("data_set_membership")
+    if cached is not None:
+        return cached
     out: dict[str, str] = {}
     rows = configured_data_sets()
     if not rows:
@@ -63,7 +81,18 @@ def data_set_membership() -> dict[str, str]:
             if type_id in out:
                 raise DimensionError(f"{type_id!r} is listed in more than one data set")
             out[type_id] = set_id
+    _LABEL_CACHE["data_set_membership"] = out
     return out
+
+
+def _default_catalog_types() -> dict[str, Any]:
+    cached = _LABEL_CACHE.get("catalog_types")
+    if cached is None:
+        from benchmark_analysis.run_config_v2 import load_catalog
+
+        cached = load_catalog(DEFAULT_CATALOG).get("types") or {}
+        _LABEL_CACHE["catalog_types"] = cached
+    return cached
 
 
 def data_set_for_type(type_id: str, catalog: dict[str, Any] | None = None) -> str:
@@ -73,10 +102,12 @@ def data_set_for_type(type_id: str, catalog: dict[str, Any] | None = None) -> st
     stamp must name the same set.
     """
     if catalog is None:
-        from benchmark_analysis.run_config_v2 import load_catalog
-
-        catalog = load_catalog(DEFAULT_CATALOG)
-    types = catalog.get("types") or {}
+        resolved = _LABEL_CACHE.get("data_set_by_type")
+        if resolved is not None and type_id in resolved:
+            return resolved[type_id]
+        types = _default_catalog_types()
+    else:
+        types = catalog.get("types") or {}
     entry = types.get(type_id)
     if not isinstance(entry, dict):
         raise DimensionError(f"unknown type id: {type_id!r}")
@@ -91,6 +122,8 @@ def data_set_for_type(type_id: str, catalog: dict[str, Any] | None = None) -> st
             f"type {type_id!r} data_set is {stamped!r} in the catalog "
             f"and {configured!r} in benchmark_config.yaml"
         )
+    if catalog is None:
+        _LABEL_CACHE.setdefault("data_set_by_type", {})[type_id] = stamped
     return stamped
 
 
@@ -138,6 +171,9 @@ def standard_for(
 
 def optional_io_index(dimensions: dict[str, Any] | None = None) -> dict[tuple[str, str], dict[str, Any]]:
     """(language, serializer) → opt-in row. One row per serializer."""
+    use_cache = dimensions is None or dimensions is _LABEL_CACHE.get("dimensions")
+    if use_cache and "optional_io_index" in _LABEL_CACHE:
+        return _LABEL_CACHE["optional_io_index"]
     if dimensions is None:
         dimensions = load_dimensions()
     out: dict[tuple[str, str], dict[str, Any]] = {}
@@ -146,17 +182,13 @@ def optional_io_index(dimensions: dict[str, Any] | None = None) -> dict[tuple[st
         if key in out:
             raise DimensionError(f"duplicate optional I/O opt-in: {key}")
         out[key] = row
+    if use_cache:
+        _LABEL_CACHE["optional_io_index"] = out
     return out
 
 
-_LABEL_CACHE: dict[str, Any] = {}
-
-
 def _standards_and_dimensions() -> tuple[dict[str, Any], dict[str, Any]]:
-    if "standards" not in _LABEL_CACHE:
-        _LABEL_CACHE["standards"] = load_standards()
-        _LABEL_CACHE["dimensions"] = load_dimensions()
-    return _LABEL_CACHE["standards"], _LABEL_CACHE["dimensions"]
+    return load_standards(), load_dimensions()
 
 
 def label_result_group(group: dict[str, Any], *, strict: bool = False) -> dict[str, Any]:

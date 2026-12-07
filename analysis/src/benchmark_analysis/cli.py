@@ -3,18 +3,30 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .config_loader import (
+    infer_language_from_path as _cfg_infer_language,
+    known_language_ids as _KNOWN_LANGS,
+    language_aliases as _LANG_ALIASES,
+    logs_root as _default_logs_root,
+    repo_root as _repo_root,
+    reports_root as _default_reports_root,
+)
 from .parser import parse_csv_file
 from .stats import (
-    compute_statistics,
+    DEFAULT_FILTER_POLICY,
+    build_stats_export_payload,
     compare_versions,
+    compute_statistics,
+    compute_statistics_multi_policy,
     load_stats_config,
-    prepare_analysis_records,
 )
 from .regression import check_regression, load_regression_config, save_baseline
 
@@ -22,84 +34,9 @@ from .regression import check_regression, load_regression_config, save_baseline
 # Matches result filename format: 2026-06-12-123415.csv
 _TS_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}-\d{6})\.csv$")
 
-def _KNOWN_LANGS() -> tuple:
-    """Language ids from master config (fallback if config unreadable)."""
-    try:
-        from .config_loader import known_language_ids
-
-        return known_language_ids()
-    except Exception:
-        return ("rust", "python", "csharp", "c", "javascript", "go", "java", "kotlin", "php", "cpp", "swift", "zig", "mojo", "fortran")
-
-
-def _LANG_ALIASES() -> dict:
-    try:
-        from .config_loader import language_aliases
-
-        return language_aliases()
-    except Exception:
-        return {
-            "py": "python",
-            "cs": "csharp",
-            "c#": "csharp",
-            "csharp": "csharp",
-            "c-sharp": "csharp",
-            "js": "javascript",
-            "node": "javascript",
-            "javascript": "javascript",
-            "python": "python",
-            "rust": "rust",
-            "c": "c",
-            "go": "go",
-            "golang": "go",
-            "java": "java",
-            "jdk": "java",
-            "jvm": "java",
-            "cpp": "cpp",
-            "c++": "cpp",
-            "cxx": "cpp",
-            "cplusplus": "cpp",
-            "php": "php",
-            "zig": "zig",
-            "mojo": "mojo",
-            "fortran": "fortran",
-        }
-
 
 def _is_timestamped_result(name: str) -> bool:
     return bool(_TS_PATTERN.match(name))
-
-
-def _repo_root() -> Path:
-    """Walk up from this file to find the repo root (has config/ or logs/)."""
-    try:
-        from .config_loader import repo_root as _cfg_repo_root
-
-        return _cfg_repo_root()
-    except Exception:
-        here = Path(__file__).resolve()
-        for p in here.parents:
-            if (p / "config" / "benchmark_config.yaml").exists() or (p / "logs").exists():
-                return p
-        return Path(".")
-
-
-def _default_logs_root() -> Path:
-    try:
-        from .config_loader import logs_root
-
-        return logs_root()
-    except Exception:
-        return _repo_root() / "logs"
-
-
-def _default_reports_root() -> Path:
-    try:
-        from .config_loader import reports_root
-
-        return reports_root()
-    except Exception:
-        return _repo_root() / "reports"
 
 
 def find_latest_csv(directory: Path) -> Optional[Path]:
@@ -189,11 +126,7 @@ def _try_normalize_language(name: str) -> Optional[str]:
 
 def _infer_language_from_path(filepath: str) -> Optional[str]:
     """Try to extract a language hint from the file path (e.g. /logs/rust/ → 'rust')."""
-    norm = filepath.replace("\\", "/")
-    for lang in sorted(_KNOWN_LANGS(), key=len, reverse=True):
-        if f"/{lang}/" in norm:
-            return lang
-    return None
+    return _cfg_infer_language(filepath)
 
 
 def _discover_logs(logs_root: Path) -> Dict[str, str]:
@@ -426,6 +359,90 @@ def _run_multi_session(
             )
 
 
+def _analyze_one_language(
+    lang: str,
+    path: str,
+    stats_cfg: Dict[str, Any],
+    reports_root_str: str,
+) -> Tuple[str, str, int, int, int, int, Dict[Any, Any], Optional[str]]:
+    """Worker: parse, compute multi-policy stats, and write JSON for one language."""
+    recs, skipped = parse_csv_file(path, language_hint=lang)
+    if not recs:
+        return lang, path, 0, 0, skipped, 0, {}, None
+
+    by_policy = compute_statistics_multi_policy(
+        recs, config=stats_cfg, language_hint=lang
+    )
+    default_pid = DEFAULT_FILTER_POLICY
+    if default_pid not in by_policy:
+        default_pid = next(iter(by_policy), DEFAULT_FILTER_POLICY)
+    st = by_policy.get(default_pid) or {}
+    sanitized_count = sum(int(e.get("runs") or 0) for e in st.values())
+
+    export_err: Optional[str] = None
+    try:
+        reports_root = Path(reports_root_str)
+        os.makedirs(str(reports_root), exist_ok=True)
+        export_data = build_stats_export_payload(
+            by_policy, language=lang, default_policy=default_pid
+        )
+        latest_json_path = reports_root / f"stats_{lang}_latest.json"
+        with open(latest_json_path, "w", encoding="utf-8") as f:
+            json.dump(export_data, f, indent=2)
+    except Exception as e:
+        export_err = str(e)
+
+    return lang, path, len(recs), sanitized_count, skipped, len(by_policy), st, export_err
+
+
+def _run_compare_ab(
+    compare_a: str,
+    compare_b: str,
+    *,
+    logs_root: Path,
+    reports_root: Path,
+    stats_cfg: Dict[str, Any],
+) -> None:
+    ca = _resolve_log_spec(compare_a, logs_root=logs_root)
+    cb = _resolve_log_spec(compare_b, logs_root=logs_root)
+    if not ca or not os.path.isfile(ca):
+        print(f"Error: cannot resolve --compare-a '{compare_a}'")
+        sys.exit(1)
+    if not cb or not os.path.isfile(cb):
+        print(f"Error: cannot resolve --compare-b '{compare_b}'")
+        sys.exit(1)
+
+    hint_a = _infer_language_from_path(ca)
+    hint_b = _infer_language_from_path(cb)
+    rec_a, _ = parse_csv_file(ca, language_hint=hint_a)
+    rec_b, _ = parse_csv_file(cb, language_hint=hint_b)
+    sa = compute_statistics(rec_a, config=stats_cfg, language_hint=hint_a)
+    sb = compute_statistics(rec_b, config=stats_cfg, language_hint=hint_b)
+    comps = compare_versions(sa, sb, config=stats_cfg)
+    os.makedirs(str(reports_root), exist_ok=True)
+    out_path = str(reports_root / "VERSION_COMPARE.md")
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write("# Serializer Version Comparison (A vs B)\n\n")
+        f.write(f"**A:** `{ca}`\n\n")
+        f.write(f"**B:** `{cb}`\n\n")
+        f.write(
+            "| Serializer | Data | Mode | Mean A (ns) | Mean B (ns) | Δ% | "
+            "Cliff's δ | Hedges' g | p (Holm) | Sig |\n"
+        )
+        f.write("|---|---|---|---:|---:|---:|---:|---:|---:|:---:|\n")
+        for c in comps:
+            sig = "yes" if c.get("significant_holm", c.get("significant")) else "no"
+            f.write(
+                f"| {c['serializer']} | {c['test_data']} | {c['mode']} | "
+                f"{c['mean_a_ns']:.0f} | {c['mean_b_ns']:.0f} | "
+                f"{(c.get('pct_change') or 0):+.1f} | {c['cliffs_delta']:.3f} | "
+                f"{c['hedges_g']:.3f} | {c.get('p_value_holm', c['p_value']):.4f} | {sig} |\n"
+            )
+    print(f"Wrote version comparison: {out_path} ({len(comps)} pairs)")
+    print(f"  A = {ca}")
+    print(f"  B = {cb}")
+
+
 def main():
     # Defaults from master config (overridable by flags after parse).
     try:
@@ -590,6 +607,22 @@ def main():
                 print(f"  ... ({len(ts_files)} total)")
         return
 
+    # Direct A/B comparison does not need to recompute all 14 languages unless
+    # regression/baseline flags also request full-suite stats.
+    if args.compare_a or args.compare_b:
+        if not (args.compare_a and args.compare_b):
+            print("Error: --compare-a and --compare-b must be used together")
+            sys.exit(1)
+        _run_compare_ab(
+            args.compare_a,
+            args.compare_b,
+            logs_root=logs_root,
+            reports_root=reports_root,
+            stats_cfg=stats_cfg,
+        )
+        if not (args.check_regression or args.save_baseline or args.logs):
+            return
+
     # Start from auto-discovery under --logs-root, then apply --logs overrides.
     lang_paths: Dict[str, Optional[str]] = {
         k: v for k, v in _discover_logs(logs_root).items()
@@ -614,58 +647,43 @@ def main():
         print("No log files found for the requested --language filter.")
         sys.exit(1)
 
+    jobs = [
+        (lang, path)
+        for lang, path in lang_paths.items()
+        if path and os.path.isfile(path)
+    ]
+
     all_stats: Dict = {}
     total_loaded = 0
     total_sanitized = 0
-    for lang, path in lang_paths.items():
-        if not path or not os.path.isfile(path):
-            continue
-        recs, skipped = parse_csv_file(path, language_hint=lang)
-        total_loaded += len(recs)
-        if recs:
-            # Multi-policy stats for dashboard outlier research; default policy
-            # still feeds markdown tables.
-            from .stats import (
-                DEFAULT_FILTER_POLICY,
-                build_stats_export_payload,
-                compute_statistics_multi_policy,
-                config_for_filter_policy,
-            )
+    default_pid = DEFAULT_FILTER_POLICY
 
-            by_policy = compute_statistics_multi_policy(
-                recs, config=stats_cfg, language_hint=lang
-            )
-            default_pid = DEFAULT_FILTER_POLICY
-            if default_pid not in by_policy:
-                default_pid = next(iter(by_policy), DEFAULT_FILTER_POLICY)
-            st = by_policy.get(default_pid) or {}
+    if len(jobs) > 1:
+        max_workers = min(len(jobs), os.cpu_count() or 1)
+        with ProcessPoolExecutor(max_workers=max_workers) as pool:
+            futs = [
+                pool.submit(_analyze_one_language, lang, path, stats_cfg, str(reports_root))
+                for lang, path in jobs
+            ]
+            job_results = [fut.result() for fut in futs]
+    else:
+        job_results = [
+            _analyze_one_language(lang, path, stats_cfg, str(reports_root))
+            for lang, path in jobs
+        ]
+
+    for lang, path, n_recs, n_san, skipped, n_pol, st, export_err in job_results:
+        total_loaded += n_recs
+        total_sanitized += n_san
+        if st:
             all_stats.update(st)
-
-            # Count the sanitized rows that the stats export kept.
-            default_cfg = config_for_filter_policy(stats_cfg, default_pid)
-            clean, _meta = prepare_analysis_records(
-                recs, config=default_cfg, language_hint=lang
-            )
-            total_sanitized += len(clean)
-
-            # Export machine-readable JSON with all filter policies
-            try:
-                import json
-
-                os.makedirs(str(reports_root), exist_ok=True)
-                export_data = build_stats_export_payload(
-                    by_policy, language=lang, default_policy=default_pid
-                )
-                latest_json_path = reports_root / f"stats_{lang}_latest.json"
-                with open(latest_json_path, "w", encoding="utf-8") as f:
-                    json.dump(export_data, f, indent=2)
-            except Exception as e:
-                print(f"Warning: Failed to export stats JSON for {lang}: {e}")
-
+        if export_err:
+            print(f"Warning: Failed to export stats JSON for {lang}: {export_err}")
+        if n_recs:
             print(
-                f"Loaded {len(recs)} {lang} records from {os.path.basename(path)} "
-                f"-> {len(clean)} after sanitize ({default_pid}), {len(st)} stat groups "
-                f"× {len(by_policy)} filter policies "
+                f"Loaded {n_recs} {lang} records from {os.path.basename(path)} "
+                f"-> {n_san} after sanitize ({default_pid}), {len(st)} stat groups "
+                f"× {n_pol} filter policies "
                 f"(parse-skipped {skipped})"
             )
 
@@ -673,48 +691,6 @@ def main():
         f"Total: {total_loaded} raw records, {total_sanitized} sanitized, "
         f"{len(all_stats)} stat groups"
     )
-
-    if args.compare_a and args.compare_b:
-        ca = _resolve_log_spec(args.compare_a, logs_root=logs_root)
-        cb = _resolve_log_spec(args.compare_b, logs_root=logs_root)
-        if not ca or not os.path.isfile(ca):
-            print(f"Error: cannot resolve --compare-a '{args.compare_a}'")
-            sys.exit(1)
-        if not cb or not os.path.isfile(cb):
-            print(f"Error: cannot resolve --compare-b '{args.compare_b}'")
-            sys.exit(1)
-
-        hint_a = _infer_language_from_path(ca)
-        hint_b = _infer_language_from_path(cb)
-        rec_a, _ = parse_csv_file(ca, language_hint=hint_a)
-        rec_b, _ = parse_csv_file(cb, language_hint=hint_b)
-        sa = compute_statistics(rec_a, config=stats_cfg, language_hint=hint_a)
-        sb = compute_statistics(rec_b, config=stats_cfg, language_hint=hint_b)
-        comps = compare_versions(sa, sb, config=stats_cfg)
-        out_path = str(reports_root / "VERSION_COMPARE.md")
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write("# Serializer Version Comparison (A vs B)\n\n")
-            f.write(f"**A:** `{ca}`\n\n")
-            f.write(f"**B:** `{cb}`\n\n")
-            f.write(
-                "| Serializer | Data | Mode | Mean A (ns) | Mean B (ns) | Δ% | "
-                "Cliff's δ | Hedges' g | p (Holm) | Sig |\n"
-            )
-            f.write("|---|---|---|---:|---:|---:|---:|---:|---:|:---:|\n")
-            for c in comps:
-                sig = "yes" if c.get("significant_holm", c.get("significant")) else "no"
-                f.write(
-                    f"| {c['serializer']} | {c['test_data']} | {c['mode']} | "
-                    f"{c['mean_a_ns']:.0f} | {c['mean_b_ns']:.0f} | "
-                    f"{(c.get('pct_change') or 0):+.1f} | {c['cliffs_delta']:.3f} | "
-                    f"{c['hedges_g']:.3f} | {c.get('p_value_holm', c['p_value']):.4f} | {sig} |\n"
-                )
-        print(f"Wrote version comparison: {out_path} ({len(comps)} pairs)")
-        print(f"  A = {ca}")
-        print(f"  B = {cb}")
-    elif args.compare_a or args.compare_b:
-        print("Error: --compare-a and --compare-b must be used together")
-        sys.exit(1)
 
     # Regression gate: never save a degraded baseline when a regression is detected.
     # --save-baseline only runs after a clean check (or when check is not requested).

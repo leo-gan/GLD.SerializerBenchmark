@@ -6,6 +6,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from benchmark_analysis.dimensions import standard_for
+from benchmark_analysis.fold_io import load_file_only
+from benchmark_analysis.serializer_data_sets import allow_list, load_serializer_data_sets
 from snapshot_io import write_json_gz
 from splice_rows import (
     ARRAY_TYPES,
@@ -22,20 +25,23 @@ from splice_rows import (
 )
 
 MIN_REPS = 100
-PROFILES = {
-    "fortran": (
-        ("hdf5-fortran", "netcdf-fortran", "adios2", "gld-arrow"),
-        {"hdf5-fortran": "hdf5", "netcdf-fortran": "netcdf", "adios2": "adios2", "gld-arrow": "arrow"},
-        {"hdf5-fortran": "bytes", "netcdf-fortran": "stream", "adios2": "stream", "gld-arrow": "bytes"},
-    ),
-    "python": (("h5py", "netCDF4", "adios2"), {"h5py": "hdf5", "netCDF4": "netcdf", "adios2": "adios2"}, "bytes"),
-    "c": (("hdf5",), {"hdf5": "hdf5"}, "bytes"),
-    "cpp": (("highfive",), {"highfive": "hdf5"}, "bytes"),
-    "rust": (("hdf5-metno",), {"hdf5-metno": "hdf5"}, "bytes"),
-    "javascript": (("h5wasm",), {"h5wasm": "hdf5"}, "bytes"),
-    "csharp": (("PureHDF",), {"PureHDF": "hdf5"}, "bytes"),
-    "mojo": (("gld-hdf5",), {"gld-hdf5": "hdf5"}, "bytes"),
-}
+
+
+def _build_array_profiles() -> dict[str, tuple[tuple[str, ...], dict[str, str], dict[str, str]]]:
+    """Derive array splice profiles from benchmark_config.yaml, standards, and file-only.txt."""
+    file_only = load_file_only()
+    profiles: dict[str, tuple[tuple[str, ...], dict[str, str], dict[str, str]]] = {}
+    for lang in load_serializer_data_sets():
+        names = tuple(n for n in allow_list(lang, "array") if n != "gld-kiln-asm")
+        if not names:
+            continue
+        standards = {n: standard_for(lang, n) for n in names}
+        modes = {n: ("stream" if (lang, n) in file_only else "bytes") for n in names}
+        profiles[lang] = (names, standards, modes)
+    return profiles
+
+
+PROFILES = _build_array_profiles()
 LANGUAGE = "fortran"
 ARRAY_NAMES, STANDARDS, MODES = PROFILES["fortran"]
 
@@ -45,10 +51,7 @@ def _select_language(language: str) -> None:
     if language not in PROFILES:
         raise SystemExit(f"unsupported language {language}")
     LANGUAGE = language
-    names, standards, mode = PROFILES[language]
-    ARRAY_NAMES = names
-    STANDARDS = standards
-    MODES = mode if isinstance(mode, dict) else {name: mode for name in names}
+    ARRAY_NAMES, STANDARDS, MODES = PROFILES[language]
 
 
 def _analyze(csv_path: Path) -> tuple[dict, dict]:

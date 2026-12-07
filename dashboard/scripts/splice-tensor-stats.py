@@ -6,9 +6,11 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from benchmark_analysis.serializer_data_sets import load_serializer_data_sets
 from snapshot_io import write_json_gz
 from splice_rows import (
     ARRAY_TYPES,
+    KILN_WIRE_SIZE,
     REPO,
     SUITE_TYPES,
     TENSOR_TYPES,
@@ -18,6 +20,7 @@ from splice_rows import (
     export_stats,
     load_published_stats,
     now_iso,
+    strip_effect_vs_fastest,
     validate_csv_records,
     validate_group_variants,
 )
@@ -27,26 +30,13 @@ MATRIX = {"arrow-ipc": TENSOR_TYPES, "flatbuffers": TENSOR_TYPES}
 STANDARDS = {"arrow-ipc": "arrow", "flatbuffers": "flatbuffers"}
 REMOVED: tuple[str, ...] = ("h5py", "netCDF4", "adios2", "protobuf")
 MIN_REPS = 100
-KILN_LANGUAGES: tuple[str, ...] = (
-    "c",
-    "cpp",
-    "csharp",
-    "go",
-    "java",
-    "javascript",
-    "mojo",
-    "python",
-    "rust",
-    "swift",
-    "zig",
+KILN_LANGUAGES: tuple[str, ...] = tuple(
+    sorted(
+        lang
+        for lang, mapping in load_serializer_data_sets().items()
+        if "tensor" in (mapping.get("gld-kiln") or ())
+    )
 )
-KILN_WIRE_SIZE = {
-    "tensor": 4_194_316,
-    "tensor_view": 4_194_316,
-    "prompt": 24_596,
-    "shard": 1_836_060,
-    "request": 24_623,
-}
 
 
 def select_language(language: str, serializer: str = "default") -> None:
@@ -94,11 +84,7 @@ def _analyze(csv_path: Path) -> tuple[dict, dict]:
                 raise SystemExit(f"{csv_path}: {(name, type_id)} repetition indexes are not 0..{MIN_REPS - 1}")
     fresh = export_stats(records, LANGUAGE)
     if list(MATRIX) == ["gld-kiln"]:
-        for group in fresh.get("groups") or []:
-            for metrics in (group.get("variants") or {}).values():
-                if isinstance(metrics, dict):
-                    for key in [k for k in metrics if k == "fastest_in_group" or str(k).startswith("effect_vs_fastest")]:
-                        metrics.pop(key, None)
+        strip_effect_vs_fastest(list(fresh.get("groups") or []))
     return fresh, {
         "reps": reps,
         "serializers": sorted(versions),

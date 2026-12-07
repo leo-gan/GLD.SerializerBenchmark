@@ -241,10 +241,14 @@ export function standardHasSerializers(format, { language = '', benchVersions = 
  *   populated families (sorted) → No public spec → disabled separator → empty families (sorted).
  */
 export function standardMenuOptions({ language = '', benchVersions = {}, matrix = [], registered = [] } = {}) {
+  const present = new Set();
+  for (const fmts of formatsBySerializer(matrix, language, benchVersions, registered).values()) {
+    for (const fmt of fmts) present.add(fmt);
+  }
   const populated = [];
   const empty = [];
   for (const id of scoredFormatIds()) {
-    if (standardHasSerializers(id, { language, benchVersions, matrix, registered })) populated.push(id);
+    if (present.has(id)) populated.push(id);
     else empty.push(id);
   }
   const items = [

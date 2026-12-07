@@ -161,6 +161,7 @@ function updateScatterChart(groups, paretoNames, metric) {
   if (scatterChartInstance) scatterChartInstance.destroy();
 
   const isOps = metric === 'ops';
+  const paretoSet = paretoNames instanceof Set ? paretoNames : new Set(paretoNames || []);
   const paretoPoints = [];
   const standardPoints = [];
 
@@ -177,7 +178,7 @@ function updateScatterChart(groups, paretoNames, metric) {
       language: g.language,
       ops: g.avg_ops_per_sec,
       time: g.avg_time_total_ns,
-      onFrontier: paretoNames.includes(rowKey(g)),
+      onFrontier: paretoSet.has(rowKey(g)),
     };
     if (point.onFrontier) paretoPoints.push(point);
     else standardPoints.push(point);
@@ -406,12 +407,13 @@ function updateBarChart(groups, paretoNames, metric) {
   );
 
   const pal = chartPalette();
+  const paretoSet = paretoNames instanceof Set ? paretoNames : new Set(paretoNames || []);
 
   const speedColors = sortedGroups.map((g) =>
-    paretoNames.includes(rowKey(g)) ? pal.speedPareto : pal.speedDom
+    paretoSet.has(rowKey(g)) ? pal.speedPareto : pal.speedDom
   );
   const sizeColors = sortedGroups.map((g) =>
-    paretoNames.includes(rowKey(g)) ? pal.sizePareto : pal.sizeDom
+    paretoSet.has(rowKey(g)) ? pal.sizePareto : pal.sizeDom
   );
 
   barChartInstance = new Chart(canvas.getContext('2d'), {
@@ -425,7 +427,7 @@ function updateBarChart(groups, paretoNames, metric) {
           data: sizeNorm,
           backgroundColor: sizeColors,
           borderColor: sortedGroups.map((g) =>
-            paretoNames.includes(rowKey(g)) ? pal.sizeParetoBorder : pal.sizeDomBorder
+            paretoSet.has(rowKey(g)) ? pal.sizeParetoBorder : pal.sizeDomBorder
           ),
           borderWidth: 1,
           borderRadius: 3,
@@ -437,7 +439,7 @@ function updateBarChart(groups, paretoNames, metric) {
           data: speedNorm,
           backgroundColor: speedColors,
           borderColor: sortedGroups.map((g) =>
-            paretoNames.includes(rowKey(g)) ? pal.speedParetoBorder : pal.speedDomBorder
+            paretoSet.has(rowKey(g)) ? pal.speedParetoBorder : pal.speedDomBorder
           ),
           borderWidth: 1,
           borderRadius: 3,
@@ -498,7 +500,7 @@ function updateBarChart(groups, paretoNames, metric) {
               const g = sortedGroups[items[0]?.dataIndex];
               if (!g) return [];
               return [
-                paretoNames.includes(rowKey(g))
+                paretoSet.has(rowKey(g))
                   ? 'Pareto optimal'
                   : isOps
                     ? 'Dominated on ops/s and size'

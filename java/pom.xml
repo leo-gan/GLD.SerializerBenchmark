@@ -371,7 +371,7 @@
             <configuration>
               <target>
                 <mkdir dir="${project.build.directory}/avro-schema"/>
-                <copy todir="${project.build.directory}/avro-schema" overwrite="true">
+                <copy todir="${project.build.directory}/avro-schema">
                   <fileset dir="${project.basedir}/../schemas/v2/avro">
                     <include name="table.avsc"/>
                     <include name="nested_table.avsc"/>

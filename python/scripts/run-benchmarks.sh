@@ -7,7 +7,6 @@ PROJECT_ROOT="$(cd "$PY_DIR/.." && pwd)"
 # shellcheck source=../../scripts/lib/config.sh
 source "$PROJECT_ROOT/scripts/lib/config.sh"
 
-export BENCHMARK_DATA_MODEL=v2
 bench_init_runner python json "$@"
 
 if ! command -v uv >/dev/null 2>&1; then
@@ -16,14 +15,19 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "[INFO] Syncing Python deps (mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)..."
 cd "$PY_DIR"
-uv sync
-"$SCRIPT_DIR/build-kiln-asm-ext.sh"
+if [[ "${BENCHMARK_SKIP_BUILD:-0}" != "1" || ! -f .venv/pyvenv.cfg ]]; then
+  if [[ ! -f .venv/pyvenv.cfg || uv.lock -nt .venv/pyvenv.cfg || pyproject.toml -nt .venv/pyvenv.cfg ]]; then
+    echo "[INFO] Syncing Python deps (mode=$MODE reps=$REPS seed=$BENCHMARK_SEED)..."
+    uv sync
+    touch .venv/pyvenv.cfg
+  fi
+  "$SCRIPT_DIR/build-kiln-asm-ext.sh"
+fi
 
 # Package lives under src/ (not installed as an editable wheel).
 export PYTHONPATH="$PY_DIR/src:$PROJECT_ROOT/analysis/src${PYTHONPATH:+:$PYTHONPATH}"
-echo "[INFO] Running: uv run python -m benchmark.runner ${ARGS[*]}"
-uv run python -m benchmark.runner "${ARGS[@]}"
+echo "[INFO] Running: uv run --no-sync python -m benchmark.runner ${ARGS[*]}"
+uv run --no-sync python -m benchmark.runner "${ARGS[@]}"
 
 bench_finish_runner Python

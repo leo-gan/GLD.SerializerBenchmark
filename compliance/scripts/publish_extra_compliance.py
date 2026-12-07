@@ -56,31 +56,35 @@ def _rows_for(doc: dict) -> list[dict]:
         if case is None:
             raise SystemExit(f"{doc.get('language')} unknown case {item['id']}")
         seen.add(item["id"])
-        rows.append(
-            {
-                "id": case["id"],
-                "language": doc["language"],
-                "serializer": doc["serializer"],
-                "serializer_version": str(doc.get("serializer_version") or ""),
-                "format": fmt,
-                "standard": corpus.get("standard") or "",
-                "standard_url": corpus.get("standard_url") or "",
-                "version": version,
-                "version_key": f"{fmt}.{version}",
-                "requirement": case.get("requirement") or "",
-                "expect": case.get("expect") or "",
-                "section": case.get("section") or "",
-                "section_title": case.get("section_title") or case.get("section") or "",
-                "paragraph": case.get("paragraph") or "",
-                "title": case.get("title") or "",
-                "section_url": case.get("section_url") or "",
-                "input": case.get("input") or "",
-                "input_encoding": case.get("input_encoding") or "",
-                "detail": str(item.get("detail") or ""),
-                "observed": str(item.get("observed") or ""),
-                "outcome": item["outcome"],
-            }
-        )
+        row = {
+            "id": case["id"],
+            "language": doc["language"],
+            "serializer": doc["serializer"],
+            "serializer_version": str(doc.get("serializer_version") or ""),
+            "format": fmt,
+            "standard": corpus.get("standard") or "",
+            "standard_url": corpus.get("standard_url") or "",
+            "version": version,
+            "version_key": f"{fmt}.{version}",
+            "outcome": item["outcome"],
+        }
+        if item["outcome"] != "pass":
+            row.update(
+                {
+                    "requirement": case.get("requirement") or "",
+                    "expect": case.get("expect") or "",
+                    "section": case.get("section") or "",
+                    "section_title": case.get("section_title") or case.get("section") or "",
+                    "paragraph": case.get("paragraph") or "",
+                    "title": case.get("title") or "",
+                    "section_url": case.get("section_url") or "",
+                    "input": case.get("input") or "",
+                    "input_encoding": case.get("input_encoding") or "",
+                    "detail": str(item.get("detail") or ""),
+                    "observed": str(item.get("observed") or ""),
+                }
+            )
+        rows.append(row)
     missing = [case["id"] for case in corpus["cases"] if case["id"] not in seen]
     if missing:
         raise SystemExit(f"{doc.get('language')} {fmt} missing {len(missing)} cases, first {missing[0]}")
@@ -162,15 +166,18 @@ def _patch_latest(language: str, rows: list[dict], targets: set[tuple[str, str, 
     results = raw.get("results") if isinstance(raw.get("results"), list) else []
     lang_rows = [row for row in rows if row["language"] == language]
     lang_targets = {key for key in targets if key[0] == language}
-    raw["results"] = _splice_results(results, lang_rows, lang_targets)
+    raw["results"] = [
+        sync_compliance.strip_pass_row(r)
+        for r in _splice_results(results, lang_rows, lang_targets)
+    ]
     raw.pop("matrix", None)
     raw.update(_counts(raw["results"]))
     if "serializer_errors" in raw:
         raw["serializer_errors"] = _clean_errors(raw.get("serializer_errors") or [], language)
-    path.write_text(
-        json.dumps(sync_compliance._sanitize(raw), ensure_ascii=False, separators=(",", ":")),
-        encoding="utf-8",
+    encoded = sync_compliance._sanitize_str(
+        json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
     )
+    path.write_text(encoded, encoding="utf-8")
 
 
 def publish(directory: Path) -> dict[str, tuple[int, int]]:

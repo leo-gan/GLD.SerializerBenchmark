@@ -79,7 +79,7 @@ if [[ -x "${HOME}/.pixi/bin/pixi" ]]; then
     export PATH="${HOME}/.pixi/bin:${PATH}"
 fi
 
-if ! command -v uv >/dev/null 2>&1; then
+if want_lang python && ! command -v uv >/dev/null 2>&1; then
     echo -e "${RED}Error: uv not found. Run: ./scripts/install-host-requirements.sh python${NC}" >&2
     exit 1
 fi
@@ -90,6 +90,9 @@ mkdir -p "$LOG_DIR"
 if [[ -z "$JSON_OUT" ]]; then
     JSON_OUT="$LOG_DIR/${TS}.json"
 fi
+
+MERGE_PY="$PROJECT_ROOT/compliance/scripts/merge_parts.py"
+NCPU="$(nproc 2>/dev/null || echo 4)"
 
 echo -e "${BLUE}============================================${NC}"
 echo -e "${BLUE}  Serializer Compliance Runner${NC}"
@@ -111,7 +114,9 @@ STATUS=0
 if want_lang python; then
     PY_DIR="$PROJECT_ROOT/python"
     cd "$PY_DIR"
-    uv sync --quiet
+    if [[ ! -f .venv/pyvenv.cfg || uv.lock -nt .venv/pyvenv.cfg ]]; then
+        uv sync --quiet
+    fi
     "$PY_DIR/scripts/build-kiln-asm-ext.sh"
 
     ARGS=(--json-out "$JSON_OUT")
@@ -127,10 +132,11 @@ if want_lang python; then
 
     export PYTHONPATH="$PY_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
     set +e
-    uv run python -m compliance "${ARGS[@]}"
+    uv run --no-sync python -m compliance "${ARGS[@]}"
     STATUS=$?
     set -e
-    if [[ "$STATUS" -eq 0 ]]; then
+    if [[ "$STATUS" -eq 0 && -s "$JSON_OUT" ]]; then
+        python3 "$MERGE_PY" strip-pass "$JSON_OUT"
         cp -f "$JSON_OUT" "$LOG_DIR/latest-python.json"
     fi
 fi
@@ -151,9 +157,11 @@ run_lang() {
     local st=$?
     set -e
     if [[ "$st" -eq 0 && -s "$out" ]]; then
+        python3 "$MERGE_PY" strip-pass "$out"
         cp -f "$out" "$LOG_DIR/latest-${lang}.json"
     else
         echo -e "${YELLOW}⚠ ${lang} compliance exited ${st}${NC}"
+        [[ "$STATUS" -eq 0 ]] && STATUS="$st"
     fi
 }
 
@@ -162,34 +170,43 @@ if want_lang javascript && command -v node >/dev/null 2>&1 && [[ -f "$PROJECT_RO
     run_lang javascript env -C "$PROJECT_ROOT/javascript" node src/compliance.mjs
 fi
 if want_lang go && command -v go >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/go/compliance/main.go" ]]; then
-    if [[ ! -f "$PROJECT_ROOT/build/kiln-asm/libkiln_asm_bench.a" && -x "$PROJECT_ROOT/scripts/build-kiln-asm-bench.sh" ]]; then
-        "$PROJECT_ROOT/scripts/build-kiln-asm-bench.sh" || true
-    fi
+    bench_ensure_kiln_asm a || true
     run_lang go env -C "$PROJECT_ROOT/go" go run ./compliance
 fi
 if want_lang rust && command -v cargo >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/rust/src/bin/compliance.rs" ]]; then
-    run_lang rust env -C "$PROJECT_ROOT/rust" cargo run --quiet --bin compliance --
+    run_lang rust env -C "$PROJECT_ROOT/rust" cargo run --release --quiet --bin compliance --
 fi
 if want_lang java && command -v mvn >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/java/src/main/java/benchmark/Compliance.java" ]]; then
     echo ""
     echo -e "${BLUE}java compliance…${NC}"
     JAVA_OUT="$LOG_DIR/${TS}-java.json"
-    # exec.args is a plugin-wide property. Passing it during compile replaces the
-    # sbe-tool command line, so generate sources first, then run Compliance.
     set +e
     (
         cd "$PROJECT_ROOT/java" || exit 1
-        mvn -q -DskipTests compile || exit $?
-        # exec:java runs inside the Maven JVM. Arrow and Agrona need these opens.
-        JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.nio=org.apache.arrow.memory.core,ALL-UNNAMED --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED" \
-            mvn -q -DskipTests exec:java -Dexec.mainClass=benchmark.Compliance -Dexec.args="--json-out ${JAVA_OUT} ${fmt_args[*]}"
+        CP_FILE="target/cp.txt"
+        if [[ ! -f "$CP_FILE" || pom.xml -nt "$CP_FILE" ]]; then
+            mvn -q -DskipTests compile dependency:build-classpath -Dmdep.outputFile="$CP_FILE" || exit $?
+        else
+            mvn -q -DskipTests compile || exit $?
+        fi
+        java \
+            --add-opens=java.base/java.lang=ALL-UNNAMED \
+            --add-opens=java.base/java.util=ALL-UNNAMED \
+            --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \
+            --add-opens=java.base/java.io=ALL-UNNAMED \
+            --add-opens=java.base/java.nio=org.apache.arrow.memory.core,ALL-UNNAMED \
+            --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED \
+            -cp "target/classes:$(cat "$CP_FILE")" \
+            benchmark.Compliance --json-out "$JAVA_OUT" "${fmt_args[@]+"${fmt_args[@]}"}"
     )
     JAVA_ST=$?
     set -e
     if [[ "$JAVA_ST" -eq 0 && -s "$JAVA_OUT" ]]; then
+        python3 "$MERGE_PY" strip-pass "$JAVA_OUT"
         cp -f "$JAVA_OUT" "$LOG_DIR/latest-java.json"
     else
         echo -e "${YELLOW}⚠ java compliance exited ${JAVA_ST}${NC}"
+        [[ "$STATUS" -eq 0 ]] && STATUS="$JAVA_ST"
     fi
 fi
 if want_lang kotlin && [[ -x "$PROJECT_ROOT/kotlin/gradlew" && -f "$PROJECT_ROOT/kotlin/src/main/kotlin/benchmark/Compliance.kt" ]]; then
@@ -201,20 +218,22 @@ if want_lang kotlin && [[ -x "$PROJECT_ROOT/kotlin/gradlew" && -f "$PROJECT_ROOT
     KT_ST=$?
     set -e
     if [[ "$KT_ST" -eq 0 && -s "$KT_OUT" ]]; then
+        python3 "$MERGE_PY" strip-pass "$KT_OUT"
         cp -f "$KT_OUT" "$LOG_DIR/latest-kotlin.json"
     else
         echo -e "${YELLOW}⚠ kotlin compliance exited ${KT_ST}${NC}"
+        [[ "$STATUS" -eq 0 ]] && STATUS="$KT_ST"
     fi
 fi
 if want_lang csharp && command -v dotnet >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/c-sharp/src/Compliance.cs" ]]; then
     echo ""
     echo -e "${BLUE}csharp compliance…${NC}"
     CS_DLL="$PROJECT_ROOT/c-sharp/src/bin/Release/net10.0/GLD.SerializerBenchmark.dll"
-    # A DLL left from an earlier run hides a new adapter. Rebuild when sources are newer.
     if [[ ! -f "$CS_DLL" ]] || find "$PROJECT_ROOT/c-sharp/src" -name '*.cs' -newer "$CS_DLL" | grep -q .; then
         (cd "$PROJECT_ROOT/c-sharp/src" && dotnet build -c Release --nologo -v q) || true
     fi
     CS_PART="$LOG_DIR/csharp-parts"
+    rm -rf "$CS_PART"
     mkdir -p "$CS_PART"
     CS_SERS=(
         "System.Text.Json" "Json.Net" "Json.Net (Helper)" "SpanJson" "Utf8Json" "NetJSON"
@@ -224,23 +243,26 @@ if want_lang csharp && command -v dotnet >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT
         "LightProto" "Apache.Avro" "MS Bond Compact" "MS Bond Fast" "FlatSharp"
         "arrow-ipc" "parquet" "parquet-uncompressed" "PureHDF" "gld-kiln-asm"
     )
-    # NetJSON and ShapeShift use a per-case timeout inside Compliance.cs.
+    if [[ ${#ADAPTERS[@]} -gt 0 ]]; then
+        CS_SERS=("${ADAPTERS[@]}")
+    fi
+    # Cap parallel CLR workers (each limited to 2 GB via DOTNET_GCHeapHardLimit).
     export DOTNET_GCHeapHardLimit="${DOTNET_GCHeapHardLimit:-0x80000000}"
-    for s in "${CS_SERS[@]}"; do
-        safe=$(echo "$s" | tr ' /()' '____')
-        part="$CS_PART/${safe}.json"
-        set +e
-        # NetJSON spends about seven minutes on the JSON catalogs. 180s drops the row.
-        timeout 900 dotnet "$CS_DLL" compliance --serializer "$s" --json-out "$part" "${fmt_args[@]+"${fmt_args[@]}"}"
+    CS_JOBS="${CSHARP_JOBS:-4}"
+    (( CS_JOBS > NCPU )) && CS_JOBS="$NCPU"
+    printf '%s\0' "${CS_SERS[@]}" | xargs -0 -P "$CS_JOBS" -I {} bash -c '
+        s="$1"; dll="$2"; pdir="$3"; shift 3
+        safe=$(printf "%s" "$s" | tr " /()" "____")
+        part="$pdir/${safe}.json"
+        timeout 300 dotnet "$dll" compliance --serializer "$s" --json-out "$part" "$@"
         st=$?
-        set -e
         if [[ $st -ne 0 || ! -s "$part" ]]; then
-            echo -e "${YELLOW}⚠ csharp ${s} exited ${st}${NC}"
+            echo "⚠ csharp ${s} exited ${st}" >&2
             rm -f "$part" "$part.part"
         fi
-    done
+    ' _ {} "$CS_DLL" "$CS_PART" "${fmt_args[@]+"${fmt_args[@]}"}" || true
     CS_OUT="$LOG_DIR/${TS}-csharp.json"
-    python3 "$PROJECT_ROOT/compliance/scripts/merge_parts.py" merge "$CS_PART" "$CS_OUT" --lang csharp
+    python3 "$MERGE_PY" merge "$CS_PART" "$CS_OUT" --lang csharp
     if [[ -s "$CS_OUT" ]]; then
         cp -f "$CS_OUT" "$LOG_DIR/latest-csharp.json"
     fi
@@ -339,28 +361,29 @@ fi
 if want_lang zig && [[ -n "$ZIG_BIN" && -f "$PROJECT_ROOT/zig/build.zig" ]]; then
     echo ""
     echo -e "${BLUE}zig compliance…${NC}"
-    (cd "$PROJECT_ROOT/zig" && "$ZIG_BIN" build -Doptimize=ReleaseSafe) || true
+    # Build compliance target only so ReleaseSafe never clobbers the ReleaseFast bench binary.
+    (cd "$PROJECT_ROOT/zig" && "$ZIG_BIN" build compliance-bin -Doptimize=ReleaseSafe) || true
     ZIG_EXE="$PROJECT_ROOT/zig/zig-out/bin/compliance"
     if [[ -x "$ZIG_EXE" ]]; then
         ZIG_PART="$LOG_DIR/zig-parts"
+        rm -rf "$ZIG_PART"
         mkdir -p "$ZIG_PART"
         ZIG_FMTS=(json yaml toml protobuf msgpack capnp cbor flatbuffers zon arrow avro)
         if [[ ${#FORMATS[@]} -gt 0 ]]; then
             ZIG_FMTS=("${FORMATS[@]}")
         fi
-        for zf in "${ZIG_FMTS[@]}"; do
-            zpart="$ZIG_PART/${zf}.json"
-            set +e
-            timeout 120 "$ZIG_EXE" --format "$zf" --json-out "$zpart"
+        printf '%s\0' "${ZIG_FMTS[@]}" | xargs -0 -P "$NCPU" -I {} bash -c '
+            zf="$1"; exe="$2"; pdir="$3"
+            zpart="$pdir/${zf}.json"
+            timeout 120 "$exe" --format "$zf" --json-out "$zpart"
             zst=$?
-            set -e
             if [[ $zst -ne 0 || ! -s "$zpart" ]]; then
-                echo -e "${YELLOW}⚠ zig ${zf} exited ${zst}${NC}"
+                echo "⚠ zig ${zf} exited ${zst}" >&2
                 rm -f "$zpart"
             fi
-        done
+        ' _ {} "$ZIG_EXE" "$ZIG_PART" || true
         ZIG_OUT="$LOG_DIR/${TS}-zig.json"
-        python3 "$PROJECT_ROOT/compliance/scripts/merge_parts.py" merge "$ZIG_PART" "$ZIG_OUT" --lang zig
+        python3 "$MERGE_PY" merge "$ZIG_PART" "$ZIG_OUT" --lang zig
         if [[ -s "$ZIG_OUT" ]]; then
             cp -f "$ZIG_OUT" "$LOG_DIR/latest-zig.json"
         fi
@@ -392,64 +415,70 @@ if want_lang fortran && [[ -f "$PROJECT_ROOT/fortran/app/compliance.f90" ]]; the
         done
         python3 "$PROJECT_ROOT/fortran/scripts/compliance_report.py" --out "$FORTRAN_OUT" "${FMT_ARGS[@]+"${FMT_ARGS[@]}"}" || true
         if [[ -s "$FORTRAN_OUT" ]]; then
+            python3 "$MERGE_PY" strip-pass "$FORTRAN_OUT"
             cp -f "$FORTRAN_OUT" "$LOG_DIR/latest-fortran.json"
         fi
     fi
 fi
-CJSON_H="$PROJECT_ROOT/c/third_party/cJSON/cJSON.h"
 if want_lang mojo && command -v pixi >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/mojo/src/compliance.mojo" ]]; then
     echo ""
     echo -e "${BLUE}mojo compliance…${NC}"
     MOJO_OUT="$LOG_DIR/${TS}-mojo.json"
     MOJO_BIN="$LOG_DIR/mojo-compliance"
     MOJO_PART="$LOG_DIR/mojo-parts"
+    MOJO_TIMEOUT="${MOJO_CHUNK_TIMEOUT:-5}"
+    MOJO_JOBS="${MOJO_JOBS:-$NCPU}"
     rm -rf "$MOJO_PART"
     mkdir -p "$MOJO_PART"
-    (
-        cd "$PROJECT_ROOT/mojo"
-        if [[ ! -d .pixi/envs/default ]]; then
-            pixi install
-        fi
-        if [[ ! -d vendor/gldjson_src ]]; then
-            ./scripts/fetch-vendors.sh
-        fi
-        pixi run mojo build \
-            -I src -I vendor/cbor_src -I vendor/pb_src -I vendor/toml_src \
-            -I vendor/ehsanmok_src -I vendor/gldjson_src -I vendor/yaml_src \
-            -I vendor/msgpack_src -I vendor/fb_src -I vendor/avro_src \
-            -I vendor/emberjson_src -I vendor/bson_src \
-            -I vendor/ion_src -I vendor/smile_src -I vendor/gldtoml_src \
-            -I vendor/arrow_src -I vendor/parquet_src -I vendor/hdf5_src \
-            -I vendor/kiln_src \
-            src/compliance.mojo -o "$MOJO_BIN"
-    ) || true
-    if [[ -x "$MOJO_BIN" ]]; then
-        python3 "$PROJECT_ROOT/compliance/scripts/merge_parts.py" split-mojo "$PROJECT_ROOT/compliance/data" "$MOJO_PART"
-        for chunk in "$MOJO_PART"/*.json; do
-            [[ "$chunk" == *-out.json ]] && continue
-            list="$chunk.list"
-            printf '%s\n' "$chunk" > "$list"
-            out="${chunk%.json}-out.json"
-            set +e
-            timeout 25 "$MOJO_BIN" --json-out "$out" --list "$list" "${fmt_args[@]+"${fmt_args[@]}"}"
-            st=$?
-            set -e
-            if [[ $st -eq 124 ]]; then
-                echo -e "${YELLOW}⚠ mojo chunk $(basename "$chunk") timed out${NC}"
-                python3 "$PROJECT_ROOT/compliance/scripts/merge_parts.py" timeout-mojo \
-                    "$chunk" "$out" "$PROJECT_ROOT/compliance/serializer-standards.json"
-            elif [[ $st -ne 0 || ! -s "$out" ]]; then
-                echo -e "${YELLOW}⚠ mojo chunk $(basename "$chunk") exited ${st}${NC}"
-                rm -f "$out"
-            fi
-        done
-        KILN_V2_BIN="$LOG_DIR/mojo-compliance-kiln-v2"
+    if [[ ! -x "$MOJO_BIN" || "$PROJECT_ROOT/mojo/src/compliance.mojo" -nt "$MOJO_BIN" ]]; then
         (
             cd "$PROJECT_ROOT/mojo"
+            if [[ ! -d .pixi/envs/default ]]; then
+                pixi install
+            fi
+            if [[ ! -d vendor/gldjson_src ]]; then
+                ./scripts/fetch-vendors.sh
+            fi
             pixi run mojo build \
-                -I src -I vendor/emberjson_src -I vendor/kiln_v2_src \
-                src/compliance_kiln_v2.mojo -o "$KILN_V2_BIN"
+                -I src -I vendor/cbor_src -I vendor/pb_src -I vendor/toml_src \
+                -I vendor/ehsanmok_src -I vendor/gldjson_src -I vendor/yaml_src \
+                -I vendor/msgpack_src -I vendor/fb_src -I vendor/avro_src \
+                -I vendor/emberjson_src -I vendor/bson_src \
+                -I vendor/ion_src -I vendor/smile_src -I vendor/gldtoml_src \
+                -I vendor/arrow_src -I vendor/parquet_src -I vendor/hdf5_src \
+                -I vendor/kiln_src \
+                src/compliance.mojo -o "$MOJO_BIN"
         ) || true
+    fi
+    if [[ -x "$MOJO_BIN" ]]; then
+        python3 "$MERGE_PY" split-mojo "$PROJECT_ROOT/compliance/data" "$MOJO_PART" \
+            --standards "$PROJECT_ROOT/compliance/serializer-standards.json" \
+            "${fmt_args[@]+"${fmt_args[@]}"}"
+        find "$MOJO_PART" -maxdepth 1 -name '*.json' ! -name '*-out.json' -print0 \
+            | xargs -0 -r -P "$MOJO_JOBS" -I {} bash -c '
+                chunk="$1"; bin="$2"; merge_py="$3"; stds="$4"; tsec="$5"; shift 5
+                list="${chunk}.list"
+                printf "%s\n" "$chunk" > "$list"
+                out="${chunk%.json}-out.json"
+                timeout "$tsec" "$bin" --json-out "$out" --list "$list" "$@"
+                st=$?
+                if [[ $st -eq 124 ]]; then
+                    echo "⚠ mojo chunk $(basename "$chunk") timed out (${tsec}s)" >&2
+                    python3 "$merge_py" timeout-mojo "$chunk" "$out" "$stds" --timeout "$tsec"
+                elif [[ $st -ne 0 || ! -s "$out" ]]; then
+                    echo "⚠ mojo chunk $(basename "$chunk") exited ${st}" >&2
+                    rm -f "$out"
+                fi
+            ' _ {} "$MOJO_BIN" "$MERGE_PY" "$PROJECT_ROOT/compliance/serializer-standards.json" "$MOJO_TIMEOUT" "${fmt_args[@]+"${fmt_args[@]}"}" || true
+        KILN_V2_BIN="$LOG_DIR/mojo-compliance-kiln-v2"
+        if [[ ! -x "$KILN_V2_BIN" || "$PROJECT_ROOT/mojo/src/compliance_kiln_v2.mojo" -nt "$KILN_V2_BIN" ]]; then
+            (
+                cd "$PROJECT_ROOT/mojo"
+                pixi run mojo build \
+                    -I src -I vendor/emberjson_src -I vendor/kiln_v2_src \
+                    src/compliance_kiln_v2.mojo -o "$KILN_V2_BIN"
+            ) || true
+        fi
         if [[ -x "$KILN_V2_BIN" ]]; then
             "$KILN_V2_BIN" \
                 --catalog "$PROJECT_ROOT/compliance/data/kiln/v2.json" \
@@ -458,7 +487,7 @@ if want_lang mojo && command -v pixi >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/moj
         else
             echo -e "${YELLOW}⚠ kiln v2 compliance failed to build${NC}"
         fi
-        python3 "$PROJECT_ROOT/compliance/scripts/merge_parts.py" merge "$MOJO_PART" "$MOJO_OUT" --lang mojo --pattern "*-out.json"
+        python3 "$MERGE_PY" merge "$MOJO_PART" "$MOJO_OUT" --lang mojo --pattern "*-out.json"
         if [[ -s "$MOJO_OUT" ]]; then
             cp -f "$MOJO_OUT" "$LOG_DIR/latest-mojo.json"
         fi
@@ -469,8 +498,10 @@ fi
 if want_lang c && command -v cmake >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/c/CMakeLists.txt" ]]; then
     echo ""
     echo -e "${BLUE}c compliance (mapping-driven)…${NC}"
-    cmake -S "$PROJECT_ROOT/c" -B "$PROJECT_ROOT/c/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
-    if cmake --build "$PROJECT_ROOT/c/build" --target c_compliance -j"$(nproc 2>/dev/null || echo 2)"; then
+    if [[ ! -f "$PROJECT_ROOT/c/build/CMakeCache.txt" ]]; then
+        cmake -S "$PROJECT_ROOT/c" -B "$PROJECT_ROOT/c/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+    fi
+    if cmake --build "$PROJECT_ROOT/c/build" --target c_compliance -j"$NCPU"; then
         run_lang c "$PROJECT_ROOT/c/build/c_compliance"
     else
         echo -e "${YELLOW}⚠ c_compliance failed to build${NC}"

@@ -11,6 +11,12 @@
 #include <sys/stat.h>
 #include <errno.h>
 
+uint64_t bench_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
 static int mkdir_p(const char *path) {
     char tmp[512];
     snprintf(tmp, sizeof(tmp), "%s", path);
@@ -106,7 +112,8 @@ static void fill_v2_fixture(test_fixture_t *fx, const char *type_id, int seed, i
 static int run_one_trial(serializer_t *S, test_fixture_t *fx, const char *type_id,
                          const char *mode, int n, uint8_t *buf, size_t buf_cap,
                          int repetitions, int r, const char *type_hash,
-                         csv_logger_t *log, int record_ro, int *run_order, int pos) {
+                         csv_logger_t *log, int record_ro, int *run_order, int pos,
+                         size_t *gz_cache, size_t *zs_cache, int *compress_done) {
     size_t out_len = 0;
     test_fixture_t out_fx;
     memset(&out_fx, 0, sizeof(out_fx));
@@ -182,13 +189,27 @@ static int run_one_trial(serializer_t *S, test_fixture_t *fx, const char *type_i
         const char *sm = "";
         if (mode && strcmp(mode, "stream") == 0)
             sm = native_stream ? "native" : "adapted";
-        size_t gz = 0, zs = 0;
-        bench_compress_sizes(buf, out_len, &gz, &zs);
+        if (!*compress_done) {
+            *gz_cache = 0;
+            *zs_cache = 0;
+            bench_compress_sizes(buf, out_len, gz_cache, zs_cache);
+            *compress_done = 1;
+        }
         csv_logger_write(log, mode, type_id, repetitions, r, S->name,
                          t1 - t0, t2 - t1, out_len, 1.0, S->version,
-                         n, type_hash, sm, ro, sp, gz, zs);
+                         n, type_hash, sm, ro, sp, *gz_cache, *zs_cache);
     }
     return 0;
+}
+
+static bool eq_ci_n(const char *a, const char *b, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + 32);
+        if (ca != cb) return false;
+    }
+    return true;
 }
 
 static bool name_match(const char *name, const char *filter) {
@@ -196,6 +217,20 @@ static bool name_match(const char *name, const char *filter) {
     if (!filter || !filter[0]) return true;
     if (!name) return false;
     n = strlen(name);
+    if (strchr(filter, ',') != NULL) {
+        const char *p = filter;
+        while (*p) {
+            const char *comma = strchr(p, ',');
+            const char *end = comma ? comma : p + strlen(p);
+            while (p < end && (*p == ' ' || *p == '\t')) p++;
+            while (end > p && (end[-1] == ' ' || end[-1] == '\t')) end--;
+            size_t tlen = (size_t)(end - p);
+            if (tlen == n && eq_ci_n(name, p, n)) return true;
+            if (!comma) break;
+            p = comma + 1;
+        }
+        return false;
+    }
     f = strlen(filter);
     for (i = 0; i + f <= n; i++) {
         for (j = 0; j < f; j++) {
@@ -483,6 +518,13 @@ int run_benchmarks_v2(int repetitions, const char *log_dir,
             ready_idx[ready_n++] = si;
         }
 
+        size_t gz_cache[BENCH_MAX_SERIALIZERS][2];
+        size_t zs_cache[BENCH_MAX_SERIALIZERS][2];
+        int compress_done[BENCH_MAX_SERIALIZERS][2];
+        memset(gz_cache, 0, sizeof gz_cache);
+        memset(zs_cache, 0, sizeof zs_cache);
+        memset(compress_done, 0, sizeof compress_done);
+
         if (strcmp(strategy, "none") == 0) {
             /* Legacy: serializer → mode → all reps */
             for (int ri = 0; ri < ready_n; ri++) {
@@ -496,7 +538,9 @@ int run_benchmarks_v2(int repetitions, const char *log_dir,
                         if (had_error) break;
                         if (run_one_trial(S, &fx, type_id, mode, n, buf, sizeof(buf),
                                           repetitions, r, type_hash, log,
-                                          record_ro, &run_order, 0) != 0) {
+                                          record_ro, &run_order, 0,
+                                          &gz_cache[si][mi], &zs_cache[si][mi],
+                                          &compress_done[si][mi]) != 0) {
                             had_error = 1;
                             failed[si] = 1;
                         }
@@ -529,7 +573,9 @@ int run_benchmarks_v2(int repetitions, const char *log_dir,
                         serializer_t *S = &sers[si];
                         if (run_one_trial(S, &fx, type_id, mode, n, buf, sizeof(buf),
                                           repetitions, r, type_hash, log,
-                                          record_ro, &run_order, pos) != 0) {
+                                          record_ro, &run_order, pos,
+                                          &gz_cache[si][mi], &zs_cache[si][mi],
+                                          &compress_done[si][mi]) != 0) {
                             failed[si] = 1;
                         }
                     }

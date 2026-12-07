@@ -6,6 +6,8 @@ import csv
 import os
 from typing import Dict, List, Optional, Tuple
 
+from .config_loader import infer_language_from_path
+
 
 def parse_csv_file(filepath: str, language_hint: Optional[str] = None) -> Tuple[List[Dict], int]:
     """Parse benchmark CSV file and return (records, skipped_count).
@@ -20,94 +22,82 @@ def parse_csv_file(filepath: str, language_hint: Optional[str] = None) -> Tuple[
     if not filepath or not os.path.exists(filepath):
         return records, 0
 
-    # Infer language from path if not provided
     if language_hint is None:
-        low = filepath.replace("\\", "/").lower()
-        # Longer / more specific path tokens first (cpp before c; javascript before…).
-        for token, lang in (
-            ("/csharp/", "csharp"),
-            ("/c-sharp/", "csharp"),
-            ("/python/", "python"),
-            ("/rust/", "rust"),
-            ("/javascript/", "javascript"),
-            ("/logs/go/", "go"),
-            ("/go/", "go"),
-            ("/kotlin/", "kotlin"),
-            ("/java/", "java"),
-            ("/swift/", "swift"),
-            ("/mojo/", "mojo"),
-            ("/php/", "php"),
-            ("/zig/", "zig"),
-            ("/cpp/", "cpp"),
-            ("/logs/c/", "c"),
-        ):
-            if token in low:
-                language_hint = lang
-                break
-        if language_hint is None:
-            # Segment-based fallback. Prefer cpp over bare "c" (logs/cpp must not
-            # become Language=c). Exact segment match avoids "compat"/"case" false hits.
-            parts = [p for p in low.split("/") if p]
-            if "cpp" in parts or "c++" in parts or "cxx" in parts:
-                language_hint = "cpp"
-            elif "kotlin" in parts:
-                language_hint = "kotlin"
-            elif "java" in parts:
-                language_hint = "java"
-            elif "swift" in parts:
-                language_hint = "swift"
-            elif "mojo" in parts:
-                language_hint = "mojo"
-            elif "c" in parts:
-                language_hint = "c"
-            elif low.endswith(("/c", "/c/", "/c.csv")):
-                language_hint = "c"
+        language_hint = infer_language_from_path(filepath)
+    fallback_lang = (language_hint or "").strip()
 
-    with open(filepath, "r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
+    with open(filepath, "r", encoding="utf-8", newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader, None)
+        if not header:
+            return records, 0
+        col = {name: i for i, name in enumerate(header)}
+        i_lang = col.get("Language", -1)
+        i_sos = col.get("StringOrStream", -1)
+        i_td = col.get("TestDataName", -1)
+        i_reps = col.get("Repetitions", -1)
+        i_rep_i = col.get("RepetitionIndex", -1)
+        i_ser = col.get("SerializerName", -1)
+        i_tser = col.get("TimeSer", -1)
+        i_tdes = col.get("TimeDeser", -1)
+        i_size = col.get("Size", -1)
+        i_ttot = col.get("TimeSerAndDeser", -1)
+        i_oser = col.get("OpPerSecSer", -1)
+        i_odes = col.get("OpPerSecDeser", -1)
+        i_otot = col.get("OpPerSecSerAndDeser", -1)
+
+        opt_int = [
+            (name, col[name])
+            for name in (
+                "MemoryPeakBytes",
+                "DataTypeInstanceCount",
+                "SizeGzip",
+                "SizeZstd",
+                "RunOrder",
+                "SchedulePosition",
+            )
+            if name in col
+        ]
+        i_fid = col.get("FidelityScore", -1)
+        i_ver = col.get("SerializerVersion", -1)
+        opt_str = [
+            (name, col[name])
+            for name in ("NativeKind", "StreamMode", "TypeConfigHash")
+            if name in col
+        ]
+
+        append = records.append
         for row in reader:
+            n = len(row)
             try:
-                lang = (row.get("Language") or language_hint or "").strip()
-                record = {
+                raw_lang = row[i_lang] if 0 <= i_lang < n else ""
+                lang = raw_lang.strip() if raw_lang else fallback_lang
+                record: Dict = {
                     "Language": lang,
-                    "StringOrStream": row.get("StringOrStream", ""),
-                    "TestDataName": row.get("TestDataName", ""),
-                    "Repetitions": int(row.get("Repetitions", 0) or 0),
-                    "RepetitionIndex": int(row.get("RepetitionIndex", 0) or 0),
-                    "SerializerName": row.get("SerializerName", ""),
-                    "TimeSer": int(float(row.get("TimeSer", 0) or 0)),
-                    "TimeDeser": int(float(row.get("TimeDeser", 0) or 0)),
-                    "Size": int(float(row.get("Size", 0) or 0)),
-                    "TimeSerAndDeser": int(float(row.get("TimeSerAndDeser", 0) or 0)),
-                    "OpPerSecSer": float(row.get("OpPerSecSer", 0) or 0),
-                    "OpPerSecDeser": float(row.get("OpPerSecDeser", 0) or 0),
-                    "OpPerSecSerAndDeser": float(row.get("OpPerSecSerAndDeser", 0) or 0),
+                    "StringOrStream": row[i_sos] if 0 <= i_sos < n else "",
+                    "TestDataName": row[i_td] if 0 <= i_td < n else "",
+                    "Repetitions": int(row[i_reps] or 0) if 0 <= i_reps < n else 0,
+                    "RepetitionIndex": int(row[i_rep_i] or 0) if 0 <= i_rep_i < n else 0,
+                    "SerializerName": row[i_ser] if 0 <= i_ser < n else "",
+                    "TimeSer": int(float(row[i_tser] or 0)) if 0 <= i_tser < n else 0,
+                    "TimeDeser": int(float(row[i_tdes] or 0)) if 0 <= i_tdes < n else 0,
+                    "Size": int(float(row[i_size] or 0)) if 0 <= i_size < n else 0,
+                    "TimeSerAndDeser": int(float(row[i_ttot] or 0)) if 0 <= i_ttot < n else 0,
+                    "OpPerSecSer": float(row[i_oser] or 0) if 0 <= i_oser < n else 0.0,
+                    "OpPerSecDeser": float(row[i_odes] or 0) if 0 <= i_odes < n else 0.0,
+                    "OpPerSecSerAndDeser": float(row[i_otot] or 0) if 0 <= i_otot < n else 0.0,
                 }
-                if "MemoryPeakBytes" in row and row["MemoryPeakBytes"] not in (None, ""):
-                    record["MemoryPeakBytes"] = int(float(row["MemoryPeakBytes"]))
-                if "FidelityScore" in row and row["FidelityScore"] not in (None, ""):
-                    record["FidelityScore"] = float(row["FidelityScore"])
-                if "SerializerVersion" in row and row["SerializerVersion"]:
-                    record["SerializerVersion"] = row["SerializerVersion"]
-                # Optional metadata (Rust v0.2+; ignored if absent for older CSVs)
-                if "NativeKind" in row and row["NativeKind"] not in (None, ""):
-                    record["NativeKind"] = str(row["NativeKind"]).strip()
-                if "StreamMode" in row and row["StreamMode"] not in (None, ""):
-                    record["StreamMode"] = str(row["StreamMode"]).strip()
-                # Optional batch columns
-                if "DataTypeInstanceCount" in row and row["DataTypeInstanceCount"] not in (None, ""):
-                    record["DataTypeInstanceCount"] = int(float(row["DataTypeInstanceCount"]))
-                if "TypeConfigHash" in row and row["TypeConfigHash"] not in (None, ""):
-                    record["TypeConfigHash"] = str(row["TypeConfigHash"]).strip()
-                if "SizeGzip" in row and row["SizeGzip"] not in (None, ""):
-                    record["SizeGzip"] = int(float(row["SizeGzip"]))
-                if "SizeZstd" in row and row["SizeZstd"] not in (None, ""):
-                    record["SizeZstd"] = int(float(row["SizeZstd"]))
-                if "RunOrder" in row and row["RunOrder"] not in (None, ""):
-                    record["RunOrder"] = int(float(row["RunOrder"]))
-                if "SchedulePosition" in row and row["SchedulePosition"] not in (None, ""):
-                    record["SchedulePosition"] = int(float(row["SchedulePosition"]))
-                records.append(record)
+                if 0 <= i_fid < n and row[i_fid]:
+                    record["FidelityScore"] = float(row[i_fid])
+                if 0 <= i_ver < n and row[i_ver]:
+                    record["SerializerVersion"] = row[i_ver]
+                for name, idx in opt_int:
+                    if idx < n and row[idx]:
+                        record[name] = int(float(row[idx]))
+                for name, idx in opt_str:
+                    if idx < n and row[idx]:
+                        record[name] = row[idx].strip()
+                append(record)
             except (ValueError, KeyError, TypeError) as e:
                 skipped += 1
                 print(f"Warning: Skipping malformed row: {row}, error: {e}")

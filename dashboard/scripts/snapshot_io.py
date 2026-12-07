@@ -22,7 +22,7 @@ def load_json_gz(path) -> dict:
     return data
 
 
-def write_json_gz(path, payload: dict) -> None:
+def write_json_gz(path, payload: dict, *, update_roster: bool = True) -> None:
     """Write compact gzip JSON. A stats_*_latest file also updates the roster."""
     path = Path(path)
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -30,6 +30,7 @@ def write_json_gz(path, payload: dict) -> None:
     with gzip.open(tmp, "wb", compresslevel=9) as handle:
         handle.write(raw)
     tmp.replace(path)
-    from bench_versions import note_stats_file
+    if update_roster:
+        from bench_versions import note_stats_file
 
-    note_stats_file(path, payload)
+        note_stats_file(path, payload)

@@ -16,28 +16,23 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+_ANALYSIS_SRC = ROOT / "analysis" / "src"
+if str(_ANALYSIS_SRC) not in sys.path:
+    sys.path.insert(0, str(_ANALYSIS_SRC))
+
+from benchmark_analysis.config_loader import known_language_ids, language_docs_dir  # noqa: E402
+
 CATALOG = ROOT / "config" / "serializer-sources.json"
 SPECIFICS_CFG = ROOT / "config" / "serializer-specifics.json"
 
-# dashboard language id → docs path
+# dashboard language id → docs path (derived from config/benchmark_config.yaml)
 DOCS = {
-    "python": ROOT / "docs" / "python" / "index.md",
-    "go": ROOT / "docs" / "go" / "index.md",
-    "java": ROOT / "docs" / "java" / "index.md",
-    "javascript": ROOT / "docs" / "javascript" / "index.md",
-    "csharp": ROOT / "docs" / "c-sharp" / "index.md",
-    "rust": ROOT / "docs" / "rust" / "index.md",
-    "c": ROOT / "docs" / "c" / "index.md",
-    "cpp": ROOT / "docs" / "cpp" / "index.md",
-    "kotlin": ROOT / "docs" / "kotlin" / "index.md",
-    "php": ROOT / "docs" / "php" / "index.md",
-    "swift": ROOT / "docs" / "swift" / "index.md",
-    "zig": ROOT / "docs" / "zig" / "index.md",
-    "mojo": ROOT / "docs" / "mojo" / "index.md",
-    "fortran": ROOT / "docs" / "fortran" / "index.md",
+    lang: ROOT / "docs" / language_docs_dir(lang) / "index.md"
+    for lang in known_language_ids()
 }
 
 HEADING_RE = re.compile(r"^## (?:Registered )?Serializers(?:\s+\(.*\))?\s*$", re.M)

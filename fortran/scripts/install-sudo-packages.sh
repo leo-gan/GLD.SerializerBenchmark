@@ -6,13 +6,11 @@
 # fortran-messagepack) build with the system gfortran 11.4 and the fpm
 # binary already in ~/.local/bin. You do not need this script for that work.
 #
-# gfortran-12
-#   Installed beside gfortran 11 as /usr/bin/gfortran-12. It does not replace
-#   /usr/bin/gfortran. yaFyaml's docs ask for gfortran 12 or newer.
+# gfortran-13
+#   Installed beside the system gfortran as /usr/bin/gfortran-13. The Fortran
+#   runner requires gfortran 13+ (matching scripts/check-host-requirements.sh).
 # libnetcdff-dev
-#   Fortran bindings for the later NetCDF row. The C library is already
-#   installed. On Ubuntu 22.04 this package is older than libnetcdf-dev;
-#   say so if a later build cannot link them.
+#   Fortran bindings for the NetCDF row.
 set -euo pipefail
 
 if [[ "$(id -u)" -eq 0 ]]; then
@@ -22,9 +20,9 @@ else
 fi
 
 "${APT[@]}" update
-"${APT[@]}" install -y gfortran-12 libnetcdff-dev
+"${APT[@]}" install -y gfortran-13 libnetcdff-dev
 
 echo
-echo "gfortran-12: $(gfortran-12 --version | head -1)"
+echo "gfortran-13: $(gfortran-13 --version | head -1)"
 dpkg -l libnetcdff-dev | awk '/^ii/{print $2, $3}'
 echo "Default gfortran is still: $(gfortran --version | head -1)"

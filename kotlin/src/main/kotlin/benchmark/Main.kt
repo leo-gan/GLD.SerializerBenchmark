@@ -136,6 +136,7 @@ fun main(args: Array<String>) {
                 byName[ser.name()] = p
             }
 
+            val expected = Fidelity.expectedForFidelity(fx.name, fx.value)
             for (mode in modes) {
                 for (rep in 0 until repetitions) {
                     val order: List<Prepared> =
@@ -162,9 +163,9 @@ fun main(args: Array<String>) {
                         try {
                             val m =
                                 if (mode == "bytes") {
-                                    measureBytes(ser, fx)
+                                    measureBytes(ser, fx, expected)
                                 } else {
-                                    measureStream(ser, fx, p.streamScratch)
+                                    measureStream(ser, fx, expected, p.streamScratch)
                                 }
                             var ro = -1
                             var sp = -1
@@ -236,7 +237,7 @@ private fun keep(o: Any?) {
     preventDce = o
 }
 
-private fun measureBytes(ser: BenchSerializer, fx: Fixture): Measure {
+private fun measureBytes(ser: BenchSerializer, fx: Fixture, expected: Any?): Measure {
     var t0 = System.nanoTime()
     val buf = ser.serializeBytes(fx)
     val serNs = System.nanoTime() - t0
@@ -246,13 +247,18 @@ private fun measureBytes(ser: BenchSerializer, fx: Fixture): Measure {
     val deserNs = System.nanoTime() - t0
     keep(out)
     out = ser.toDomain(out)
-    if (!Fidelity.check(Fidelity.expectedForFidelity(fx.name, fx.value), out)) {
+    if (!Fidelity.check(expected, out)) {
         throw IllegalStateException("roundtrip fidelity failed for ${ser.name()}")
     }
     return Measure(serNs, deserNs, buf.size)
 }
 
-private fun measureStream(ser: BenchSerializer, fx: Fixture, baos: ByteArrayOutputStream): Measure {
+private fun measureStream(
+    ser: BenchSerializer,
+    fx: Fixture,
+    expected: Any?,
+    baos: ByteArrayOutputStream,
+): Measure {
     baos.reset()
     var t0 = System.nanoTime()
     var n = ser.serializeStream(fx, baos)
@@ -265,7 +271,7 @@ private fun measureStream(ser: BenchSerializer, fx: Fixture, baos: ByteArrayOutp
     val deserNs = System.nanoTime() - t0
     keep(out)
     out = ser.toDomain(out)
-    if (!Fidelity.check(Fidelity.expectedForFidelity(fx.name, fx.value), out)) {
+    if (!Fidelity.check(expected, out)) {
         throw IllegalStateException("stream roundtrip fidelity failed for ${ser.name()}")
     }
     return Measure(serNs, deserNs, if (n > 0) n else baos.size())
