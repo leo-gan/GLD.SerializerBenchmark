@@ -58,6 +58,31 @@ def load_stats(root: Path, lang: str) -> dict | None:
     return None
 
 
+def flatten_group(g: dict) -> dict:
+    """Schema 2.2 stores metrics under variants[policy], not on the group."""
+    if g.get("median_size_bytes") or g.get("avg_ops_per_sec") or g.get("avg_time_total_ns"):
+        return g
+    variants = g.get("variants") or {}
+    if not isinstance(variants, dict) or not variants:
+        return g
+    policy = g.get("_policy") or "iqr_1.5"
+    v = variants.get(policy) or variants.get("iqr_1.5") or variants.get("all") or {}
+    if not isinstance(v, dict) or not v:
+        return g
+    out = dict(g)
+    for key in (
+        "median_size_bytes",
+        "avg_ops_per_sec",
+        "avg_time_total_ns",
+        "avg_time_ser_ns",
+        "avg_time_deser_ns",
+        "mean_fidelity",
+    ):
+        if key in v:
+            out[key] = v[key]
+    return out
+
+
 def flag_group(groups: list[dict], *, size_ratio: float, ops_ratio: float) -> list[tuple]:
     """Return list of (serializer, mode, test_data, n, flags, size, ops)."""
     out = []
@@ -308,7 +333,12 @@ def main() -> int:
             print("  no stats JSON — skip aggregate flags\n")
             continue
 
-        groups = stats["groups"]
+        policy = stats.get("default_filter_policy") or "iqr_1.5"
+        groups = []
+        for g in stats["groups"]:
+            flat = dict(g)
+            flat["_policy"] = policy
+            groups.append(flatten_group(flat))
         all_groups[lang] = groups
         by = defaultdict(list)
         for g in groups:
