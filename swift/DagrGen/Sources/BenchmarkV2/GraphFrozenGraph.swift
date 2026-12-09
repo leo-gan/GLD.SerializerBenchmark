@@ -20,7 +20,9 @@ public enum GraphFrozenGraph {
 
     public struct BookValues {
         public var orders: [UInt64] = []
+        public var _hasOrders: Bool = true
         public var people: [UInt64] = []
+        public var _hasPeople: Bool = true
     }
 
     public protocol RegionArena: AnyObject {
@@ -133,14 +135,22 @@ public enum GraphFrozenGraph {
             get {
                 return __graph.arenaOfBook[__index].orders.map { Order(__packed: $0, __graph: __graph) }
             }
-            nonmutating set { __graph.arenaOfBook[__index].orders = newValue.map { $0.__packed } }
+            nonmutating set { __graph.arenaOfBook[__index]._hasOrders = true; __graph.arenaOfBook[__index].orders = newValue.map { $0.__packed } }
         }
         public var people: [Person<Arena>] {
             get {
                 return __graph.arenaOfBook[__index].people.map { Person(__packed: $0, __graph: __graph) }
             }
-            nonmutating set { __graph.arenaOfBook[__index].people = newValue.map { $0.__packed } }
+            nonmutating set { __graph.arenaOfBook[__index]._hasPeople = true; __graph.arenaOfBook[__index].people = newValue.map { $0.__packed } }
         }
+        /// Whether `orders` is present. An absent array reads as `[]`, like an empty one.
+        public var hasOrders: Bool { __graph.arenaOfBook[__index]._hasOrders || !__graph.arenaOfBook[__index].orders.isEmpty }
+        /// Makes `orders` absent (assigning an array, an empty one included, makes it present).
+        public func clearOrders() { __graph.arenaOfBook[__index].orders = []; __graph.arenaOfBook[__index]._hasOrders = false }
+        /// Whether `people` is present. An absent array reads as `[]`, like an empty one.
+        public var hasPeople: Bool { __graph.arenaOfBook[__index]._hasPeople || !__graph.arenaOfBook[__index].people.isEmpty }
+        /// Makes `people` absent (assigning an array, an empty one included, makes it present).
+        public func clearPeople() { __graph.arenaOfBook[__index].people = []; __graph.arenaOfBook[__index]._hasPeople = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -160,6 +170,18 @@ public enum GraphFrozenGraph {
         public static var bookTypeId: Int { 3 }
         public var arenaOfBook: [BookValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Book<Arena<Brand>>? {
@@ -255,7 +277,10 @@ extension GraphFrozenGraph.Arena {
     func _adopt<S: GraphFrozenGraph.BookGraph>(_ src: GraphFrozenGraph.Book<S>, _ _seen: inout Set<UInt64>) throws -> GraphFrozenGraph.Book<GraphFrozenGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(3) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(3) << 48) | UInt64(src._index)) }
-        return newBook(orders: try src.orders.map { try _adopt($0, &_seen) }, people: try src.people.map { try _adopt($0, &_seen) })
+        let _n = newBook(orders: try src.orders.map { try _adopt($0, &_seen) }, people: try src.people.map { try _adopt($0, &_seen) })
+        if !src.hasOrders { _n.clearOrders() }
+        if !src.hasPeople { _n.clearPeople() }
+        return _n
     }
 }
 
@@ -731,13 +756,13 @@ extension GraphFrozenGraph.Book: ArenaGraphStorable {
         if let offset = try builder.beginStoring(nodeId: cycleIdentifier) {
             return offset
         }
-        let _peopleValueOffset = try self.people.store(with: builder)
-        let _ordersValueOffset = try self.orders.store(with: builder)
-        _ = try _peopleValueOffset.storeForwardPointer(with: builder)
-        _ = try _ordersValueOffset.storeForwardPointer(with: builder)
+        let _peopleValueOffset: BufferOffset? = try !self.hasPeople ? nil : self.people.store(with: builder)
+        let _ordersValueOffset: BufferOffset? = try !self.hasOrders ? nil : self.orders.store(with: builder)
+        _ = try _peopleValueOffset?.storeForwardPointer(with: builder)
+        _ = try _ordersValueOffset?.storeForwardPointer(with: builder)
         var _nilByte: UInt8 = 0
-        if !self.orders.isEmpty { _nilByte |= 1 }
-        if !self.people.isEmpty { _nilByte |= 2 }
+        if self.hasOrders { _nilByte |= 1 }
+        if self.hasPeople { _nilByte |= 2 }
         _ = try builder.store(number: _nilByte)
         let offset = builder.cursor
         try builder.finishStoring(nodeId: cycleIdentifier, offset: offset)
@@ -746,11 +771,15 @@ extension GraphFrozenGraph.Book: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        _ = try self.people.storePacked(with: builder)
-        _ = try self.orders.storePacked(with: builder)
+        if self.hasPeople {
+            _ = try self.people.storePacked(with: builder)
+        }
+        if self.hasOrders {
+            _ = try self.orders.storePacked(with: builder)
+        }
         var _nilByte: UInt8 = 0
-        if !self.orders.isEmpty { _nilByte |= 1 }
-        if !self.people.isEmpty { _nilByte |= 2 }
+        if self.hasOrders { _nilByte |= 1 }
+        if self.hasPeople { _nilByte |= 2 }
         _ = try builder.store(number: _nilByte)
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
         return builder.finishPackedStoring(nodeId: cycleIdentifier)
@@ -802,6 +831,7 @@ extension GraphFrozenGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreBook(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
@@ -810,6 +840,12 @@ extension GraphFrozenGraph.Arena {
         let idx = arenaOfRegion.count
         cache[start] = idx
         arenaOfRegion.append(GraphFrozenGraph.RegionValues())
+        _dagrPending.append { [unowned self] cache in try self._fillRegion(from: data, at: start, idx: idx, cache: &cache) }
+        return GraphFrozenGraph.Region(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillRegion(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = GraphFrozenGraph.RegionValues()
         let _obs0 = start + 0 < data.count ? data[start + 0] : UInt8(0)
         var _cur = start + 1
@@ -828,11 +864,11 @@ extension GraphFrozenGraph.Arena {
             _cur += 4
         }
         arenaOfRegion[idx] = values
-        return GraphFrozenGraph.Region(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreRegionFrozenPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> GraphFrozenGraph.Region<GraphFrozenGraph.Arena<Brand>> {
         if let idx = cache[start] { return GraphFrozenGraph.Region(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfRegion.count
         cache[start] = idx
         arenaOfRegion.append(GraphFrozenGraph.RegionValues())
@@ -845,12 +881,12 @@ extension GraphFrozenGraph.Arena {
         _cur += 1
         if _obs0 & 1 != 0 {
             let (_sv_code, _sb_code) = try restoreLEB(from: data, at: _cur); _cur += _sb_code
-            values.code = _dagrUTF8(data[_cur..<(_cur + Int(_sv_code))])
+            values.code = try _dagrStrictUTF8(data[_cur..<(_cur + Int(_sv_code))])
             _cur += Int(_sv_code)
         }
         if _obs0 & 2 != 0 {
             let (_sv_note, _sb_note) = try restoreLEB(from: data, at: _cur); _cur += _sb_note
-            values.note = _dagrUTF8(data[_cur..<(_cur + Int(_sv_note))])
+            values.note = try _dagrStrictUTF8(data[_cur..<(_cur + Int(_sv_note))])
             _cur += Int(_sv_note)
         }
         if _obs0 & 4 != 0 {
@@ -870,6 +906,12 @@ extension GraphFrozenGraph.Arena {
         let idx = arenaOfOrder.count
         cache[start] = idx
         arenaOfOrder.append(GraphFrozenGraph.OrderValues())
+        _dagrPending.append { [unowned self] cache in try self._fillOrder(from: data, at: start, idx: idx, cache: &cache) }
+        return GraphFrozenGraph.Order(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillOrder(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = GraphFrozenGraph.OrderValues()
         let _obs0 = start + 0 < data.count ? data[start + 0] : UInt8(0)
         var _cur = start + 1
@@ -888,11 +930,11 @@ extension GraphFrozenGraph.Arena {
             values.region = try _restoreRegion(from: data, at: _cur + _bd_region, cache: &cache).__packed
         }
         arenaOfOrder[idx] = values
-        return GraphFrozenGraph.Order(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreOrderFrozenPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> GraphFrozenGraph.Order<GraphFrozenGraph.Arena<Brand>> {
         if let idx = cache[start] { return GraphFrozenGraph.Order(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfOrder.count
         cache[start] = idx
         arenaOfOrder.append(GraphFrozenGraph.OrderValues())
@@ -905,7 +947,7 @@ extension GraphFrozenGraph.Arena {
         _cur += 1
         if _obs0 & 1 != 0 {
             let (_sv_sku, _sb_sku) = try restoreLEB(from: data, at: _cur); _cur += _sb_sku
-            values.sku = _dagrUTF8(data[_cur..<(_cur + Int(_sv_sku))])
+            values.sku = try _dagrStrictUTF8(data[_cur..<(_cur + Int(_sv_sku))])
             _cur += Int(_sv_sku)
         }
         if _obs0 & 2 != 0 {
@@ -930,6 +972,12 @@ extension GraphFrozenGraph.Arena {
         let idx = arenaOfPerson.count
         cache[start] = idx
         arenaOfPerson.append(GraphFrozenGraph.PersonValues())
+        _dagrPending.append { [unowned self] cache in try self._fillPerson(from: data, at: start, idx: idx, cache: &cache) }
+        return GraphFrozenGraph.Person(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillPerson(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = GraphFrozenGraph.PersonValues()
         let _obs0 = start + 0 < data.count ? data[start + 0] : UInt8(0)
         var _cur = start + 1
@@ -944,11 +992,11 @@ extension GraphFrozenGraph.Arena {
             values.next = try _restorePerson(from: data, at: _cur + _bd_next, cache: &cache).__packed
         }
         arenaOfPerson[idx] = values
-        return GraphFrozenGraph.Person(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restorePersonFrozenPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> GraphFrozenGraph.Person<GraphFrozenGraph.Arena<Brand>> {
         if let idx = cache[start] { return GraphFrozenGraph.Person(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfPerson.count
         cache[start] = idx
         arenaOfPerson.append(GraphFrozenGraph.PersonValues())
@@ -959,7 +1007,7 @@ extension GraphFrozenGraph.Arena {
         _cur += 1
         if _obs0 & 1 != 0 {
             let (_sv_name, _sb_name) = try restoreLEB(from: data, at: _cur); _cur += _sb_name
-            values.name = _dagrUTF8(data[_cur..<(_cur + Int(_sv_name))])
+            values.name = try _dagrStrictUTF8(data[_cur..<(_cur + Int(_sv_name))])
             _cur += Int(_sv_name)
         }
         if _obs0 & 2 != 0 {
@@ -976,77 +1024,95 @@ extension GraphFrozenGraph.Arena {
         let idx = arenaOfBook.count
         cache[start] = idx
         arenaOfBook.append(GraphFrozenGraph.BookValues())
-        var values = GraphFrozenGraph.BookValues()
-        var _cur = start + 1
-        let (_fwd_orders, _fwdB_orders) = try readV62(from: data, at: _cur)
-        _cur += _fwdB_orders
-        let (_h_orders, _hl_orders) = try restoreLEB(from: data, at: _cur + Int(_fwd_orders))
-        let _cnt_orders = Int(_h_orders >> 2); let _wc_orders = Int(_h_orders & 3)
-        let _es_orders = [1,2,4,8][_wc_orders]
-        let _base_orders = _cur + Int(_fwd_orders) + _hl_orders + _cnt_orders * _es_orders
-        var _arr_orders = [UInt64]()
-        for _k_orders in 0..<_cnt_orders {
-            let _ep_orders = _cur + Int(_fwd_orders) + _hl_orders + _k_orders * _es_orders
-            let _ro_orders = try readSignedRelOffset(from: data, at: _ep_orders, size: _es_orders)
-            if _ro_orders != 0 {
-                _arr_orders.append(try _restoreOrder(from: data, at: _base_orders + Int(_ro_orders) - 1, cache: &cache).__packed)
-            }
-        }
-        values.orders = _arr_orders
-        let (_fwd_people, _fwdB_people) = try readV62(from: data, at: _cur)
-        _cur += _fwdB_people
-        let (_h_people, _hl_people) = try restoreLEB(from: data, at: _cur + Int(_fwd_people))
-        let _cnt_people = Int(_h_people >> 2); let _wc_people = Int(_h_people & 3)
-        let _es_people = [1,2,4,8][_wc_people]
-        let _base_people = _cur + Int(_fwd_people) + _hl_people + _cnt_people * _es_people
-        var _arr_people = [UInt64]()
-        for _k_people in 0..<_cnt_people {
-            let _ep_people = _cur + Int(_fwd_people) + _hl_people + _k_people * _es_people
-            let _ro_people = try readSignedRelOffset(from: data, at: _ep_people, size: _es_people)
-            if _ro_people != 0 {
-                _arr_people.append(try _restorePerson(from: data, at: _base_people + Int(_ro_people) - 1, cache: &cache).__packed)
-            }
-        }
-        values.people = _arr_people
-        arenaOfBook[idx] = values
+        _dagrPending.append { [unowned self] cache in try self._fillBook(from: data, at: start, idx: idx, cache: &cache) }
         return GraphFrozenGraph.Book(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillBook(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
+        var values = GraphFrozenGraph.BookValues()
+        values._hasOrders = false; values._hasPeople = false
+        let _obs0 = start + 0 < data.count ? data[start + 0] : UInt8(0)
+        var _cur = start + 1
+        if _obs0 & 1 != 0 {
+            let (_fwd_orders, _fwdB_orders) = try readV62(from: data, at: _cur)
+            _cur += _fwdB_orders
+            let (_h_orders, _hl_orders) = try restoreLEB(from: data, at: _cur + Int(_fwd_orders))
+            let _cnt_orders = Int(_h_orders >> 2); let _wc_orders = Int(_h_orders & 3)
+            let _es_orders = [1,2,4,8][_wc_orders]
+            let _base_orders = _cur + Int(_fwd_orders) + _hl_orders + _cnt_orders * _es_orders
+            var _arr_orders = [UInt64]()
+            for _k_orders in 0..<_cnt_orders {
+                let _ep_orders = _cur + Int(_fwd_orders) + _hl_orders + _k_orders * _es_orders
+                let _ro_orders = try readSignedRelOffset(from: data, at: _ep_orders, size: _es_orders)
+                if _ro_orders != 0 {
+                    _arr_orders.append(try _restoreOrder(from: data, at: _base_orders + Int(_ro_orders) - 1, cache: &cache).__packed)
+                }
+            }
+            values._hasOrders = true; values.orders = _arr_orders
+        }
+        if _obs0 & 2 != 0 {
+            let (_fwd_people, _fwdB_people) = try readV62(from: data, at: _cur)
+            _cur += _fwdB_people
+            let (_h_people, _hl_people) = try restoreLEB(from: data, at: _cur + Int(_fwd_people))
+            let _cnt_people = Int(_h_people >> 2); let _wc_people = Int(_h_people & 3)
+            let _es_people = [1,2,4,8][_wc_people]
+            let _base_people = _cur + Int(_fwd_people) + _hl_people + _cnt_people * _es_people
+            var _arr_people = [UInt64]()
+            for _k_people in 0..<_cnt_people {
+                let _ep_people = _cur + Int(_fwd_people) + _hl_people + _k_people * _es_people
+                let _ro_people = try readSignedRelOffset(from: data, at: _ep_people, size: _es_people)
+                if _ro_people != 0 {
+                    _arr_people.append(try _restorePerson(from: data, at: _base_people + Int(_ro_people) - 1, cache: &cache).__packed)
+                }
+            }
+            values._hasPeople = true; values.people = _arr_people
+        }
+        arenaOfBook[idx] = values
     }
 
     private func _restoreBookFrozenPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> GraphFrozenGraph.Book<GraphFrozenGraph.Arena<Brand>> {
         if let idx = cache[start] { return GraphFrozenGraph.Book(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfBook.count
         cache[start] = idx
         arenaOfBook.append(GraphFrozenGraph.BookValues())
         var values = GraphFrozenGraph.BookValues()
+        values._hasOrders = false; values._hasPeople = false
         let (_, _blB) = try restoreLEB(from: data, at: start)
         var _cur = start + _blB
+        let _obs0 = _cur + 0 < data.count ? data[_cur + 0] : UInt8(0)
         _cur += 1
-        let (_bbl_orders, _bblB_orders) = try restoreLEB(from: data, at: _cur)
-        let _bend_orders = _cur + _bblB_orders + Int(_bbl_orders)
-        _cur += _bblB_orders
-        let (_cnt_orders, _cntB_orders) = try restoreLEB(from: data, at: _cur)
-        _cur += _cntB_orders
-        var _arr_orders = [UInt64]()
-        for _ in 0..<Int(_cnt_orders) {
-            let (_el_bl_orders, _el_blB_orders) = try restoreLEB(from: data, at: _cur)
-            _arr_orders.append(try _restoreOrderFrozenPacked(from: data, at: _cur, cache: &cache).__packed)
-            _cur += _el_blB_orders + Int(_el_bl_orders)
+        if _obs0 & 1 != 0 {
+            let (_bbl_orders, _bblB_orders) = try restoreLEB(from: data, at: _cur)
+            let _bend_orders = _cur + _bblB_orders + Int(_bbl_orders)
+            _cur += _bblB_orders
+            let (_cnt_orders, _cntB_orders) = try restoreLEB(from: data, at: _cur)
+            _cur += _cntB_orders
+            var _arr_orders = [UInt64]()
+            for _ in 0..<Int(_cnt_orders) {
+                let (_el_bl_orders, _el_blB_orders) = try restoreLEB(from: data, at: _cur)
+                _arr_orders.append(try _restoreOrderFrozenPacked(from: data, at: _cur, cache: &cache).__packed)
+                _cur += _el_blB_orders + Int(_el_bl_orders)
+            }
+            values._hasOrders = true; values.orders = _arr_orders
+            _cur = _bend_orders
         }
-        values.orders = _arr_orders
-        _cur = _bend_orders
-        let (_bbl_people, _bblB_people) = try restoreLEB(from: data, at: _cur)
-        let _bend_people = _cur + _bblB_people + Int(_bbl_people)
-        _cur += _bblB_people
-        let (_cnt_people, _cntB_people) = try restoreLEB(from: data, at: _cur)
-        _cur += _cntB_people
-        var _arr_people = [UInt64]()
-        for _ in 0..<Int(_cnt_people) {
-            let (_el_bl_people, _el_blB_people) = try restoreLEB(from: data, at: _cur)
-            _arr_people.append(try _restorePersonFrozenPacked(from: data, at: _cur, cache: &cache).__packed)
-            _cur += _el_blB_people + Int(_el_bl_people)
+        if _obs0 & 2 != 0 {
+            let (_bbl_people, _bblB_people) = try restoreLEB(from: data, at: _cur)
+            let _bend_people = _cur + _bblB_people + Int(_bbl_people)
+            _cur += _bblB_people
+            let (_cnt_people, _cntB_people) = try restoreLEB(from: data, at: _cur)
+            _cur += _cntB_people
+            var _arr_people = [UInt64]()
+            for _ in 0..<Int(_cnt_people) {
+                let (_el_bl_people, _el_blB_people) = try restoreLEB(from: data, at: _cur)
+                _arr_people.append(try _restorePersonFrozenPacked(from: data, at: _cur, cache: &cache).__packed)
+                _cur += _el_blB_people + Int(_el_bl_people)
+            }
+            values._hasPeople = true; values.people = _arr_people
+            _cur = _bend_people
         }
-        values.people = _arr_people
-        _cur = _bend_people
         arenaOfBook[idx] = values
         return GraphFrozenGraph.Book(__packed: UInt64(idx), __graph: self)
     }

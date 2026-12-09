@@ -3,6 +3,7 @@ import Foundation
 public enum StringsFrozenGraph {
     public struct StringsValues {
         public var items: [String] = []
+        public var _hasItems: Bool = true
     }
 
     public protocol StringsArena: AnyObject {
@@ -24,8 +25,12 @@ public enum StringsFrozenGraph {
 
         public var items: [String] {
             get { __graph.arenaOfStrings[__index].items }
-            nonmutating set { __graph.arenaOfStrings[__index].items = newValue }
+            nonmutating set { __graph.arenaOfStrings[__index]._hasItems = true; __graph.arenaOfStrings[__index].items = newValue }
         }
+        /// Whether `items` is present. An absent array reads as `[]`, like an empty one.
+        public var hasItems: Bool { __graph.arenaOfStrings[__index]._hasItems || !__graph.arenaOfStrings[__index].items.isEmpty }
+        /// Makes `items` absent (assigning an array, an empty one included, makes it present).
+        public func clearItems() { __graph.arenaOfStrings[__index].items = []; __graph.arenaOfStrings[__index]._hasItems = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -39,6 +44,18 @@ public enum StringsFrozenGraph {
         public static var stringsTypeId: Int { 0 }
         public var arenaOfStrings: [StringsValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Strings<Arena<Brand>>? {
@@ -68,7 +85,9 @@ extension StringsFrozenGraph.Arena {
     func _adopt<S: StringsFrozenGraph.StringsGraph>(_ src: StringsFrozenGraph.Strings<S>, _ _seen: inout Set<UInt64>) throws -> StringsFrozenGraph.Strings<StringsFrozenGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(0) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(0) << 48) | UInt64(src._index)) }
-        return newStrings(items: src.items)
+        let _n = newStrings(items: src.items)
+        if !src.hasItems { _n.clearItems() }
+        return _n
     }
 }
 
@@ -154,10 +173,10 @@ extension StringsFrozenGraph.Strings: ArenaGraphStorable {
         if let offset = try builder.beginStoring(nodeId: cycleIdentifier) {
             return offset
         }
-        let _itemsValueOffset = try self.items.store(with: builder)
-        _ = try _itemsValueOffset.storeForwardPointer(with: builder)
+        let _itemsValueOffset: BufferOffset? = try !self.hasItems ? nil : self.items.store(with: builder)
+        _ = try _itemsValueOffset?.storeForwardPointer(with: builder)
         var _nilByte: UInt8 = 0
-        if !self.items.isEmpty { _nilByte |= 1 }
+        if self.hasItems { _nilByte |= 1 }
         _ = try builder.store(number: _nilByte)
         let offset = builder.cursor
         try builder.finishStoring(nodeId: cycleIdentifier, offset: offset)
@@ -166,9 +185,11 @@ extension StringsFrozenGraph.Strings: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        _ = try self.items.storePacked(with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder)
+        }
         var _nilByte: UInt8 = 0
-        if !self.items.isEmpty { _nilByte |= 1 }
+        if self.hasItems { _nilByte |= 1 }
         _ = try builder.store(number: _nilByte)
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
         return builder.finishPackedStoring(nodeId: cycleIdentifier)
@@ -220,6 +241,7 @@ extension StringsFrozenGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreStrings(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
@@ -228,29 +250,43 @@ extension StringsFrozenGraph.Arena {
         let idx = arenaOfStrings.count
         cache[start] = idx
         arenaOfStrings.append(StringsFrozenGraph.StringsValues())
-        var values = StringsFrozenGraph.StringsValues()
-        var _cur = start + 1
-        let (_fwd_items, _fwdB_items) = try readV62(from: data, at: _cur)
-        _cur += _fwdB_items
-        values.items = try _restorePrimArray(type: String.self, from: data, at: _cur + Int(_fwd_items))
-        arenaOfStrings[idx] = values
+        _dagrPending.append { [unowned self] cache in try self._fillStrings(from: data, at: start, idx: idx, cache: &cache) }
         return StringsFrozenGraph.Strings(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillStrings(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
+        var values = StringsFrozenGraph.StringsValues()
+        values._hasItems = false
+        let _obs0 = start + 0 < data.count ? data[start + 0] : UInt8(0)
+        var _cur = start + 1
+        if _obs0 & 1 != 0 {
+            let (_fwd_items, _fwdB_items) = try readV62(from: data, at: _cur)
+            _cur += _fwdB_items
+            values._hasItems = true; values.items = try _restorePrimArray(type: String.self, from: data, at: _cur + Int(_fwd_items))
+        }
+        arenaOfStrings[idx] = values
     }
 
     private func _restoreStringsFrozenPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> StringsFrozenGraph.Strings<StringsFrozenGraph.Arena<Brand>> {
         if let idx = cache[start] { return StringsFrozenGraph.Strings(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfStrings.count
         cache[start] = idx
         arenaOfStrings.append(StringsFrozenGraph.StringsValues())
         var values = StringsFrozenGraph.StringsValues()
+        values._hasItems = false
         let (_, _blB) = try restoreLEB(from: data, at: start)
         var _cur = start + _blB
+        let _obs0 = _cur + 0 < data.count ? data[_cur + 0] : UInt8(0)
         _cur += 1
-        let (_bbl_items, _bblB_items) = try restoreLEB(from: data, at: _cur)
-        let _bend_items = _cur + _bblB_items + Int(_bbl_items)
-        _cur += _bblB_items
-        values.items = try _restorePackedComplexArray(from: data, at: _cur, { String(decoding: $0, as: UTF8.self) })
-        _cur = _bend_items
+        if _obs0 & 1 != 0 {
+            let (_bbl_items, _bblB_items) = try restoreLEB(from: data, at: _cur)
+            let _bend_items = _cur + _bblB_items + Int(_bbl_items)
+            _cur += _bblB_items
+            values._hasItems = true; values.items = try _restorePackedComplexArray(from: data, at: _cur, { try _dagrStrictUTF8($0) })
+            _cur = _bend_items
+        }
         arenaOfStrings[idx] = values
         return StringsFrozenGraph.Strings(__packed: UInt64(idx), __graph: self)
     }

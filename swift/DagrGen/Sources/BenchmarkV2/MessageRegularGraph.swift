@@ -75,6 +75,18 @@ public enum MessageRegularGraph {
         public var arenaOfMessage: [MessageValues] = []
         public init() {}
 
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
+
         private var _root: UInt64? = nil
         public var root: Message<Arena<Brand>>? {
             get { _root.map { Message(__packed: $0, __graph: self) } }
@@ -295,6 +307,7 @@ extension MessageRegularGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreMessage(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
@@ -303,6 +316,12 @@ extension MessageRegularGraph.Arena {
         let idx = arenaOfMessage.count
         cache[start] = idx
         arenaOfMessage.append(MessageRegularGraph.MessageValues())
+        _dagrPending.append { [unowned self] cache in try self._fillMessage(from: data, at: start, idx: idx, cache: &cache) }
+        return MessageRegularGraph.Message(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillMessage(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = MessageRegularGraph.MessageValues()
         let vtable = try restoreRTypeVTable(from: data, start: start)
         if 0 < vtable.count, let _off0 = vtable[0] {
@@ -332,11 +351,11 @@ extension MessageRegularGraph.Arena {
             values.f_string_2 = try String.restore(from: data, at: start + Int(_off7) + _fwdb7 + Int(_fwd7))
         }
         arenaOfMessage[idx] = values
-        return MessageRegularGraph.Message(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreMessagePacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> MessageRegularGraph.Message<MessageRegularGraph.Arena<Brand>> {
         if let idx = cache[start] { return MessageRegularGraph.Message(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfMessage.count
         cache[start] = idx
         arenaOfMessage.append(MessageRegularGraph.MessageValues())
@@ -390,7 +409,7 @@ extension MessageRegularGraph.Arena {
             if Int(_tag) >> 1 == 4 {
                 _cursor += _tagB
                 let (_sv_f_string, _sb_f_string) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_f_string
-                values.f_string = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_f_string))]); _cursor += Int(_sv_f_string)
+                values.f_string = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_f_string))]); _cursor += Int(_sv_f_string)
             }
         }
         if _cursor < _end {
@@ -416,7 +435,7 @@ extension MessageRegularGraph.Arena {
             if Int(_tag) >> 1 == 7 {
                 _cursor += _tagB
                 let (_sv_f_string_2, _sb_f_string_2) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_f_string_2
-                values.f_string_2 = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_f_string_2))]); _cursor += Int(_sv_f_string_2)
+                values.f_string_2 = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_f_string_2))]); _cursor += Int(_sv_f_string_2)
             }
         }
         arenaOfMessage[idx] = values

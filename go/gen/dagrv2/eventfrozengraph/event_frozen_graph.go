@@ -259,14 +259,21 @@ func (a EventAccessor) AttrsAll() iter.Seq[EventAttrAccessor] {
 	}
 }
 
-func walkEventAttr(a EventAttrAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkEventAttr(a EventAttrAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Key()
-	_, _ = a.Value()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.Key(); ok {
+			dagr.CheckText(s)
+		}
+	}
+	{
+		if s, ok := a.Value(); ok {
+			dagr.CheckText(s)
+		}
+	}
 }
 
 // ValidateEventAttr exercises every accessor path below a once, under recover, as Open does
@@ -275,27 +282,40 @@ func walkEventAttr(a EventAttrAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateEventAttr(a EventAttrAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkEventAttr(a, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkEventAttr(a, w, 0)
+	w.Drain()
 	return nil
 }
 
-func walkEvent(a EventAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkEvent(a EventAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.EventID()
-	_, _ = a.EventType()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.EventID(); ok {
+			dagr.CheckText(s)
+		}
+	}
+	{
+		if s, ok := a.EventType(); ok {
+			dagr.CheckText(s)
+		}
+	}
 	_, _ = a.OccurredAt()
-	_, _ = a.Producer()
+	{
+		if s, ok := a.Producer(); ok {
+			dagr.CheckText(s)
+		}
+	}
 	{
 		if n, ok := a.AttrsLen(); ok {
 			for i := 0; i < n; i++ {
-				walkEventAttr(a.AttrsAt(i), seen)
+				dagr.Later(seen, a.AttrsAt(i), walkEventAttr)
 			}
 		}
 	}
@@ -307,10 +327,12 @@ func walkEvent(a EventAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateEvent(a EventAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkEvent(a, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkEvent(a, w, 0)
+	w.Drain()
 	return nil
 }
 
@@ -319,16 +341,18 @@ func ValidateEvent(a EventAccessor) (err error) {
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
 func OpenEventFrozenGraph(buf []byte) (root EventAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = EventAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenEventFrozenGraphUnchecked(buf)
 	if err != nil {
 		return EventAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = EventAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkEvent(root, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkEvent(root, w, 0)
+	w.Drain()
 	return root, nil
 }
 

@@ -9,7 +9,7 @@ extension EventFrozenPackedGraph {
         public init(_ data: Foundation.Data, at pos: Int) {
             _data = data
             if pos >= 0, let (c, cB) = try? restoreLEB(from: data, at: pos) {
-                count = Int(c); _start = pos + cB
+                count = _dagrPos(c); _start = pos + cB
             } else { count = 0; _start = -1 }
         }
         public struct Iterator: IteratorProtocol {
@@ -21,7 +21,7 @@ extension EventFrozenPackedGraph {
                 guard _i < _acc.count, _p >= 0 else { return nil }
                 guard let (nb, nbB) = try? restoreLEB(from: _acc._data, at: _p) else { return nil }
                 let elem = try? EventAttrAccessor(data: _acc._data, at: _p)
-                _i += 1; _p += nbB + Int(nb)
+                _i += 1; _p += nbB + _dagrPos(nb)
                 return elem
             }
         }
@@ -32,7 +32,7 @@ extension EventFrozenPackedGraph {
             for _ in 0..<count {
                 let (nb, nbB) = try restoreLEB(from: _data, at: p)
                 try body(try EventAttrAccessor(data: _data, at: p))
-                p += nbB + Int(nb)
+                p += nbB + _dagrPos(nb)
             }
         }
         public func throwingMap<T>(_ transform: (EventAttrAccessor) throws -> T) throws -> [T] {
@@ -58,30 +58,30 @@ extension EventFrozenPackedGraph {
             _nodeStart = start
             let (_, _blB) = try restoreLEB(from: data, at: start)
             var _cur = start + _blB
-            let _obs0: UInt8 = _cur + 0 < data.count ? data[_cur + 0] : 0
+            let _obs0: UInt8 = _dagrByte(data, _cur + 0)
             _cur += 1
             if _obs0 & 1 != 0 {
                 let (_sv0, _svB0) = try restoreLEB(from: data, at: _cur)
                 _cur += _svB0
-                _r0 = _cur ..< (_cur + Int(_sv0))
-                _cur += Int(_sv0)
+                _r0 = _cur ..< (_cur + _dagrPos(_sv0))
+                _cur += _dagrPos(_sv0)
             }
             if _obs0 & 2 != 0 {
                 let (_sv1, _svB1) = try restoreLEB(from: data, at: _cur)
                 _cur += _svB1
-                _r1 = _cur ..< (_cur + Int(_sv1))
-                _cur += Int(_sv1)
+                _r1 = _cur ..< (_cur + _dagrPos(_sv1))
+                _cur += _dagrPos(_sv1)
             }
         }
 
         public var key: String? {
             guard let r = _r0 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
         public var value: String? {
             guard let r = _r1 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
     }
@@ -100,56 +100,58 @@ extension EventFrozenPackedGraph {
             _nodeStart = start
             let (_, _blB) = try restoreLEB(from: data, at: start)
             var _cur = start + _blB
-            let _obs0: UInt8 = _cur + 0 < data.count ? data[_cur + 0] : 0
+            let _obs0: UInt8 = _dagrByte(data, _cur + 0)
             _cur += 1
-            let _ebs0: UInt8 = _cur + 0 < data.count ? data[_cur + 0] : 0
+            let _ebs0: UInt8 = _dagrByte(data, _cur + 0)
             _cur += 1
             if _obs0 & 1 != 0 {
                 let (_sv0, _svB0) = try restoreLEB(from: data, at: _cur)
                 _cur += _svB0
-                _r0 = _cur ..< (_cur + Int(_sv0))
-                _cur += Int(_sv0)
+                _r0 = _cur ..< (_cur + _dagrPos(_sv0))
+                _cur += _dagrPos(_sv0)
             }
             if _obs0 & 2 != 0 {
                 let (_sv1, _svB1) = try restoreLEB(from: data, at: _cur)
                 _cur += _svB1
-                _r1 = _cur ..< (_cur + Int(_sv1))
-                _cur += Int(_sv1)
+                _r1 = _cur ..< (_cur + _dagrPos(_sv1))
+                _cur += _dagrPos(_sv1)
             }
             if _obs0 & 4 != 0 {
                 if _ebs0 & 1 != 0 {
                     _v2 = try Int64.restore(from: data, at: _cur); _cur += 8
                 } else {
                     let (_v, _vB) = try restoreLEB(from: data, at: _cur)
-                    _v2 = Int64(_v.fromZigZag); _cur += _vB
+                    _v2 = Int64(truncatingIfNeeded: _v.fromZigZag); _cur += _vB
                 }
             }
             if _obs0 & 8 != 0 {
                 let (_sv3, _svB3) = try restoreLEB(from: data, at: _cur)
                 _cur += _svB3
-                _r3 = _cur ..< (_cur + Int(_sv3))
-                _cur += Int(_sv3)
+                _r3 = _cur ..< (_cur + _dagrPos(_sv3))
+                _cur += _dagrPos(_sv3)
             }
-            let (_abl4, _ablB4) = try restoreLEB(from: data, at: _cur)
-            _r4 = (_cur + _ablB4) ..< (_cur + _ablB4 + Int(_abl4))
-            _cur += _ablB4 + Int(_abl4)
+            if _obs0 & 16 != 0 {
+                let (_abl4, _ablB4) = try restoreLEB(from: data, at: _cur)
+                _r4 = (_cur + _ablB4) ..< (_cur + _ablB4 + _dagrPos(_abl4))
+                _cur += _ablB4 + _dagrPos(_abl4)
+            }
         }
 
         public var event_id: String? {
             guard let r = _r0 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
         public var event_type: String? {
             guard let r = _r1 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
         public var occurred_at: Int64? { return _v2 }
 
         public var producer: String? {
             guard let r = _r3 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
         public var attrs: PackedEventAttrNodeArrayAccessor {
@@ -165,7 +167,7 @@ extension EventFrozenPackedGraph {
     public static func lazyRoot(from data: Foundation.Data, at start: Int) throws -> EventAccessor {
         let (framing, hdrBytes) = try restoreLEB(from: data, at: start)
         guard (framing & 1) == 0 else { throw ArenaRestoreError.missingHeader }
-        return try EventAccessor(data: data, at: start + hdrBytes + Int(framing >> 2))
+        return try EventAccessor(data: data, at: start + hdrBytes + _dagrPos(framing >> 2))
     }
 
 

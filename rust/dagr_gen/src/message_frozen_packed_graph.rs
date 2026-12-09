@@ -300,15 +300,21 @@ impl<'arena, G: MessageFrozenPackedGraphGraph> Message<'arena, G> {
 
 fn _restore_message<'arena, G: MessageFrozenPackedGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Message<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Message<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::MESSAGE_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_message().borrow();
         let _ = &a;
         return Ok(Message { index: idx, graph: arena });
-    }
+        }
+    };
     let (_, _fp_leb_sz) = crate::dagr_runtime::read_leb(data, at)?;
     let _obs0 = *data.get(at + _fp_leb_sz + 0).ok_or(DagrError::InvalidData)?;
     let _ebs0 = *data.get(at + _fp_leb_sz + 1).ok_or(DagrError::InvalidData)?;
@@ -320,7 +326,7 @@ fn _restore_message<'arena, G: MessageFrozenPackedGraphGraph>(
         idx
     };
     let _node = Message { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
     let mut _cur = at + _fp_leb_sz + 2;
     let _f_bool_val = if _obs0 & 1 != 0 {
         let _rv = crate::dagr_runtime::read_bool(data, _cur)?; _cur += 1; Some(_rv)
@@ -352,7 +358,7 @@ fn _restore_message<'arena, G: MessageFrozenPackedGraphGraph>(
     let _f_string_val = if _obs0 & 16 != 0 {
         let (_sv_f_string, _slb_f_string) = crate::dagr_runtime::read_leb(data, _cur)?;
         _cur += _slb_f_string;
-        let _s_f_string = String::from_utf8_lossy(data.get(_cur.._cur + _sv_f_string as usize).ok_or(DagrError::InvalidData)?).into_owned();
+        let _s_f_string = crate::dagr_runtime::str_from(data.get(_cur.._cur + _sv_f_string as usize).ok_or(DagrError::InvalidData)?).ok_or(DagrError::InvalidUtf8)?.to_owned();
         _cur += _sv_f_string as usize;
         Some(_s_f_string)
     } else { None };
@@ -370,7 +376,7 @@ fn _restore_message<'arena, G: MessageFrozenPackedGraphGraph>(
     let _f_string_2_val = if _obs0 & 128 != 0 {
         let (_sv_f_string_2, _slb_f_string_2) = crate::dagr_runtime::read_leb(data, _cur)?;
         _cur += _slb_f_string_2;
-        let _s_f_string_2 = String::from_utf8_lossy(data.get(_cur.._cur + _sv_f_string_2 as usize).ok_or(DagrError::InvalidData)?).into_owned();
+        let _s_f_string_2 = crate::dagr_runtime::str_from(data.get(_cur.._cur + _sv_f_string_2 as usize).ok_or(DagrError::InvalidData)?).ok_or(DagrError::InvalidUtf8)?.to_owned();
         _cur += _sv_f_string_2 as usize;
         Some(_s_f_string_2)
     } else { None };
@@ -383,6 +389,22 @@ fn _restore_message<'arena, G: MessageFrozenPackedGraphGraph>(
     _node.set_f_int32_2(_f_int32_2_val);
     _node.set_f_string_2(_f_string_2_val.as_deref());
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
+}
+
+#[allow(dead_code)]
+fn _drain_pending<'arena, G: MessageFrozenPackedGraphGraph>(
+    data: &'arena [u8], arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<(), DagrError> {
+    let _ = (data, arena);
+    while let Some((_tid, _at, _idx)) = cache.pending.pop() {
+        let _saved = cache.depth();
+        cache.set_depth(0);
+        cache.set_depth(_saved);
+    }
+    Ok(())
 }
 
 // ── Arena serde ─────────────────────────────────────────────────────────────
@@ -436,9 +458,20 @@ impl<const ID: u64> MessageFrozenPackedGraphArena<ID> {
         if (framing & 1) != 0 || ((framing >> 1) & 1) != 0 { return Err(DagrError::InvalidData); }
         let root_at = rl + (framing >> 2) as usize;
         let arena = Self::new();
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::dagr_runtime::RestoreCache::new();
         let root = _restore_message(data, root_at, &arena, &mut cache)?;
+        _drain_pending(data, &arena, &mut cache)?;
         arena.set_root(Some(root));
         Ok(arena)
     }
+}
+#[allow(dead_code)]
+fn _restore_ref_message<'arena, G: MessageFrozenPackedGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Message<'arena, G>, DagrError> {
+    let _d = cache.depth();
+    cache.set_depth(0);
+    let _r = _restore_message(data, at, arena, cache);
+    cache.set_depth(_d);
+    _r
 }

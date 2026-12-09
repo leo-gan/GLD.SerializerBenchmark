@@ -14,7 +14,9 @@ pub struct TelemetryValues {
     pub source: Option<String>,
     pub ts: Option<i64>,
     pub tags: Vec<String>,
+    pub(crate) _has_tags: bool,
     pub values: Vec<f64>,
+    pub(crate) _has_values: bool,
 }
 
 pub trait TelemetryArena {
@@ -26,6 +28,8 @@ pub trait TelemetryArena {
 pub trait TelemetryGraphGraph: TelemetryArena {
     fn new_telemetry(&self, source: Option<&str>, ts: Option<i64>, tags: Vec<String>, values: Vec<f64>) -> Telemetry<'_, Self> where Self: Sized {
         let _values = TelemetryValues {
+                _has_tags: true,
+                _has_values: true,
                 source: source.map(str::to_owned),
                 ts: ts,
                 tags: tags,
@@ -40,7 +44,10 @@ pub trait TelemetryGraphGraph: TelemetryArena {
         Telemetry { index: index, graph: self }
     }
     fn new_telemetry_defaulted(&self) -> Telemetry<'_, Self> where Self: Sized {
-        self.new_telemetry(None, None, Vec::new(), Vec::new())
+        let _n = self.new_telemetry(None, None, Vec::new(), Vec::new());
+        _n.clear_tags();
+        _n.clear_values();
+        _n
     }
 }
 impl<T: TelemetryArena> TelemetryGraphGraph for T {}
@@ -73,19 +80,53 @@ impl<'arena, G: TelemetryGraphGraph> Telemetry<'arena, G> {
         self.graph.arena_of_telemetry().borrow()[self.index as usize].tags.clone()
     }
     pub fn set_tags(&self, vs: Vec<String>) {
+        self.graph.arena_of_telemetry().borrow_mut()[self.index as usize]._has_tags = true;
         self.graph.arena_of_telemetry().borrow_mut()[self.index as usize].tags = vs;
     }
     pub fn push_tags(&self, v: String) {
+        self.graph.arena_of_telemetry().borrow_mut()[self.index as usize]._has_tags = true;
         self.graph.arena_of_telemetry().borrow_mut()[self.index as usize].tags.push(v);
+    }
+    /// Whether the optional array is PRESENT (it may still be empty).
+    pub fn has_tags(&self) -> bool {
+        let _r = self.graph.arena_of_telemetry().borrow();
+        _r[self.index as usize]._has_tags || !_r[self.index as usize].tags.is_empty()
+    }
+    /// Make the optional array present, as it is (an empty one: present and empty).
+    pub fn mark_tags_present(&self) {
+        self.graph.arena_of_telemetry().borrow_mut()[self.index as usize]._has_tags = true;
+    }
+    /// Make the optional array absent.
+    pub fn clear_tags(&self) {
+        let mut _r = self.graph.arena_of_telemetry().borrow_mut();
+        _r[self.index as usize].tags.clear();
+        _r[self.index as usize]._has_tags = false;
     }
     pub fn values(&self) -> Vec<f64> {
         self.graph.arena_of_telemetry().borrow()[self.index as usize].values.clone()
     }
     pub fn set_values(&self, vs: Vec<f64>) {
+        self.graph.arena_of_telemetry().borrow_mut()[self.index as usize]._has_values = true;
         self.graph.arena_of_telemetry().borrow_mut()[self.index as usize].values = vs;
     }
     pub fn push_values(&self, v: f64) {
+        self.graph.arena_of_telemetry().borrow_mut()[self.index as usize]._has_values = true;
         self.graph.arena_of_telemetry().borrow_mut()[self.index as usize].values.push(v);
+    }
+    /// Whether the optional array is PRESENT (it may still be empty).
+    pub fn has_values(&self) -> bool {
+        let _r = self.graph.arena_of_telemetry().borrow();
+        _r[self.index as usize]._has_values || !_r[self.index as usize].values.is_empty()
+    }
+    /// Make the optional array present, as it is (an empty one: present and empty).
+    pub fn mark_values_present(&self) {
+        self.graph.arena_of_telemetry().borrow_mut()[self.index as usize]._has_values = true;
+    }
+    /// Make the optional array absent.
+    pub fn clear_values(&self) {
+        let mut _r = self.graph.arena_of_telemetry().borrow_mut();
+        _r[self.index as usize].values.clear();
+        _r[self.index as usize]._has_values = false;
     }
 
     fn _id(&self) -> (u64, usize, usize) {
@@ -223,7 +264,7 @@ impl<'arena, G: TelemetryGraphGraph> Telemetry<'arena, G> {
         {
             let _brw_values = self.graph.arena_of_telemetry().borrow();
             let _arr_values = &_brw_values[self.index as usize].values;
-            if !_arr_values.is_empty() {
+            if self.has_values() {
                 let _bef = b.cursor();
                 #[cfg(target_endian = "little")]
                 b.store_raw(unsafe { core::slice::from_raw_parts(_arr_values.as_ptr() as *const u8, _arr_values.len() * 8) });
@@ -235,7 +276,7 @@ impl<'arena, G: TelemetryGraphGraph> Telemetry<'arena, G> {
             }
         }
         { let _arr_tags = &_pr.tags;
-        if !_arr_tags.is_empty() {
+        if self.has_tags() {
             let _bef = b.cursor();
             for _el in _arr_tags.iter().rev() {
                 { let _bs = _el.as_bytes(); b.store_raw(_bs); b.store_leb(_bs.len() as u64); }
@@ -258,8 +299,10 @@ impl<'arena, G: TelemetryGraphGraph> Telemetry<'arena, G> {
 
 fn _restore_telemetry<'arena, G: TelemetryGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Telemetry<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Telemetry<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::TELEMETRY_TYPE_ID, at);
     if let Some(&idx) = cache.get(&_cache_key) {
@@ -269,6 +312,8 @@ fn _restore_telemetry<'arena, G: TelemetryGraphGraph>(
     }
     let (_total_size, _ts_len) = crate::dagr_runtime::read_leb(data, at)?;
     let _payload_end = at + _ts_len + _total_size as usize;
+    let mut _tags_has = false;
+    let mut _values_has = false;
     let mut _source_val = None;
     let mut _ts_val = None;
     let mut _tags_val = Vec::new();
@@ -283,6 +328,7 @@ fn _restore_telemetry<'arena, G: TelemetryGraphGraph>(
             0 => { _source_val = Some(crate::dagr_runtime::read_string(data, _pos)?); let (_lv, _ll) = crate::dagr_runtime::read_leb(data, _pos)?; _pos += _lv as usize + _ll; }
             1 => { if _is_raw { _ts_val = Some(crate::dagr_runtime::read_i64(data, _pos)? as i64); _pos += 8; } else { let (_v, _vl) = crate::dagr_runtime::read_leb(data, _pos)?; _ts_val = Some(crate::dagr_runtime::from_zigzag(_v) as i64); _pos += _vl; } }
             2 => {
+                _tags_has = true;
                 let (_sz, _sl) = crate::dagr_runtime::read_leb(data, _pos)?;
                 let _arr_end = _pos + _sl + _sz as usize;
                 let _dp = _pos + _sl;
@@ -296,6 +342,7 @@ fn _restore_telemetry<'arena, G: TelemetryGraphGraph>(
                 _pos = _arr_end;
             }
             3 => {
+                _values_has = true;
                 let (_sz, _sl) = crate::dagr_runtime::read_leb(data, _pos)?;
                 let _arr_end = _pos + _sl + _sz as usize;
                 let _dp = _pos + _sl;
@@ -326,8 +373,26 @@ fn _restore_telemetry<'arena, G: TelemetryGraphGraph>(
         }
     }
     let _node = arena.new_telemetry(_source_val.as_deref(), _ts_val, _tags_val, _values_val);
+    if !_tags_has { _node.clear_tags(); }
+    if !_values_has { _node.clear_values(); }
     cache.insert(_cache_key, _node.index);
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
+}
+
+#[allow(dead_code)]
+fn _drain_pending<'arena, G: TelemetryGraphGraph>(
+    data: &'arena [u8], arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<(), DagrError> {
+    let _ = (data, arena);
+    while let Some((_tid, _at, _idx)) = cache.pending.pop() {
+        let _saved = cache.depth();
+        cache.set_depth(0);
+        cache.set_depth(_saved);
+    }
+    Ok(())
 }
 
 // ── Arena serde ─────────────────────────────────────────────────────────────
@@ -381,9 +446,20 @@ impl<const ID: u64> TelemetryGraphArena<ID> {
         if (framing & 1) != 0 || ((framing >> 1) & 1) != 0 { return Err(DagrError::InvalidData); }
         let root_at = rl + (framing >> 2) as usize;
         let arena = Self::new();
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::dagr_runtime::RestoreCache::new();
         let root = _restore_telemetry(data, root_at, &arena, &mut cache)?;
+        _drain_pending(data, &arena, &mut cache)?;
         arena.set_root(Some(root));
         Ok(arena)
     }
+}
+#[allow(dead_code)]
+fn _restore_ref_telemetry<'arena, G: TelemetryGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Telemetry<'arena, G>, DagrError> {
+    let _d = cache.depth();
+    cache.set_depth(0);
+    let _r = _restore_telemetry(data, at, arena, cache);
+    cache.set_depth(_d);
+    _r
 }

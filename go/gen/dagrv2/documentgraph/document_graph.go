@@ -25,7 +25,10 @@ func NewDocumentMetaAccessor(buf []byte, pos int) DocumentMetaAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -58,6 +61,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewDocumentMetaAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewDocumentMetaAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewDocumentMetaAccessorFromScan(buf []byte, pos int, p [2]int, raw uint64) DocumentMetaAccessor {
+	return DocumentMetaAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -115,7 +126,10 @@ func NewDocumentItemAccessor(buf []byte, pos int) DocumentItemAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -158,6 +172,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewDocumentItemAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewDocumentItemAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewDocumentItemAccessorFromScan(buf []byte, pos int, p [3]int, raw uint64) DocumentItemAccessor {
+	return DocumentItemAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -228,7 +250,10 @@ func NewDocumentAccessor(buf []byte, pos int) DocumentAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -273,6 +298,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewDocumentAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewDocumentAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewDocumentAccessorFromScan(buf []byte, pos int, p [4]int, raw uint64) DocumentAccessor {
+	return DocumentAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -409,13 +442,16 @@ func (a DocumentAccessor) ItemsAll() iter.Seq[DocumentItemAccessor] {
 	}
 }
 
-func walkDocumentMeta(a DocumentMetaAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkDocumentMeta(a DocumentMetaAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Region()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.RegionBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
 	_, _ = a.Version()
 }
 
@@ -425,20 +461,23 @@ func walkDocumentMeta(a DocumentMetaAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateDocumentMeta(a DocumentMetaAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkDocumentMeta(a, map[dagr.SeenKey]bool{})
+	walkDocumentMeta(a, nil, 0)
 	return nil
 }
 
-func walkDocumentItem(a DocumentItemAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkDocumentItem(a DocumentItemAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Sku()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.SkuBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
 	_, _ = a.Qty()
 	_, _ = a.PriceMinor()
 }
@@ -449,30 +488,34 @@ func walkDocumentItem(a DocumentItemAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateDocumentItem(a DocumentItemAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkDocumentItem(a, map[dagr.SeenKey]bool{})
+	walkDocumentItem(a, nil, 0)
 	return nil
 }
 
-func walkDocument(a DocumentAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkDocument(a DocumentAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.ID()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.IDBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
 	_, _ = a.Status()
 	{
 		if c, ok := a.Meta(); ok {
-			walkDocumentMeta(c, seen)
+			walkDocumentMeta(c, seen, d)
 		}
 	}
 	{
-		if n, ok := a.ItemsLen(); ok {
-			for i := 0; i < n; i++ {
-				walkDocumentItem(a.ItemsAt(i), seen)
+		if n, ok := a.ItemsLen(); ok && n > 0 {
+			it := a.ItemsIter()
+			for e, ok := it.Next(); ok; e, ok = it.Next() {
+				walkDocumentItem(e, seen, d)
 			}
 		}
 	}
@@ -484,28 +527,246 @@ func walkDocument(a DocumentAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateDocument(a DocumentAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkDocument(a, map[dagr.SeenKey]bool{})
+	walkDocument(a, nil, 0)
 	return nil
 }
 
-// OpenDocumentGraph parses the framing word, then validates the whole reachable graph once
+func chkDocumentMeta(buf []byte, pos int, want bool, d int) DocumentMetaAccessor {
+	d = dagr.Deeper(d) // one level (spec/48), counted as the walker counts it
+	var fp [2]int
+	var fraw uint64
+	for i := range fp {
+		fp[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor, last := es, -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last { // spec 07: strictly ascending, else the unknown tail
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			fp[0] = pl
+			if raw {
+				fraw |= 1 << 0
+			}
+			b, n := dagr.ReadBytes(buf, pl)
+			dagr.CheckTextBytes(b)
+			cursor = pl + n
+		case 1:
+			fp[1] = pl
+			if raw {
+				fraw |= 1 << 1
+			}
+			if raw {
+				_ = dagr.ReadI32(buf, pl)
+				cursor = pl + 4
+			} else {
+				_, n := dagr.ReadLEB(buf, pl)
+				cursor = pl + n
+			}
+		default:
+			break scan
+		}
+	}
+	if !want {
+		return DocumentMetaAccessor{}
+	}
+	return NewDocumentMetaAccessorFromScan(buf, pos, fp, fraw)
+}
+
+func chkDocumentItem(buf []byte, pos int, want bool, d int) DocumentItemAccessor {
+	d = dagr.Deeper(d) // one level (spec/48), counted as the walker counts it
+	var fp [3]int
+	var fraw uint64
+	for i := range fp {
+		fp[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor, last := es, -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last { // spec 07: strictly ascending, else the unknown tail
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			fp[0] = pl
+			if raw {
+				fraw |= 1 << 0
+			}
+			b, n := dagr.ReadBytes(buf, pl)
+			dagr.CheckTextBytes(b)
+			cursor = pl + n
+		case 1:
+			fp[1] = pl
+			if raw {
+				fraw |= 1 << 1
+			}
+			if raw {
+				_ = dagr.ReadI32(buf, pl)
+				cursor = pl + 4
+			} else {
+				_, n := dagr.ReadLEB(buf, pl)
+				cursor = pl + n
+			}
+		case 2:
+			fp[2] = pl
+			if raw {
+				fraw |= 1 << 2
+			}
+			if raw {
+				_ = dagr.ReadI64(buf, pl)
+				cursor = pl + 8
+			} else {
+				_, n := dagr.ReadLEB(buf, pl)
+				cursor = pl + n
+			}
+		default:
+			break scan
+		}
+	}
+	if !want {
+		return DocumentItemAccessor{}
+	}
+	return NewDocumentItemAccessorFromScan(buf, pos, fp, fraw)
+}
+
+func chkDocument(buf []byte, pos int, want bool, d int) DocumentAccessor {
+	d = dagr.Deeper(d) // one level (spec/48), counted as the walker counts it
+	var fp [4]int
+	var fraw uint64
+	for i := range fp {
+		fp[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor, last := es, -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last { // spec 07: strictly ascending, else the unknown tail
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			fp[0] = pl
+			if raw {
+				fraw |= 1 << 0
+			}
+			b, n := dagr.ReadBytes(buf, pl)
+			dagr.CheckTextBytes(b)
+			cursor = pl + n
+		case 1:
+			fp[1] = pl
+			if raw {
+				fraw |= 1 << 1
+			}
+			if raw {
+				_ = dagr.ReadI32(buf, pl)
+				cursor = pl + 4
+			} else {
+				_, n := dagr.ReadLEB(buf, pl)
+				cursor = pl + n
+			}
+		case 2:
+			fp[2] = pl
+			if raw {
+				fraw |= 1 << 2
+			}
+			chkDocumentMeta(buf, pl, false, d)
+			cursor = dagr.SkipBlob(buf, pl)
+		case 3:
+			fp[3] = pl
+			if raw {
+				fraw |= 1 << 3
+			}
+			_, blb := dagr.ReadLEB(buf, pl)
+			c := pl + blb
+			h, _ := dagr.ReadLEB(buf, c)
+			n := int(h)
+			if n > 0 {
+				cnt, hb := dagr.ReadLEB(buf, c)
+				_ = cnt
+				p := c + hb
+				_ = p
+				for i := 0; i < n; i++ {
+					chkDocumentItem(buf, p, false, d)
+					p = dagr.SkipBlob(buf, p)
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		default:
+			break scan
+		}
+	}
+	if !want {
+		return DocumentAccessor{}
+	}
+	return NewDocumentAccessorFromScan(buf, pos, fp, fraw)
+}
+
+// OpenDocumentGraph parses the framing word, then validates the whole reachable graph in one
+// pass (check.py: the reads the accessor walk would make, each once), so a buffer that
+// passed Open is read panic-free; malformed input yields dagr.ErrMalformed. A spec-15
+// header is skipped. The buffer must outlive every accessor derived from it.
+func OpenDocumentGraph(buf []byte) (root DocumentAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = DocumentAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
+	pos, err := dagr.RootOffset(buf)
+	if err != nil {
+		return DocumentAccessor{}, err
+	}
+	return chkDocument(buf, pos, true, 0), nil
+}
+
+// openWalkDocumentGraph is the accessor-walk Open (the gate's reference): it parses the framing word, then validates the whole reachable graph once
 // (every accessor path is exercised under recover), so a buffer that passed Open is
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
-func OpenDocumentGraph(buf []byte) (root DocumentAccessor, err error) {
+func openWalkDocumentGraph(buf []byte) (root DocumentAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = DocumentAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenDocumentGraphUnchecked(buf)
 	if err != nil {
 		return DocumentAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = DocumentAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkDocument(root, map[dagr.SeenKey]bool{})
+	walkDocument(root, nil, 0)
 	return root, nil
 }
 

@@ -21,7 +21,10 @@ func NewMessageAccessor(buf []byte, pos int) MessageAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -103,6 +106,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewMessageAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewMessageAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewMessageAccessorFromScan(buf []byte, pos int, p [8]int, raw uint64) MessageAccessor {
+	return MessageAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -216,20 +227,27 @@ func (a MessageAccessor) FString2Bytes() ([]byte, bool) {
 	return d, true
 }
 
-func walkMessage(a MessageAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkMessage(a MessageAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
 	_, _ = a.FBool()
 	_, _ = a.FInt32()
 	_, _ = a.FInt64()
 	_, _ = a.FFloat64()
-	_, _ = a.FString()
+	{
+		if s, ok := a.FStringBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
 	_, _ = a.FBool2()
 	_, _ = a.FInt32_2()
-	_, _ = a.FString2()
+	{
+		if s, ok := a.FString2Bytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
 }
 
 // ValidateMessage exercises every accessor path below a once, under recover, as Open does
@@ -238,28 +256,157 @@ func walkMessage(a MessageAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateMessage(a MessageAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkMessage(a, map[dagr.SeenKey]bool{})
+	walkMessage(a, nil, 0)
 	return nil
 }
 
-// OpenMessageGraph parses the framing word, then validates the whole reachable graph once
+func chkMessage(buf []byte, pos int, want bool, d int) MessageAccessor {
+	d = dagr.Deeper(d) // one level (spec/48), counted as the walker counts it
+	var fp [8]int
+	var fraw uint64
+	for i := range fp {
+		fp[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor, last := es, -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last { // spec 07: strictly ascending, else the unknown tail
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			fp[0] = pl
+			if raw {
+				fraw |= 1 << 0
+			}
+			_ = dagr.ReadBool(buf, pl)
+			cursor = pl + 1
+		case 1:
+			fp[1] = pl
+			if raw {
+				fraw |= 1 << 1
+			}
+			if raw {
+				_ = dagr.ReadI32(buf, pl)
+				cursor = pl + 4
+			} else {
+				_, n := dagr.ReadLEB(buf, pl)
+				cursor = pl + n
+			}
+		case 2:
+			fp[2] = pl
+			if raw {
+				fraw |= 1 << 2
+			}
+			if raw {
+				_ = dagr.ReadI64(buf, pl)
+				cursor = pl + 8
+			} else {
+				_, n := dagr.ReadLEB(buf, pl)
+				cursor = pl + n
+			}
+		case 3:
+			fp[3] = pl
+			if raw {
+				fraw |= 1 << 3
+			}
+			if raw {
+				_ = dagr.ReadF64(buf, pl)
+				cursor = pl + 8
+			} else {
+				_, n := dagr.DecodePackedF64(buf, pl)
+				cursor = pl + n
+			}
+		case 4:
+			fp[4] = pl
+			if raw {
+				fraw |= 1 << 4
+			}
+			b, n := dagr.ReadBytes(buf, pl)
+			dagr.CheckTextBytes(b)
+			cursor = pl + n
+		case 5:
+			fp[5] = pl
+			if raw {
+				fraw |= 1 << 5
+			}
+			_ = dagr.ReadBool(buf, pl)
+			cursor = pl + 1
+		case 6:
+			fp[6] = pl
+			if raw {
+				fraw |= 1 << 6
+			}
+			if raw {
+				_ = dagr.ReadI32(buf, pl)
+				cursor = pl + 4
+			} else {
+				_, n := dagr.ReadLEB(buf, pl)
+				cursor = pl + n
+			}
+		case 7:
+			fp[7] = pl
+			if raw {
+				fraw |= 1 << 7
+			}
+			b, n := dagr.ReadBytes(buf, pl)
+			dagr.CheckTextBytes(b)
+			cursor = pl + n
+		default:
+			break scan
+		}
+	}
+	if !want {
+		return MessageAccessor{}
+	}
+	return NewMessageAccessorFromScan(buf, pos, fp, fraw)
+}
+
+// OpenMessageGraph parses the framing word, then validates the whole reachable graph in one
+// pass (check.py: the reads the accessor walk would make, each once), so a buffer that
+// passed Open is read panic-free; malformed input yields dagr.ErrMalformed. A spec-15
+// header is skipped. The buffer must outlive every accessor derived from it.
+func OpenMessageGraph(buf []byte) (root MessageAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = MessageAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
+	pos, err := dagr.RootOffset(buf)
+	if err != nil {
+		return MessageAccessor{}, err
+	}
+	return chkMessage(buf, pos, true, 0), nil
+}
+
+// openWalkMessageGraph is the accessor-walk Open (the gate's reference): it parses the framing word, then validates the whole reachable graph once
 // (every accessor path is exercised under recover), so a buffer that passed Open is
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
-func OpenMessageGraph(buf []byte) (root MessageAccessor, err error) {
+func openWalkMessageGraph(buf []byte) (root MessageAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = MessageAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenMessageGraphUnchecked(buf)
 	if err != nil {
 		return MessageAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = MessageAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkMessage(root, map[dagr.SeenKey]bool{})
+	walkMessage(root, nil, 0)
 	return root, nil
 }
 

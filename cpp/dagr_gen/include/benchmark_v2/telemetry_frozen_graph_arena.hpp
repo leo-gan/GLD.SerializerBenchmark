@@ -400,13 +400,18 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_telemetry();
     s.add(0, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(0, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_telemetry(Arena& a, dagr::RestoreSeen& s, const TelemetryAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::string> o;
       if (const auto got = acc.source()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.telemetry_store_, dagr::handle_index(h))).source = std::move(o);
@@ -426,7 +431,7 @@ struct Serde {
         std::vector<std::string> v{};
         v.clear();
         v.reserve((*got).size());
-        for (const auto& e : (*got)) v.push_back(std::string(e));
+        for (const auto& e : (*got)) v.push_back(s.text(e));
         o = std::move(v);
       }
       (*dagr::slot(a.telemetry_store_, dagr::handle_index(h))).tags = std::move(o);
@@ -440,7 +445,20 @@ struct Serde {
       }
       (*dagr::slot(a.telemetry_store_, dagr::handle_index(h))).values = std::move(o);
     }
-    return h;
+  }
+
+  static void drain(Arena& a, dagr::RestoreSeen& s) {
+    dagr::RestoreSeen::Pending p{};
+    while (s.next(p)) {
+      const dagr::RestoreSeen::Restart fresh(s);
+      switch (p.type) {
+        case 0:
+          fill_telemetry(a, s, TelemetryAccessor(p.buf, p.pos), p.handle);
+          break;
+        default:
+          break;
+      }
+    }
   }
 
 };
@@ -473,6 +491,7 @@ inline dagr::Status Arena::restore(dagr::Bytes buf, std::size_t max_depth) {
   if (!opened.ok()) return opened.status();
   dagr::RestoreSeen seen(max_depth);
   root_ = detail::Serde::restore_telemetry(*this, seen, opened.value());
+  detail::Serde::drain(*this, seen);   // the nodes reached by reference (spec/49 R1)
   if (seen.status() != dagr::Status::ok) {
     *this = Arena();
     return seen.status();

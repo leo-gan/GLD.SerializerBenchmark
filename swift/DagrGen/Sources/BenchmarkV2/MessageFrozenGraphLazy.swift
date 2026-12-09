@@ -17,7 +17,7 @@ extension MessageFrozenGraph {
         public init(data: Foundation.Data, at start: Int) throws {
             _data = data
             _nodeStart = start
-            let _obs0: UInt8 = start + 0 < data.count ? data[start + 0] : 0
+            let _obs0: UInt8 = _dagrByte(data, start + 0)
             var _cur = start + 1
             if _obs0 & 1 != 0 {
                 _p0 = _cur
@@ -87,7 +87,7 @@ extension MessageFrozenGraph {
             get throws {
                 guard let pos = _p4 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -109,7 +109,7 @@ extension MessageFrozenGraph {
             get throws {
                 guard let pos = _p7 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -121,7 +121,7 @@ extension MessageFrozenGraph {
     public static func lazyRoot(from data: Foundation.Data, at start: Int) throws -> MessageAccessor {
         let (framing, hdrBytes) = try restoreLEB(from: data, at: start)
         guard (framing & 1) == 0 else { throw ArenaRestoreError.missingHeader }
-        return try MessageAccessor(data: data, at: start + hdrBytes + Int(framing >> 2))
+        return try MessageAccessor(data: data, at: start + hdrBytes + _dagrPos(framing >> 2))
     }
 
 

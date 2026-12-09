@@ -54,7 +54,7 @@ inline Telemetry restore_telemetry(dagr::RestoreContext& ctx, const TelemetryAcc
   Telemetry out;
   const dagr::Descent level(ctx);
   if (!level) return out;
-  out.source = acc.source();
+  out.source = ctx.text(acc.source());
   out.ts = acc.ts();
   if (const auto v = acc.tags()) out.tags = dagr::restore_array<std::string_view>(ctx, *v);
   if (const auto v = acc.values()) out.values = dagr::restore_array<double>(ctx, *v);
@@ -91,7 +91,7 @@ inline dagr::Result<dagr::Bytes> write_into(const Telemetry& root, dagr::Span<st
 /// buffer. The values borrow `buf` (strings, data) and `scratch` (arrays, and nodes held
 /// by pointer), and are valid until either goes away or the scratch is reset. Safe on any
 /// bytes; fails with `bad_framing`, `depth_exceeded` (nodes nested deeper than
-/// `max_depth`) or the scratch's failure (`buffer_full` / `out_of_memory`).
+/// `max_depth`), `invalid_utf8` or the scratch's failure (`buffer_full` / `out_of_memory`).
 inline dagr::Result<Telemetry> restore_values(dagr::Bytes buf, dagr::Scratch& scratch,
                                              std::size_t max_depth = dagr::default_max_depth) noexcept {
   const auto opened = open_telemetry_graph(buf);

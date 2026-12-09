@@ -95,6 +95,7 @@ struct EventValues(Copyable, Movable):
     var occurred_at: Optional[Int64]
     var producer: Optional[String]
     var attrs: List[UInt64]
+    var _has_attrs: Bool
 
 @fieldwise_init
 struct EventAttr[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writable, Hashable, Equatable):
@@ -231,10 +232,16 @@ struct Event[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writab
     def attrs(self) -> EventAttrListView[Self.o, origin_of(self._a[]._arr_event[self._i()].attrs)]:
         return EventAttrListView[Self.o, origin_of(self._a[]._arr_event[self._i()].attrs)](self._a, Pointer(to=self._a[]._arr_event[self._i()].attrs))
     def set_attrs(self, v: List[EventAttr[Self.o]]):
+        self._mut()[]._arr_event[self._i()]._has_attrs = True
         var packed = List[UInt64]()
         for k in range(len(v)):
             packed.append(v[k]._packed)
         self._mut()[]._arr_event[self._i()].attrs = packed^
+    def has_attrs(self) -> Bool:
+        return self._a[]._arr_event[self._i()]._has_attrs or len(self._a[]._arr_event[self._i()].attrs) > 0
+    def clear_attrs(self):
+        self._mut()[]._arr_event[self._i()].attrs.clear()
+        self._mut()[]._arr_event[self._i()]._has_attrs = False
     def write_to[W: Writer](self, mut writer: W):
         var seen = Set[NodeKey]()
         self._repr_cyc(writer, seen)
@@ -370,7 +377,7 @@ struct EventFrozenGraphArena(Movable):
     def new_event[o: Origin[mut=False], //](ref [o] self, var event_id: String = String(""), var event_type: String = String(""), var occurred_at: Int64 = Int64(0), var producer: String = String("")) -> Event[o]:
         var up = Pointer[EventFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
         var idx = len(self._arr_event)
-        up[]._arr_event.append(EventValues(event_id=Optional(event_id^), event_type=Optional(event_type^), occurred_at=Optional(occurred_at), producer=Optional(producer^), attrs=List[UInt64]()))
+        up[]._arr_event.append(EventValues(event_id=Optional(event_id^), event_type=Optional(event_type^), occurred_at=Optional(occurred_at), producer=Optional(producer^), attrs=List[UInt64](), _has_attrs=False))
         return Event[o](Pointer(to=self), _pack(0, idx))
     def root[o: Origin[mut=False], //](ref [o] self) -> Optional[Event[o]]:
         if not self._root:

@@ -20,7 +20,7 @@ import contextlib
 
 from dagr.dsl import Enum, Node, UnionType, always_store, deprecated
 
-from .dagr_model import DagrUnion
+from .dagr_model import DagrNode, DagrUnion
 
 _ELIDABLE_SCALARS = frozenset((
     "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64",
@@ -142,15 +142,51 @@ def synthesizes(field, node, lookup):
     and the read must synthesize all the same."""
     if getattr(node, "frozen", False):
         return False
-    if not field.options.is_required or getattr(field, "default", None) is None:
-        return False
-    return _elidable_type(field.type, lookup)
+    return field.options.is_required and getattr(field, "default", None) is not None
 
 
-def synth_default(field, node, lookup):
+def _construct(v, t, lookup, make_node):
+    """A schema default literal as a restored value, node prefabs included (spec 14 §4, §5).
+    Every call builds a FRESH node — a prefab is a factory, not a singleton, because a restored
+    node is mutable. ``None`` when the literal does not fit the type."""
+    k = v.kind
+    if k == "nil":
+        return None
+    if k == "ref" and t.kind == "ref" and isinstance(lookup.get(t.inner), Node):
+        target = lookup[t.inner]
+        prefab = target.prefabs.get(v.payload)
+        if prefab is None:
+            return None
+        shell = make_node(target.name)
+        for f in target.indexed_fields().values():   # the prefab's value, else the field's own default
+            fv = prefab.get(f.name, getattr(f, "default", None))
+            shell.fields[f.name] = None if fv is None else _construct(fv, f.type, lookup, make_node)
+        return shell
+    if k == "unionRef" and t.kind == "ref" and isinstance(lookup.get(t.inner), UnionType):
+        label, inner_v = v.payload
+        vt = next((vty for n, vty in lookup[t.inner].types if n == label), None)
+        if vt is None:
+            return None
+        inner = _construct(inner_v, vt, lookup, make_node)
+        return None if inner is None else DagrUnion(label, inner)
+    if k == "array" and t.kind in ("array", "arrayWithOptionals"):
+        out = []
+        for e in v.payload:
+            ev = _construct(e, t.inner, lookup, make_node)
+            if ev is None and e.kind != "nil":
+                return None
+            out.append(ev)
+        return out
+    return _value_of(v, t, lookup)
+
+
+def synth_default(field, node, lookup, make_node=None):
     """Value to synthesize for an ABSENT field on read — its default if the field synthesizes
-    (``synthesizes``), else ``None`` (a genuinely absent optional field, or a default of a kind
-    this runtime cannot construct: node prefabs)."""
+    (``synthesizes``), else ``None`` (a genuinely absent optional field). A default that
+    holds a node (a prefab, or a union / array of them) is built with ``make_node(type_name)``
+    — the restore passes its own shell factory, so a typed graph gets its typed classes."""
     if not synthesizes(field, node, lookup):
         return None
-    return default_value(field, lookup)
+    if _elidable_type(field.type, lookup):
+        return default_value(field, lookup)
+    return _construct(field.default, field.type, lookup, make_node or DagrNode)

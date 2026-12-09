@@ -23,7 +23,7 @@ pub mod direct {
         pub event_type: Option<&'a str>,
         pub occurred_at: Option<i64>,
         pub producer: Option<&'a str>,
-        pub attrs: &'a [EventAttr<'a>],
+        pub attrs: Option<&'a [EventAttr<'a>]>,
     }
 
     impl<'a> EventAttr<'a> {
@@ -48,12 +48,11 @@ pub mod direct {
             _obs0 |= u8::from(self.event_type.is_some()) << 1;
             _obs0 |= u8::from(self.occurred_at.is_some()) << 2;
             _obs0 |= u8::from(self.producer.is_some()) << 3;
-            _obs0 |= u8::from(!self.attrs.is_empty()) << 4;
+            _obs0 |= u8::from(self.attrs.is_some()) << 4;
             let mut _ebs0 = 0u8;
             if let Some(_v) = self.occurred_at { _ebs0 |= u8::from(crate::dagr_runtime::leb_length(crate::dagr_runtime::to_zigzag(_v as i64)) >= 8) << 0; }
             {
-                let _attrs_arr = &self.attrs;
-                if !_attrs_arr.is_empty() {
+                if let Some(_attrs_arr) = self.attrs {
                 let _cnt_attrs = _attrs_arr.len();
                 let _bef_attrs = b.cursor();
                 for _e in _attrs_arr.iter().rev() { _e.store_packed(b)?; }

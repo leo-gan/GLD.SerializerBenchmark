@@ -5,7 +5,9 @@ public enum TelemetryRegularGraph {
         public var source: String? = nil
         public var ts: Int64? = nil
         public var tags: [String] = []
+        public var _hasTags: Bool = true
         public var values: [Double] = []
+        public var _hasValues: Bool = true
     }
 
     public protocol TelemetryArena: AnyObject {
@@ -35,12 +37,20 @@ public enum TelemetryRegularGraph {
         }
         public var tags: [String] {
             get { __graph.arenaOfTelemetry[__index].tags }
-            nonmutating set { __graph.arenaOfTelemetry[__index].tags = newValue }
+            nonmutating set { __graph.arenaOfTelemetry[__index]._hasTags = true; __graph.arenaOfTelemetry[__index].tags = newValue }
         }
         public var values: [Double] {
             get { __graph.arenaOfTelemetry[__index].values }
-            nonmutating set { __graph.arenaOfTelemetry[__index].values = newValue }
+            nonmutating set { __graph.arenaOfTelemetry[__index]._hasValues = true; __graph.arenaOfTelemetry[__index].values = newValue }
         }
+        /// Whether `tags` is present. An absent array reads as `[]`, like an empty one.
+        public var hasTags: Bool { __graph.arenaOfTelemetry[__index]._hasTags || !__graph.arenaOfTelemetry[__index].tags.isEmpty }
+        /// Makes `tags` absent (assigning an array, an empty one included, makes it present).
+        public func clearTags() { __graph.arenaOfTelemetry[__index].tags = []; __graph.arenaOfTelemetry[__index]._hasTags = false }
+        /// Whether `values` is present. An absent array reads as `[]`, like an empty one.
+        public var hasValues: Bool { __graph.arenaOfTelemetry[__index]._hasValues || !__graph.arenaOfTelemetry[__index].values.isEmpty }
+        /// Makes `values` absent (assigning an array, an empty one included, makes it present).
+        public func clearValues() { __graph.arenaOfTelemetry[__index].values = []; __graph.arenaOfTelemetry[__index]._hasValues = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -54,6 +64,18 @@ public enum TelemetryRegularGraph {
         public static var telemetryTypeId: Int { 0 }
         public var arenaOfTelemetry: [TelemetryValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Telemetry<Arena<Brand>>? {
@@ -83,7 +105,10 @@ extension TelemetryRegularGraph.Arena {
     func _adopt<S: TelemetryRegularGraph.TelemetryGraph>(_ src: TelemetryRegularGraph.Telemetry<S>, _ _seen: inout Set<UInt64>) throws -> TelemetryRegularGraph.Telemetry<TelemetryRegularGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(0) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(0) << 48) | UInt64(src._index)) }
-        return newTelemetry(source: src.source, ts: src.ts, tags: src.tags, values: src.values)
+        let _n = newTelemetry(source: src.source, ts: src.ts, tags: src.tags, values: src.values)
+        if !src.hasTags { _n.clearTags() }
+        if !src.hasValues { _n.clearValues() }
+        return _n
     }
 }
 
@@ -181,11 +206,11 @@ extension TelemetryRegularGraph.Telemetry: ArenaGraphStorable {
         if let offset = try builder.beginStoring(nodeId: cycleIdentifier) {
             return offset
         }
-        let _valuesValueOffset = try self.values.store(with: builder)
-        let _tagsValueOffset = try self.tags.store(with: builder)
+        let _valuesValueOffset: BufferOffset? = try !self.hasValues ? nil : self.values.store(with: builder)
+        let _tagsValueOffset: BufferOffset? = try !self.hasTags ? nil : self.tags.store(with: builder)
         let _sourceValueOffset = try self.source?.store(with: builder)
-        let _valuesOffset: BufferOffset? = try _valuesValueOffset.storeForwardPointer(with: builder)
-        let _tagsOffset: BufferOffset? = try _tagsValueOffset.storeForwardPointer(with: builder)
+        let _valuesOffset: BufferOffset? = try _valuesValueOffset?.storeForwardPointer(with: builder)
+        let _tagsOffset: BufferOffset? = try _tagsValueOffset?.storeForwardPointer(with: builder)
         let _tsOffset: BufferOffset? = try self.ts?.store(with: builder)
         let _sourceOffset: BufferOffset? = try _sourceValueOffset?.storeForwardPointer(with: builder)
         let offset = try builder.store(vTable: [_sourceOffset, _tsOffset, _tagsOffset, _valuesOffset])
@@ -195,14 +220,18 @@ extension TelemetryRegularGraph.Telemetry: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        do {
-            let _bef_values = builder.cursor
-            try _dagrStoreRawArray(self.values, with: builder)
-            _ = try builder.storeAsLEB(value: (UInt64(self.values.count) << 2) | 1)
-            _ = try builder.storeAsLEB(value: builder.cursor.value - _bef_values.value)
-            _ = try PackedStoreResult.raw(0).store(index: 3, with: builder)
+        if self.hasValues {
+            do {
+                let _bef_values = builder.cursor
+                try _dagrStoreRawArray(self.values, with: builder)
+                _ = try builder.storeAsLEB(value: (UInt64(self.values.count) << 2) | 1)
+                _ = try builder.storeAsLEB(value: builder.cursor.value - _bef_values.value)
+                _ = try PackedStoreResult.raw(0).store(index: 3, with: builder)
+            }
         }
-        _ = try self.tags.storePacked(with: builder).store(index: 2, with: builder)
+        if self.hasTags {
+            _ = try self.tags.storePacked(with: builder).store(index: 2, with: builder)
+        }
         _ = try self.ts?.storePacked(with: builder).store(index: 1, with: builder)
         _ = try self.source?.storePacked(with: builder).store(index: 0, with: builder)
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
@@ -255,6 +284,7 @@ extension TelemetryRegularGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreTelemetry(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
@@ -263,7 +293,14 @@ extension TelemetryRegularGraph.Arena {
         let idx = arenaOfTelemetry.count
         cache[start] = idx
         arenaOfTelemetry.append(TelemetryRegularGraph.TelemetryValues())
+        _dagrPending.append { [unowned self] cache in try self._fillTelemetry(from: data, at: start, idx: idx, cache: &cache) }
+        return TelemetryRegularGraph.Telemetry(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillTelemetry(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = TelemetryRegularGraph.TelemetryValues()
+        values._hasTags = false; values._hasValues = false
         let vtable = try restoreRTypeVTable(from: data, start: start)
         if 0 < vtable.count, let _off0 = vtable[0] {
             let (_fwd0, _fwdb0) = try readV62(from: data, at: start + Int(_off0))
@@ -274,22 +311,23 @@ extension TelemetryRegularGraph.Arena {
         }
         if 2 < vtable.count, let _off2 = vtable[2] {
             let (_fwd2, _fwdb2) = try readV62(from: data, at: start + Int(_off2))
-            values.tags = try _restorePrimArray(type: String.self, from: data, at: start + Int(_off2) + _fwdb2 + Int(_fwd2))
+            values._hasTags = true; values.tags = try _restorePrimArray(type: String.self, from: data, at: start + Int(_off2) + _fwdb2 + Int(_fwd2))
         }
         if 3 < vtable.count, let _off3 = vtable[3] {
             let (_fwd3, _fwdb3) = try readV62(from: data, at: start + Int(_off3))
-            values.values = try _restoreNumericArray(type: Double.self, from: data, at: start + Int(_off3) + _fwdb3 + Int(_fwd3))
+            values._hasValues = true; values.values = try _restoreNumericArray(type: Double.self, from: data, at: start + Int(_off3) + _fwdb3 + Int(_fwd3))
         }
         arenaOfTelemetry[idx] = values
-        return TelemetryRegularGraph.Telemetry(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreTelemetryPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> TelemetryRegularGraph.Telemetry<TelemetryRegularGraph.Arena<Brand>> {
         if let idx = cache[start] { return TelemetryRegularGraph.Telemetry(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfTelemetry.count
         cache[start] = idx
         arenaOfTelemetry.append(TelemetryRegularGraph.TelemetryValues())
         var values = TelemetryRegularGraph.TelemetryValues()
+        values._hasTags = false; values._hasValues = false
         let (_bl, _blB) = try restoreLEB(from: data, at: start)
         var _cursor = start + _blB
         let _end = _cursor + Int(_bl)
@@ -298,7 +336,7 @@ extension TelemetryRegularGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_source, _sb_source) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_source
-                values.source = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_source))]); _cursor += Int(_sv_source)
+                values.source = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_source))]); _cursor += Int(_sv_source)
             }
         }
         if _cursor < _end {
@@ -323,10 +361,10 @@ extension TelemetryRegularGraph.Arena {
                 var _pos_tags = _s_tags + _cntB_tags
                 for _ in 0..<Int(_cnt_tags) {
                     let (_sv, _sb) = try restoreLEB(from: data, at: _pos_tags); _pos_tags += _sb
-                    _arr_tags.append(_dagrUTF8(data[_pos_tags..<(_pos_tags + Int(_sv))]))
+                    _arr_tags.append(try _dagrStrictUTF8(data[_pos_tags..<(_pos_tags + Int(_sv))]))
                     _pos_tags += Int(_sv)
                 }
-                values.tags = _arr_tags
+                values._hasTags = true; values.tags = _arr_tags
                 _cursor = _s_tags + Int(_abl_tags)
             }
         }
@@ -344,7 +382,7 @@ extension TelemetryRegularGraph.Arena {
                     if _mode_values == 1 { _arr_values.append(Double(bitPattern: _readRawLE(from: data, at: _pos_values, width: 8) ?? 0)); _pos_values += 8 }
                     else { let (_fv_values, _fb_values) = try _decodePackedFloat64(from: data, at: _pos_values); _arr_values.append(_fv_values); _pos_values += _fb_values }
                 }
-                values.values = _arr_values
+                values._hasValues = true; values.values = _arr_values
                 _cursor = _s_values + Int(_abl_values)
             }
         }

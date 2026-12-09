@@ -65,16 +65,17 @@ def _store_document_item[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: D
 
 def _store_document[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: DocumentGraphArena, h: Document[o]) raises -> NodeStoreRef:
     var _before = b.cursor
-    ref _row3 = a._arr_document[h._index()].items
-    var _pcb3 = b.cursor
-    var _n3 = 0
-    for _k3 in range(len(_row3) - 1, -1, -1):
-        var _p3 = _row3[_k3]
-        _ = _store_document_item(b, a, DocumentItem[o](h._a, _p3))
-        _n3 += 1
-    _ = b.store_leb(UInt64(_n3))
-    _ = b.store_leb(UInt64(b.cursor - _pcb3))
-    _ = b.store_leb(UInt64(7))
+    if h.has_items():
+        ref _row3 = a._arr_document[h._index()].items
+        var _pcb3 = b.cursor
+        var _n3 = 0
+        for _k3 in range(len(_row3) - 1, -1, -1):
+            var _p3 = _row3[_k3]
+            _ = _store_document_item(b, a, DocumentItem[o](h._a, _p3))
+            _n3 += 1
+        _ = b.store_leb(UInt64(_n3))
+        _ = b.store_leb(UInt64(b.cursor - _pcb3))
+        _ = b.store_leb(UInt64(7))
     var _v2 = h.meta()
     if _v2:
         _ = _store_document_meta(b, a, _v2.value())

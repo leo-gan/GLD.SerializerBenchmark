@@ -107,6 +107,7 @@ enum class Status : std::uint8_t {
   out_of_memory,   // a growing writer or scratch could not allocate
   rejected,        // an open-time gate refused the stream (spec 34 §4.3)
   wrong_type,      // a DataSink record was asked for as a type it is not
+  invalid_utf8,    // a utf8 value is not well-formed UTF-8 (spec/49 U1)
 };
 
 /// A value or the reason there is none (`std::expected` is C++23). T is default
@@ -387,9 +388,48 @@ inline BytesRead read_bytes(Bytes b, std::size_t at) noexcept {
   return BytesRead{Bytes(b.data() + start, count), n.len + count};
 }
 
-/// utf8 as a view of the buffer's bytes. Not validated as UTF-8 (spec/41 §8.1).
+/// utf8 as a view of the buffer's bytes. Not validated as UTF-8 (spec/41 §8.1): a lazy
+/// getter returns the bytes; the restores check them (`valid_utf8`, spec/49 U1).
 inline std::string_view as_string_view(Bytes bytes) noexcept {
   return std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+}
+
+/// Whether `s` is well-formed UTF-8 (RFC 3629): no overlong form, no surrogate, nothing
+/// above U+10FFFF, no sequence cut short. Total on any bytes.
+inline bool valid_utf8(std::string_view s) noexcept {
+  const std::size_t n = s.size();
+  std::size_t i = 0;
+  while (i < n) {
+    const auto c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) {
+      i++;
+      continue;
+    }
+    std::size_t len;
+    unsigned char lo = 0x80, hi = 0xBF;   // the bounds of the second byte
+    if (c >= 0xC2 && c <= 0xDF) {
+      len = 2;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+      len = 3;
+      if (c == 0xE0) lo = 0xA0;           // no overlong 3-byte form
+      if (c == 0xED) hi = 0x9F;           // no surrogate
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      len = 4;
+      if (c == 0xF0) lo = 0x90;           // no overlong 4-byte form
+      if (c == 0xF4) hi = 0x8F;           // nothing above U+10FFFF
+    } else {
+      return false;
+    }
+    if (n - i < len) return false;
+    const auto c1 = static_cast<unsigned char>(s[i + 1]);
+    if (c1 < lo || c1 > hi) return false;
+    for (std::size_t k = 2; k < len; k++) {
+      const auto ck = static_cast<unsigned char>(s[i + k]);
+      if (ck < 0x80 || ck > 0xBF) return false;
+    }
+    i += len;
+  }
+  return true;
 }
 
 // ── Arrays (spec 04) ───────────────────────────────────────────────────────────

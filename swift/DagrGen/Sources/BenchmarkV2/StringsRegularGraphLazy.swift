@@ -18,7 +18,7 @@ extension StringsRegularGraph {
             get throws {
                 guard let pos = _p0 else { return VtableUtf8ArrayAccessor(_data, at: -1) }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return VtableUtf8ArrayAccessor(_data, at: pos + fwdB + Int(fwd))
+                return VtableUtf8ArrayAccessor(_data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -30,7 +30,7 @@ extension StringsRegularGraph {
     public static func lazyRoot(from data: Foundation.Data, at start: Int) throws -> StringsAccessor {
         let (framing, hdrBytes) = try restoreLEB(from: data, at: start)
         guard (framing & 1) == 0 else { throw ArenaRestoreError.missingHeader }
-        return try StringsAccessor(data: data, at: start + hdrBytes + Int(framing >> 2))
+        return try StringsAccessor(data: data, at: start + hdrBytes + _dagrPos(framing >> 2))
     }
 
 

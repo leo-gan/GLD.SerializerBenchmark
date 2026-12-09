@@ -3,6 +3,7 @@ import Foundation
 public enum StringsFrozenPackedGraph {
     public struct StringsValues {
         public var items: [String] = []
+        public var _hasItems: Bool = true
     }
 
     public protocol StringsArena: AnyObject {
@@ -24,8 +25,12 @@ public enum StringsFrozenPackedGraph {
 
         public var items: [String] {
             get { __graph.arenaOfStrings[__index].items }
-            nonmutating set { __graph.arenaOfStrings[__index].items = newValue }
+            nonmutating set { __graph.arenaOfStrings[__index]._hasItems = true; __graph.arenaOfStrings[__index].items = newValue }
         }
+        /// Whether `items` is present. An absent array reads as `[]`, like an empty one.
+        public var hasItems: Bool { __graph.arenaOfStrings[__index]._hasItems || !__graph.arenaOfStrings[__index].items.isEmpty }
+        /// Makes `items` absent (assigning an array, an empty one included, makes it present).
+        public func clearItems() { __graph.arenaOfStrings[__index].items = []; __graph.arenaOfStrings[__index]._hasItems = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -39,6 +44,18 @@ public enum StringsFrozenPackedGraph {
         public static var stringsTypeId: Int { 0 }
         public var arenaOfStrings: [StringsValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Strings<Arena<Brand>>? {
@@ -68,7 +85,9 @@ extension StringsFrozenPackedGraph.Arena {
     func _adopt<S: StringsFrozenPackedGraph.StringsGraph>(_ src: StringsFrozenPackedGraph.Strings<S>, _ _seen: inout Set<UInt64>) throws -> StringsFrozenPackedGraph.Strings<StringsFrozenPackedGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(0) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(0) << 48) | UInt64(src._index)) }
-        return newStrings(items: src.items)
+        let _n = newStrings(items: src.items)
+        if !src.hasItems { _n.clearItems() }
+        return _n
     }
 }
 
@@ -162,9 +181,11 @@ extension StringsFrozenPackedGraph.Strings: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        _ = try self.items.storePacked(with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder)
+        }
         var _nilByte: UInt8 = 0
-        if !self.items.isEmpty { _nilByte |= 1 }
+        if self.hasItems { _nilByte |= 1 }
         _ = try builder.store(number: _nilByte)
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
         return builder.finishPackedStoring(nodeId: cycleIdentifier)
@@ -216,25 +237,36 @@ extension StringsFrozenPackedGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreStrings(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
     private func _restoreStrings(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> StringsFrozenPackedGraph.Strings<StringsFrozenPackedGraph.Arena<Brand>> {
         if let idx = cache[start] { return StringsFrozenPackedGraph.Strings(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfStrings.count
         cache[start] = idx
         arenaOfStrings.append(StringsFrozenPackedGraph.StringsValues())
         var values = StringsFrozenPackedGraph.StringsValues()
+        values._hasItems = false
         let (_, _blB) = try restoreLEB(from: data, at: start)
         var _cur = start + _blB
+        let _obs0 = _cur + 0 < data.count ? data[_cur + 0] : UInt8(0)
         _cur += 1
-        let (_bbl_items, _bblB_items) = try restoreLEB(from: data, at: _cur)
-        let _bend_items = _cur + _bblB_items + Int(_bbl_items)
-        _cur += _bblB_items
-        values.items = try _restorePackedComplexArray(from: data, at: _cur, { String(decoding: $0, as: UTF8.self) })
-        _cur = _bend_items
+        if _obs0 & 1 != 0 {
+            let (_bbl_items, _bblB_items) = try restoreLEB(from: data, at: _cur)
+            let _bend_items = _cur + _bblB_items + Int(_bbl_items)
+            _cur += _bblB_items
+            values._hasItems = true; values.items = try _restorePackedComplexArray(from: data, at: _cur, { try _dagrStrictUTF8($0) })
+            _cur = _bend_items
+        }
         arenaOfStrings[idx] = values
         return StringsFrozenPackedGraph.Strings(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _restoreStringsRef(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> StringsFrozenPackedGraph.Strings<StringsFrozenPackedGraph.Arena<Brand>> {
+        let outer = _dagrDepth; _dagrDepth = 0; defer { _dagrDepth = outer }
+        return try _restoreStrings(from: data, at: start, cache: &cache)
     }
 
 }
@@ -247,6 +279,7 @@ extension StringsFrozenPackedGraph {
     public enum Direct {
         public struct Strings: ArenaGraphStorable {
             public var items: [String]
+            public var hasItems: Bool = true
             public init(items: [String] = []) {
                 self.items = items
             }
@@ -256,9 +289,11 @@ extension StringsFrozenPackedGraph {
             }
             public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
                 let before = builder.cursor
-        _ = try self.items.storePacked(with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder)
+        }
         var _nilByte: UInt8 = 0
-        if !self.items.isEmpty { _nilByte |= 1 }
+        if self.hasItems { _nilByte |= 1 }
         _ = try builder.store(number: _nilByte)
                 _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
                 return .raw(0)

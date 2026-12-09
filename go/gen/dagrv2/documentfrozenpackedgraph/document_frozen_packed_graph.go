@@ -370,13 +370,16 @@ func (a DocumentAccessor) ItemsAll() iter.Seq[DocumentItemAccessor] {
 	}
 }
 
-func walkDocumentMeta(a DocumentMetaAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkDocumentMeta(a DocumentMetaAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Region()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.RegionBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
 	_, _ = a.Version()
 }
 
@@ -386,20 +389,23 @@ func walkDocumentMeta(a DocumentMetaAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateDocumentMeta(a DocumentMetaAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkDocumentMeta(a, map[dagr.SeenKey]bool{})
+	walkDocumentMeta(a, nil, 0)
 	return nil
 }
 
-func walkDocumentItem(a DocumentItemAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkDocumentItem(a DocumentItemAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Sku()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.SkuBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
 	_, _ = a.Qty()
 	_, _ = a.PriceMinor()
 }
@@ -410,30 +416,34 @@ func walkDocumentItem(a DocumentItemAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateDocumentItem(a DocumentItemAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkDocumentItem(a, map[dagr.SeenKey]bool{})
+	walkDocumentItem(a, nil, 0)
 	return nil
 }
 
-func walkDocument(a DocumentAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkDocument(a DocumentAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.ID()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.IDBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
 	_, _ = a.Status()
 	{
 		if c, ok := a.Meta(); ok {
-			walkDocumentMeta(c, seen)
+			walkDocumentMeta(c, seen, d)
 		}
 	}
 	{
-		if n, ok := a.ItemsLen(); ok {
-			for i := 0; i < n; i++ {
-				walkDocumentItem(a.ItemsAt(i), seen)
+		if n, ok := a.ItemsLen(); ok && n > 0 {
+			it := a.ItemsIter()
+			for e, ok := it.Next(); ok; e, ok = it.Next() {
+				walkDocumentItem(e, seen, d)
 			}
 		}
 	}
@@ -445,10 +455,10 @@ func walkDocument(a DocumentAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateDocument(a DocumentAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkDocument(a, map[dagr.SeenKey]bool{})
+	walkDocument(a, nil, 0)
 	return nil
 }
 
@@ -457,16 +467,16 @@ func ValidateDocument(a DocumentAccessor) (err error) {
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
 func OpenDocumentFrozenPackedGraph(buf []byte) (root DocumentAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = DocumentAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenDocumentFrozenPackedGraphUnchecked(buf)
 	if err != nil {
 		return DocumentAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = DocumentAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkDocument(root, map[dagr.SeenKey]bool{})
+	walkDocument(root, nil, 0)
 	return root, nil
 }
 

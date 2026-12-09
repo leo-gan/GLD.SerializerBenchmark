@@ -195,6 +195,14 @@ class FixedBuilder {
     status_ = Status::ok;
   }
 
+  /// `n` bytes below what is stored that may be written FORWARD without claiming them —
+  /// what a sink record of bounded scalars is written into (`dagr::SinkForward`) — or
+  /// nullptr (a failed builder has no room left). Never fails the builder: the caller then
+  /// stores backward, claiming exactly.
+  std::uint8_t* room(std::size_t n) noexcept {
+    return n <= cap_ - cursor_ ? data_ + (cap_ - cursor_ - n) : nullptr;
+  }
+
   /// Appends `n` bytes AFTER what is stored — the one store that does not grow the record
   /// at its front: a doubly-linked sink's trailing span (spec 11 §11.5), whose value is
   /// the length of what precedes it. What is stored moves down by `n`. Fails like a claim.

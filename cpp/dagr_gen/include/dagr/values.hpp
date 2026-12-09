@@ -12,6 +12,7 @@
 #pragma once
 
 #include <new>
+#include <type_traits>
 
 #include "reader.hpp"
 
@@ -192,6 +193,15 @@ class RestoreContext {
   void fail(Status status) noexcept {
     if (status_ == Status::ok) status_ = status;
   }
+  /// A utf8 value, checked (spec/49 U1): invalid text records `invalid_utf8`.
+  std::string_view text(std::string_view s) noexcept {
+    if (!valid_utf8(s)) fail(Status::invalid_utf8);
+    return s;
+  }
+  std::optional<std::string_view> text(std::optional<std::string_view> s) noexcept {
+    if (s) text(*s);
+    return s;
+  }
 
  private:
   friend class Descent;
@@ -247,7 +257,14 @@ inline Span<const T> restore_array(RestoreContext& ctx, const Range& range, Make
 /// whose lazy type is already their value type.
 template <class T, class Range>
 inline Span<const T> restore_array(RestoreContext& ctx, const Range& range) noexcept {
-  return restore_array<T>(ctx, range, [](const T& e) noexcept { return e; });
+  return restore_array<T>(ctx, range, [&ctx](const T& e) noexcept -> T {
+    if constexpr (std::is_same_v<T, std::string_view> || std::is_same_v<T, std::optional<std::string_view>>) {
+      return ctx.text(e);   // spec/49 U1
+    } else {
+      static_cast<void>(ctx);
+      return e;
+    }
+  });
 }
 
 /// An arrayWithOptionals of nodes or unions: `make` maps each PRESENT element.

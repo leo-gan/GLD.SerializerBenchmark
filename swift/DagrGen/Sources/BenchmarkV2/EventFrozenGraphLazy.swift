@@ -11,7 +11,7 @@ extension EventFrozenGraph {
         public init(_ data: Foundation.Data, at pos: Int) {
             _data = data
             if pos >= 0, let (hdr, hLen) = try? restoreLEB(from: data, at: pos) {
-                count = Int(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
+                count = _dagrPos(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
                 _slotStart = pos + hLen; _es = es; _base = pos + hLen + count * es
             } else { count = 0; _slotStart = -1; _es = 1; _base = 0 }
         }
@@ -20,7 +20,7 @@ extension EventFrozenGraph {
                 guard _slotStart >= 0, idx >= 0, idx < count else { throw ArenaRestoreError.outsideOfBuffer }
                 let ro = try readSignedRelOffset(from: _data, at: _slotStart + idx * _es, size: _es)
                 guard ro != 0 else { throw ArenaRestoreError.outsideOfBuffer }
-                return try EventAttrAccessor(data: _data, at: _base + Int(ro) - 1)
+                return try EventAttrAccessor(data: _data, at: _base + _dagrOff(ro) - 1)
             }
         }
         public struct Iterator: IteratorProtocol {
@@ -58,7 +58,7 @@ extension EventFrozenGraph {
         public init(_ data: Foundation.Data, at pos: Int) {
             _data = data
             if pos >= 0, let (hdr, hLen) = try? restoreLEB(from: data, at: pos) {
-                count = Int(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
+                count = _dagrPos(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
                 _slotStart = pos + hLen; _es = es; _base = pos + hLen + count * es
             } else { count = 0; _slotStart = -1; _es = 1; _base = 0 }
         }
@@ -67,7 +67,7 @@ extension EventFrozenGraph {
                 guard _slotStart >= 0, idx >= 0, idx < count else { return nil }
                 let ro = try readSignedRelOffset(from: _data, at: _slotStart + idx * _es, size: _es)
                 guard ro != 0 else { return nil }
-                return try EventAttrAccessor(data: _data, at: _base + Int(ro) - 1)
+                return try EventAttrAccessor(data: _data, at: _base + _dagrOff(ro) - 1)
             }
         }
         public struct Iterator: IteratorProtocol {
@@ -103,7 +103,7 @@ extension EventFrozenGraph {
         public init(_ data: Foundation.Data, at pos: Int) {
             _data = data
             if pos >= 0, let (c, cB) = try? restoreLEB(from: data, at: pos) {
-                count = Int(c); _start = pos + cB
+                count = _dagrPos(c); _start = pos + cB
             } else { count = 0; _start = -1 }
         }
         public struct Iterator: IteratorProtocol {
@@ -115,7 +115,7 @@ extension EventFrozenGraph {
                 guard _i < _acc.count, _p >= 0 else { return nil }
                 guard let (nb, nbB) = try? restoreLEB(from: _acc._data, at: _p) else { return nil }
                 let elem = try? EventAttrPackedAccessor(data: _acc._data, at: _p)
-                _i += 1; _p += nbB + Int(nb)
+                _i += 1; _p += nbB + _dagrPos(nb)
                 return elem
             }
         }
@@ -126,7 +126,7 @@ extension EventFrozenGraph {
             for _ in 0..<count {
                 let (nb, nbB) = try restoreLEB(from: _data, at: p)
                 try body(try EventAttrPackedAccessor(data: _data, at: p))
-                p += nbB + Int(nb)
+                p += nbB + _dagrPos(nb)
             }
         }
         public func throwingMap<T>(_ transform: (EventAttrPackedAccessor) throws -> T) throws -> [T] {
@@ -150,7 +150,7 @@ extension EventFrozenGraph {
         public init(data: Foundation.Data, at start: Int) throws {
             _data = data
             _nodeStart = start
-            let _obs0: UInt8 = start + 0 < data.count ? data[start + 0] : 0
+            let _obs0: UInt8 = _dagrByte(data, start + 0)
             var _cur = start + 1
             if _obs0 & 1 != 0 {
                 _p0 = _cur
@@ -168,7 +168,7 @@ extension EventFrozenGraph {
             get throws {
                 guard let pos = _p0 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -176,7 +176,7 @@ extension EventFrozenGraph {
             get throws {
                 guard let pos = _p1 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -193,30 +193,30 @@ extension EventFrozenGraph {
             _nodeStart = start
             let (_, _blB) = try restoreLEB(from: data, at: start)
             var _cur = start + _blB
-            let _obs0: UInt8 = _cur + 0 < data.count ? data[_cur + 0] : 0
+            let _obs0: UInt8 = _dagrByte(data, _cur + 0)
             _cur += 1
             if _obs0 & 1 != 0 {
                 let (_sv0, _svB0) = try restoreLEB(from: data, at: _cur)
                 _cur += _svB0
-                _r0 = _cur ..< (_cur + Int(_sv0))
-                _cur += Int(_sv0)
+                _r0 = _cur ..< (_cur + _dagrPos(_sv0))
+                _cur += _dagrPos(_sv0)
             }
             if _obs0 & 2 != 0 {
                 let (_sv1, _svB1) = try restoreLEB(from: data, at: _cur)
                 _cur += _svB1
-                _r1 = _cur ..< (_cur + Int(_sv1))
-                _cur += Int(_sv1)
+                _r1 = _cur ..< (_cur + _dagrPos(_sv1))
+                _cur += _dagrPos(_sv1)
             }
         }
 
         public var key: String? {
             guard let r = _r0 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
         public var value: String? {
             guard let r = _r1 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
     }
@@ -233,7 +233,7 @@ extension EventFrozenGraph {
         public init(data: Foundation.Data, at start: Int) throws {
             _data = data
             _nodeStart = start
-            let _obs0: UInt8 = start + 0 < data.count ? data[start + 0] : 0
+            let _obs0: UInt8 = _dagrByte(data, start + 0)
             var _cur = start + 1
             if _obs0 & 1 != 0 {
                 _p0 = _cur
@@ -254,16 +254,18 @@ extension EventFrozenGraph {
                 let (_, _fwdB3) = try readV62(from: data, at: _cur)
                 _cur += _fwdB3
             }
-            _p4 = _cur
-            let (_, _fwdB4) = try readV62(from: data, at: _cur)
-            _cur += _fwdB4
+            if _obs0 & 16 != 0 {
+                _p4 = _cur
+                let (_, _fwdB4) = try readV62(from: data, at: _cur)
+                _cur += _fwdB4
+            }
         }
 
         public var event_id: String? {
             get throws {
                 guard let pos = _p0 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -271,7 +273,7 @@ extension EventFrozenGraph {
             get throws {
                 guard let pos = _p1 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -286,7 +288,7 @@ extension EventFrozenGraph {
             get throws {
                 guard let pos = _p3 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -294,7 +296,7 @@ extension EventFrozenGraph {
             get throws {
                 guard let pos = _p4 else { return VtableEventAttrArrayAccessor(_data, at: -1) }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return VtableEventAttrArrayAccessor(_data, at: pos + fwdB + Int(fwd))
+                return VtableEventAttrArrayAccessor(_data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -306,7 +308,7 @@ extension EventFrozenGraph {
     public static func lazyRoot(from data: Foundation.Data, at start: Int) throws -> EventAccessor {
         let (framing, hdrBytes) = try restoreLEB(from: data, at: start)
         guard (framing & 1) == 0 else { throw ArenaRestoreError.missingHeader }
-        return try EventAccessor(data: data, at: start + hdrBytes + Int(framing >> 2))
+        return try EventAccessor(data: data, at: start + hdrBytes + _dagrPos(framing >> 2))
     }
 
 

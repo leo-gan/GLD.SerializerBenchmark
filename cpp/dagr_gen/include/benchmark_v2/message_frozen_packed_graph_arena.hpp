@@ -508,7 +508,7 @@ struct Serde {
       std::optional<std::string> o;
       if (const auto got = acc.f_string()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.message_store_, dagr::handle_index(h))).f_string = std::move(o);
@@ -535,12 +535,29 @@ struct Serde {
       std::optional<std::string> o;
       if (const auto got = acc.f_string_2()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.message_store_, dagr::handle_index(h))).f_string_2 = std::move(o);
     }
     return h;
+  }
+
+  static void drain(Arena& a, dagr::RestoreSeen& s) {
+    dagr::RestoreSeen::Pending p{};
+    while (s.next(p)) {
+      const dagr::RestoreSeen::Restart fresh(s);
+      switch (p.type) {
+        default:
+          break;
+      }
+    }
+    static_cast<void>(a);
+  }
+
+  static std::uint64_t restore_ref_message(Arena& a, dagr::RestoreSeen& s, const MessageAccessor& acc) {
+    const dagr::RestoreSeen::Restart fresh(s);
+    return restore_message(a, s, acc);
   }
 
 };
@@ -573,6 +590,7 @@ inline dagr::Status Arena::restore(dagr::Bytes buf, std::size_t max_depth) {
   if (!opened.ok()) return opened.status();
   dagr::RestoreSeen seen(max_depth);
   root_ = detail::Serde::restore_message(*this, seen, opened.value());
+  detail::Serde::drain(*this, seen);   // the nodes reached by reference (spec/49 R1)
   if (seen.status() != dagr::Status::ok) {
     *this = Arena();
     return seen.status();

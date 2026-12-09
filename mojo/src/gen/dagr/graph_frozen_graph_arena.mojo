@@ -104,6 +104,8 @@ struct PersonValues(Copyable, Movable):
 struct BookValues(Copyable, Movable):
     var orders: List[UInt64]
     var people: List[UInt64]
+    var _has_orders: Bool
+    var _has_people: Bool
 
 @fieldwise_init
 struct Region[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writable, Hashable, Equatable):
@@ -434,6 +436,7 @@ struct Book[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writabl
     def orders(self) -> OrderListView[Self.o, origin_of(self._a[]._arr_book[self._i()].orders)]:
         return OrderListView[Self.o, origin_of(self._a[]._arr_book[self._i()].orders)](self._a, Pointer(to=self._a[]._arr_book[self._i()].orders))
     def set_orders(self, v: List[Order[Self.o]]):
+        self._mut()[]._arr_book[self._i()]._has_orders = True
         var packed = List[UInt64]()
         for k in range(len(v)):
             packed.append(v[k]._packed)
@@ -441,10 +444,21 @@ struct Book[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writabl
     def people(self) -> PersonListView[Self.o, origin_of(self._a[]._arr_book[self._i()].people)]:
         return PersonListView[Self.o, origin_of(self._a[]._arr_book[self._i()].people)](self._a, Pointer(to=self._a[]._arr_book[self._i()].people))
     def set_people(self, v: List[Person[Self.o]]):
+        self._mut()[]._arr_book[self._i()]._has_people = True
         var packed = List[UInt64]()
         for k in range(len(v)):
             packed.append(v[k]._packed)
         self._mut()[]._arr_book[self._i()].people = packed^
+    def has_orders(self) -> Bool:
+        return self._a[]._arr_book[self._i()]._has_orders or len(self._a[]._arr_book[self._i()].orders) > 0
+    def clear_orders(self):
+        self._mut()[]._arr_book[self._i()].orders.clear()
+        self._mut()[]._arr_book[self._i()]._has_orders = False
+    def has_people(self) -> Bool:
+        return self._a[]._arr_book[self._i()]._has_people or len(self._a[]._arr_book[self._i()].people) > 0
+    def clear_people(self):
+        self._mut()[]._arr_book[self._i()].people.clear()
+        self._mut()[]._arr_book[self._i()]._has_people = False
     def write_to[W: Writer](self, mut writer: W):
         var seen = Set[NodeKey]()
         self._repr_cyc(writer, seen)
@@ -587,7 +601,7 @@ struct GraphFrozenGraphArena(Movable):
     def new_book[o: Origin[mut=False], //](ref [o] self) -> Book[o]:
         var up = Pointer[GraphFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
         var idx = len(self._arr_book)
-        up[]._arr_book.append(BookValues(orders=List[UInt64](), people=List[UInt64]()))
+        up[]._arr_book.append(BookValues(orders=List[UInt64](), people=List[UInt64](), _has_orders=False, _has_people=False))
         return Book[o](Pointer(to=self), _pack(0, idx))
     def root[o: Origin[mut=False], //](ref [o] self) -> Optional[Book[o]]:
         if not self._root:

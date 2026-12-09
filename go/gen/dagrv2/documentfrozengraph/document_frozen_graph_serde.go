@@ -70,10 +70,13 @@ func storeDocument(n Document, b *dagr.Builder) dagr.NodeStoreRef {
 	if r, ok := b.BeginStoring(n.key()); ok {
 		return r
 	}
+	eachItems := func(b *dagr.Builder, id uint64) dagr.NodeStoreRef {
+		return storeDocumentItem(DocumentItem{a: n.a, h: id - 1}, b)
+	}
 	var c3 int
-	x3, has3 := n.Items()
+	x3, has3 := n.liveItems()
 	if has3 {
-		c3 = dagr.StoreNodeRefArrayPlain(b, x3, func(b *dagr.Builder, v DocumentItem) dagr.NodeStoreRef { return storeDocumentItem(v, b) })
+		c3 = dagr.StoreNodeRefArrayPlain(b, x3, eachItems)
 	}
 	var c2 dagr.NodeStoreRef
 	x2, has2 := n.Meta()
@@ -107,7 +110,7 @@ func storeDocument(n Document, b *dagr.Builder) dagr.NodeStoreRef {
 	if _, ok := n.Meta(); ok {
 		bs |= 1 << 2
 	}
-	if _, ok := n.Items(); ok {
+	if _, ok := n.liveItems(); ok {
 		bs |= 1 << 3
 	}
 	b.StoreBytes([]byte{byte(bs >> 0)})

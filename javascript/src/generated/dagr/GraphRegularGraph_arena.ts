@@ -2,7 +2,24 @@
 // Graph: GraphRegularGraph
 import { BookAccessor } from "./GraphRegularGraph";
 import type { RegionAccessor, OrderAccessor, PersonAccessor } from "./GraphRegularGraph";
+import { DAGR_MAX_DEPTH, dagrTooDeep } from "./GraphRegularGraph";
 
+
+let _depth = 0;
+
+let _pending: Array<() => void> = [];
+
+let _slotRef = false;
+
+function _drainPending(): void {
+  while (_pending.length > 0) {
+    const f = _pending.pop()!;
+    const d = _depth;
+    _depth = 0;
+    f();
+    _depth = d;
+  }
+}
 
 function _pack(gen: number, idx: number): bigint { return (BigInt(gen) << 40n) | BigInt(idx); }
 
@@ -320,10 +337,19 @@ function _fromRegion<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>):
   if (_hit) return _hit as Region<B>;
   const _n = a.newRegion();
   seen.set(acc._start, _n);
+  _pending.push(() => { _fillRegion<B>(acc, a, seen, _n, true); });
+  return _n;
+}
+
+function _fillRegion<B>(acc: RegionAccessor, a: Arena<B>, seen: Map<number, unknown>, _n: Region<B>, byRef: boolean): void {
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
+  const _prevRef = _slotRef;
+  _slotRef = byRef;
   _n.code = acc.code!;
   _n.note = acc.note!;
   _n.version = acc.version!;
-  return _n;
+  _depth--;
+  _slotRef = _prevRef;
 }
 
 function _fromOrder<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): Order<B> {
@@ -332,10 +358,19 @@ function _fromOrder<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): 
   if (_hit) return _hit as Order<B>;
   const _n = a.newOrder();
   seen.set(acc._start, _n);
+  _pending.push(() => { _fillOrder<B>(acc, a, seen, _n, true); });
+  return _n;
+}
+
+function _fillOrder<B>(acc: OrderAccessor, a: Arena<B>, seen: Map<number, unknown>, _n: Order<B>, byRef: boolean): void {
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
+  const _prevRef = _slotRef;
+  _slotRef = byRef;
   _n.sku = acc.sku!;
   _n.qty = acc.qty!;
   _n.region = (acc.region === null ? null : _fromRegion<B>(acc.region, a, seen));
-  return _n;
+  _depth--;
+  _slotRef = _prevRef;
 }
 
 function _fromPerson<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): Person<B> {
@@ -344,9 +379,18 @@ function _fromPerson<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>):
   if (_hit) return _hit as Person<B>;
   const _n = a.newPerson();
   seen.set(acc._start, _n);
+  _pending.push(() => { _fillPerson<B>(acc, a, seen, _n, true); });
+  return _n;
+}
+
+function _fillPerson<B>(acc: PersonAccessor, a: Arena<B>, seen: Map<number, unknown>, _n: Person<B>, byRef: boolean): void {
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
+  const _prevRef = _slotRef;
+  _slotRef = byRef;
   _n.name = acc.name!;
   _n.next = (acc.next === null ? null : _fromPerson<B>(acc.next, a, seen));
-  return _n;
+  _depth--;
+  _slotRef = _prevRef;
 }
 
 function _fromBook<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): Book<B> {
@@ -355,20 +399,37 @@ function _fromBook<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): B
   if (_hit) return _hit as Book<B>;
   const _n = a.newBook();
   seen.set(acc._start, _n);
+  _pending.push(() => { _fillBook<B>(acc, a, seen, _n, true); });
+  return _n;
+}
+
+function _fillBook<B>(acc: BookAccessor, a: Arena<B>, seen: Map<number, unknown>, _n: Book<B>, byRef: boolean): void {
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
+  const _prevRef = _slotRef;
+  _slotRef = byRef;
   _n.orders = ((_v, _s: Map<number, unknown>) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromOrder<B>(_e, a, _s)))(acc.orders, seen);
   _n.people = ((_v, _s: Map<number, unknown>) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromPerson<B>(_e, a, _s)))(acc.people, seen);
-  return _n;
+  _depth--;
+  _slotRef = _prevRef;
 }
 
 export function restore<B = unknown>(bytes: Uint8Array): Arena<B> {
   const a = new Arena<B>();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromBook<B>(BookAccessor.lazyRoot(bytes), a, new Map<number, unknown>());
+  _drainPending();
   return a;
 }
 
 export function restoreWithMap<B = unknown>(bytes: Uint8Array): { arena: Arena<B>; byOffset: Map<number, unknown> } {
   const a = new Arena<B>();
   const byOffset = new Map<number, unknown>();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromBook<B>(BookAccessor.lazyRoot(bytes), a, byOffset);
+  _drainPending();
   return { arena: a, byOffset };
 }

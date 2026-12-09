@@ -15,8 +15,8 @@ pub mod direct {
     pub struct Telemetry<'a> {
         pub source: Option<&'a str>,
         pub ts: Option<i64>,
-        pub tags: &'a [&'a str],
-        pub values: &'a [f64],
+        pub tags: Option<&'a [&'a str]>,
+        pub values: Option<&'a [f64]>,
     }
 
     impl<'a> Telemetry<'a> {
@@ -25,13 +25,12 @@ pub mod direct {
             let mut _obs0 = 0u8;
             _obs0 |= u8::from(self.source.is_some()) << 0;
             _obs0 |= u8::from(self.ts.is_some()) << 1;
-            _obs0 |= u8::from(!self.tags.is_empty()) << 2;
-            _obs0 |= u8::from(!self.values.is_empty()) << 3;
+            _obs0 |= u8::from(self.tags.is_some()) << 2;
+            _obs0 |= u8::from(self.values.is_some()) << 3;
             let mut _ebs0 = 0u8;
             if let Some(_v) = self.ts { _ebs0 |= u8::from(crate::dagr_runtime::leb_length(crate::dagr_runtime::to_zigzag(_v as i64)) >= 8) << 0; }
             {
-                let _values_arr = &self.values;
-                if !_values_arr.is_empty() {
+                if let Some(_values_arr) = self.values {
                 let _cnt_values = _values_arr.len();
                 let _bef_values = b.cursor();
                 for &_e in _values_arr.iter().rev() { b.store_f64(_e)?; }
@@ -40,8 +39,7 @@ pub mod direct {
                 }
             }
             {
-                let _tags_arr = &self.tags;
-                if !_tags_arr.is_empty() {
+                if let Some(_tags_arr) = self.tags {
                 let _cnt_tags = _tags_arr.len();
                 let _bef_tags = b.cursor();
                 for _e in _tags_arr.iter().rev() { b.store_blob(_e.as_bytes())?; }

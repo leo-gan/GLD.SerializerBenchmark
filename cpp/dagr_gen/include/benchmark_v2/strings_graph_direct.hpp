@@ -75,7 +75,7 @@ inline dagr::Result<dagr::Bytes> write_into(const Strings& root, dagr::Span<std:
 /// buffer. The values borrow `buf` (strings, data) and `scratch` (arrays, and nodes held
 /// by pointer), and are valid until either goes away or the scratch is reset. Safe on any
 /// bytes; fails with `bad_framing`, `depth_exceeded` (nodes nested deeper than
-/// `max_depth`) or the scratch's failure (`buffer_full` / `out_of_memory`).
+/// `max_depth`), `invalid_utf8` or the scratch's failure (`buffer_full` / `out_of_memory`).
 inline dagr::Result<Strings> restore_values(dagr::Bytes buf, dagr::Scratch& scratch,
                                            std::size_t max_depth = dagr::default_max_depth) noexcept {
   const auto opened = open_strings_graph(buf);

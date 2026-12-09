@@ -130,15 +130,17 @@ type Strings struct {
 	Items dagr.Opt[[]string]
 }
 
-func restoreStrings(acc StringsAccessor) Strings {
+func restoreStrings(acc StringsAccessor, d int) Strings {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec Strings
 	{
 		if cnt, ok := acc.ItemsLen(); ok {
+			dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
 			s := make([]string, cnt)
 			it := acc.ItemsIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = e
+				s[i] = dagr.Text(e)
 			}
 			rec.Items = dagr.Some(s)
 		}
@@ -148,7 +150,15 @@ func restoreStrings(acc StringsAccessor) Strings {
 
 // RestoreStrings decodes one Strings (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
-func RestoreStrings(acc StringsAccessor) Strings { return restoreStrings(acc) }
+func RestoreStrings(acc StringsAccessor) Strings {
+	return restoreStrings(acc, 0)
+}
+
+// RestoreStringsDepth is RestoreStrings for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreStringsDepth(acc StringsAccessor, d int) Strings {
+	return restoreStrings(acc, d)
+}
 
 func storeStrings(n Strings, b *dagr.Builder) dagr.NodeStoreRef {
 	before := b.Cursor()
@@ -228,8 +238,8 @@ func RestoreStringsFrozenPackedGraphValues(buf []byte) (v Strings, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = Strings{}, dagr.ErrMalformed
+			v, err = Strings{}, dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	return restoreStrings(NewStringsAccessor(buf, pos)), nil
+	return restoreStrings(NewStringsAccessor(buf, pos), 0), nil
 }

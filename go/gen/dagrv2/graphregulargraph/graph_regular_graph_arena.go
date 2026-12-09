@@ -3,32 +3,38 @@
 package graphregulargraph
 
 import (
+	"iter"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"dagrv2/dagr"
 )
 
 type regionValues struct {
-	code    dagr.Opt[string]
-	note    dagr.Opt[string]
-	version dagr.Opt[int32]
+	code    string
+	note    string
+	version int32
+	has_    uint64
 }
 
 type orderValues struct {
-	sku    dagr.Opt[string]
-	qty    dagr.Opt[int32]
-	region dagr.Opt[Region]
+	sku    string
+	qty    int32
+	region uint64
+	has_   uint64
 }
 
 type personValues struct {
-	name dagr.Opt[string]
-	next dagr.Opt[Person]
+	name string
+	next uint64
+	has_ uint64
 }
 
 type bookValues struct {
-	orders dagr.Opt[[]Order]
-	people dagr.Opt[[]Person]
+	orders []uint64
+	people []uint64
+	has_   uint64
 }
 
 // Arena owns every node of one graph instance (struct-of-arrays storage; handles
@@ -42,12 +48,11 @@ type Arena struct {
 	id      uint32
 }
 
-var arenaIDs uint32
+var arenaIDs atomic.Uint32
 
 // NewArena creates an empty arena.
 func NewArena() *Arena {
-	arenaIDs++
-	return &Arena{id: arenaIDs}
+	return &Arena{id: arenaIDs.Add(1)}
 }
 
 func (a *Arena) Root() (Book, bool) {
@@ -62,6 +67,18 @@ func (a *Arena) SetRoot(h Book) { a.root = dagr.Some(h.h) }
 
 func (a *Arena) ClearRoot() { a.root = dagr.None[uint64]() }
 
+// refID is the id a record stores for a handle (handle + 1; the zero handle is 0 = none).
+// A record holds no arena pointer, so a handle from another arena cannot be stored.
+func (a *Arena) refID(o *Arena, h uint64) uint64 {
+	if o == nil {
+		return 0
+	}
+	if o != a {
+		panic("dagr: a handle from another arena")
+	}
+	return h + 1
+}
+
 func (a *Arena) allocRegion() (int, uint64) {
 	i := len(a.regions)
 	a.regions = append(a.regions, regionValues{})
@@ -73,6 +90,19 @@ func (a *Arena) NewRegion() Region {
 	idx, h := a.allocRegion()
 	_ = idx
 	return Region{a: a, h: h}
+}
+
+// AllRegion yields every live Region in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllRegion() iter.Seq[Region] {
+	return func(yield func(Region) bool) {
+		for i := range a.regions {
+			h := Region{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
 }
 
 func (a *Arena) allocOrder() (int, uint64) {
@@ -88,6 +118,19 @@ func (a *Arena) NewOrder() Order {
 	return Order{a: a, h: h}
 }
 
+// AllOrder yields every live Order in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllOrder() iter.Seq[Order] {
+	return func(yield func(Order) bool) {
+		for i := range a.orders {
+			h := Order{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
+}
+
 func (a *Arena) allocPerson() (int, uint64) {
 	i := len(a.persons)
 	a.persons = append(a.persons, personValues{})
@@ -101,6 +144,19 @@ func (a *Arena) NewPerson() Person {
 	return Person{a: a, h: h}
 }
 
+// AllPerson yields every live Person in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllPerson() iter.Seq[Person] {
+	return func(yield func(Person) bool) {
+		for i := range a.persons {
+			h := Person{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
+}
+
 func (a *Arena) allocBook() (int, uint64) {
 	i := len(a.books)
 	a.books = append(a.books, bookValues{})
@@ -112,6 +168,19 @@ func (a *Arena) NewBook() Book {
 	idx, h := a.allocBook()
 	_ = idx
 	return Book{a: a, h: h}
+}
+
+// AllBook yields every live Book in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllBook() iter.Seq[Book] {
+	return func(yield func(Book) bool) {
+		for i := range a.books {
+			h := Book{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
 }
 
 // Region is a value handle into an Arena (spec 09: generation<<40 | index).
@@ -135,41 +204,65 @@ func (n Region) key() dagr.NodeKey { return dagr.NodeKey{Type: 0, Handle: n.h} }
 func (n Region) IsValid() bool { return dagr.UnpackIdx(n.h) < len(n.a.regions) }
 
 func (n Region) Code() (string, bool) {
-	o := n.vals().code
-	return o.V, o.Ok
+	r := n.vals()
+	return r.code, r.has_&0x1 != 0
 }
 
 func (n Region) CodeBytes() ([]byte, bool) {
-	o := n.vals().code
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.code), r.has_&0x1 != 0
 }
 
-func (n Region) SetCode(v string) { n.vals().code = dagr.Some(v) }
+func (n Region) SetCode(v string) {
+	r := n.vals()
+	r.code = v
+	r.has_ |= 0x1
+}
 
-func (n Region) ClearCode() { n.vals().code = dagr.None[string]() }
+func (n Region) ClearCode() {
+	r := n.vals()
+	r.code = ""
+	r.has_ &^= 0x1
+}
 
 func (n Region) Note() (string, bool) {
-	o := n.vals().note
-	return o.V, o.Ok
+	r := n.vals()
+	return r.note, r.has_&0x2 != 0
 }
 
 func (n Region) NoteBytes() ([]byte, bool) {
-	o := n.vals().note
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.note), r.has_&0x2 != 0
 }
 
-func (n Region) SetNote(v string) { n.vals().note = dagr.Some(v) }
+func (n Region) SetNote(v string) {
+	r := n.vals()
+	r.note = v
+	r.has_ |= 0x2
+}
 
-func (n Region) ClearNote() { n.vals().note = dagr.None[string]() }
+func (n Region) ClearNote() {
+	r := n.vals()
+	r.note = ""
+	r.has_ &^= 0x2
+}
 
 func (n Region) Version() (int32, bool) {
-	o := n.vals().version
-	return o.V, o.Ok
+	r := n.vals()
+	return r.version, r.has_&0x4 != 0
 }
 
-func (n Region) SetVersion(v int32) { n.vals().version = dagr.Some(v) }
+func (n Region) SetVersion(v int32) {
+	r := n.vals()
+	r.version = v
+	r.has_ |= 0x4
+}
 
-func (n Region) ClearVersion() { n.vals().version = dagr.None[int32]() }
+func (n Region) ClearVersion() {
+	r := n.vals()
+	r.version = 0
+	r.has_ &^= 0x4
+}
 
 func (n Region) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	k := dagr.NodeKey{Type: 0, Handle: n.h}
@@ -183,22 +276,22 @@ func (n Region) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("code: ")
-	if n.vals().code.Ok {
-		sb.WriteString(strconv.Quote(n.vals().code.V))
+	if x, ok := n.Code(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("note: ")
-	if n.vals().note.Ok {
-		sb.WriteString(strconv.Quote(n.vals().note.V))
+	if x, ok := n.Note(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("version: ")
-	if n.vals().version.Ok {
-		sb.WriteString(strconv.FormatInt(int64(n.vals().version.V), 10))
+	if x, ok := n.Version(); ok {
+		sb.WriteString(strconv.FormatInt(int64(x), 10))
 	} else {
 		sb.WriteString("nil")
 	}
@@ -239,39 +332,56 @@ func (n Order) key() dagr.NodeKey { return dagr.NodeKey{Type: 1, Handle: n.h} }
 func (n Order) IsValid() bool { return dagr.UnpackIdx(n.h) < len(n.a.orders) }
 
 func (n Order) Sku() (string, bool) {
-	o := n.vals().sku
-	return o.V, o.Ok
+	r := n.vals()
+	return r.sku, r.has_&0x1 != 0
 }
 
 func (n Order) SkuBytes() ([]byte, bool) {
-	o := n.vals().sku
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.sku), r.has_&0x1 != 0
 }
 
-func (n Order) SetSku(v string) { n.vals().sku = dagr.Some(v) }
+func (n Order) SetSku(v string) {
+	r := n.vals()
+	r.sku = v
+	r.has_ |= 0x1
+}
 
-func (n Order) ClearSku() { n.vals().sku = dagr.None[string]() }
+func (n Order) ClearSku() {
+	r := n.vals()
+	r.sku = ""
+	r.has_ &^= 0x1
+}
 
 func (n Order) Qty() (int32, bool) {
-	o := n.vals().qty
-	return o.V, o.Ok
+	r := n.vals()
+	return r.qty, r.has_&0x2 != 0
 }
 
-func (n Order) SetQty(v int32) { n.vals().qty = dagr.Some(v) }
+func (n Order) SetQty(v int32) {
+	r := n.vals()
+	r.qty = v
+	r.has_ |= 0x2
+}
 
-func (n Order) ClearQty() { n.vals().qty = dagr.None[int32]() }
+func (n Order) ClearQty() {
+	r := n.vals()
+	r.qty = 0
+	r.has_ &^= 0x2
+}
 
 func (n Order) Region() (Region, bool) {
-	o := n.vals().region
-	if !o.Ok {
+	id := n.vals().region
+	if id == 0 {
 		return Region{}, false
 	}
-	return o.V, true
+	h := Region{a: n.a, h: id - 1}
+	return h, true
 }
 
-func (n Order) SetRegion(v Region) { n.vals().region = dagr.Some(v) }
+func (n Order) SetRegion(v Region) { n.vals().region = n.a.refID(v.a, v.h) }
 
-func (n Order) ClearRegion() { n.vals().region = dagr.None[Region]() }
+func (n Order) ClearRegion() { n.vals().region = 0 }
 
 func (n Order) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	k := dagr.NodeKey{Type: 1, Handle: n.h}
@@ -285,22 +395,22 @@ func (n Order) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("sku: ")
-	if n.vals().sku.Ok {
-		sb.WriteString(strconv.Quote(n.vals().sku.V))
+	if x, ok := n.Sku(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("qty: ")
-	if n.vals().qty.Ok {
-		sb.WriteString(strconv.FormatInt(int64(n.vals().qty.V), 10))
+	if x, ok := n.Qty(); ok {
+		sb.WriteString(strconv.FormatInt(int64(x), 10))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("region: ")
-	if n.vals().region.Ok {
-		n.vals().region.V.describe(sb, seen)
+	if x, ok := n.Region(); ok {
+		x.describe(sb, seen)
 	} else {
 		sb.WriteString("nil")
 	}
@@ -343,30 +453,39 @@ func (n Person) key() dagr.NodeKey { return dagr.NodeKey{Type: 2, Handle: n.h} }
 func (n Person) IsValid() bool { return dagr.UnpackIdx(n.h) < len(n.a.persons) }
 
 func (n Person) Name() (string, bool) {
-	o := n.vals().name
-	return o.V, o.Ok
+	r := n.vals()
+	return r.name, r.has_&0x1 != 0
 }
 
 func (n Person) NameBytes() ([]byte, bool) {
-	o := n.vals().name
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.name), r.has_&0x1 != 0
 }
 
-func (n Person) SetName(v string) { n.vals().name = dagr.Some(v) }
+func (n Person) SetName(v string) {
+	r := n.vals()
+	r.name = v
+	r.has_ |= 0x1
+}
 
-func (n Person) ClearName() { n.vals().name = dagr.None[string]() }
+func (n Person) ClearName() {
+	r := n.vals()
+	r.name = ""
+	r.has_ &^= 0x1
+}
 
 func (n Person) Next() (Person, bool) {
-	o := n.vals().next
-	if !o.Ok {
+	id := n.vals().next
+	if id == 0 {
 		return Person{}, false
 	}
-	return o.V, true
+	h := Person{a: n.a, h: id - 1}
+	return h, true
 }
 
-func (n Person) SetNext(v Person) { n.vals().next = dagr.Some(v) }
+func (n Person) SetNext(v Person) { n.vals().next = n.a.refID(v.a, v.h) }
 
-func (n Person) ClearNext() { n.vals().next = dagr.None[Person]() }
+func (n Person) ClearNext() { n.vals().next = 0 }
 
 func (n Person) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	k := dagr.NodeKey{Type: 2, Handle: n.h}
@@ -380,15 +499,15 @@ func (n Person) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("name: ")
-	if n.vals().name.Ok {
-		sb.WriteString(strconv.Quote(n.vals().name.V))
+	if x, ok := n.Name(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("next: ")
-	if n.vals().next.Ok {
-		n.vals().next.V.describe(sb, seen)
+	if x, ok := n.Next(); ok {
+		x.describe(sb, seen)
 	} else {
 		sb.WriteString("nil")
 	}
@@ -428,51 +547,131 @@ func (n Book) key() dagr.NodeKey { return dagr.NodeKey{Type: 3, Handle: n.h} }
 
 func (n Book) IsValid() bool { return dagr.UnpackIdx(n.h) < len(n.a.books) }
 
-func (n Book) Orders() ([]Order, bool) {
-	o := n.vals().orders
-	if !o.Ok {
+func (n Book) liveOrders() ([]uint64, bool) {
+	if !(n.vals().has_&0x1 != 0) {
 		return nil, false
 	}
-	s := o.V
+	s := n.vals().orders
 	return s, true
 }
 
+func (n Book) Orders() ([]Order, bool) {
+	s, ok := n.liveOrders()
+	if !ok {
+		return nil, false
+	}
+	out := make([]Order, len(s))
+	for i, id := range s {
+		out[i] = Order{a: n.a, h: id - 1}
+	}
+	return out, true
+}
+
 func (n Book) OrdersLen() (int, bool) {
-	s, ok := n.Orders()
+	s, ok := n.liveOrders()
 	return len(s), ok
 }
 
 func (n Book) OrdersAt(i int) Order {
-	s, _ := n.Orders()
-	return s[i]
+	s, _ := n.liveOrders()
+	return Order{a: n.a, h: s[i] - 1}
 }
 
-func (n Book) SetOrders(v []Order) { n.vals().orders = dagr.Some(v) }
+// OrdersAll yields the live elements without building a slice.
+func (n Book) OrdersAll() iter.Seq[Order] {
+	return func(yield func(Order) bool) {
+		s, _ := n.liveOrders()
+		for _, id := range s {
+			if !yield(Order{a: n.a, h: id - 1}) {
+				return
+			}
+		}
+	}
+}
 
-func (n Book) ClearOrders() { n.vals().orders = dagr.None[[]Order]() }
+func (n Book) SetOrders(v []Order) {
+	ids := make([]uint64, len(v))
+	for i, e := range v {
+		ids[i] = n.a.refID(e.a, e.h)
+	}
+	n.vals().orders = ids
+	n.vals().has_ |= 0x1
+}
 
-func (n Book) People() ([]Person, bool) {
-	o := n.vals().people
-	if !o.Ok {
+func (n Book) ClearOrders() {
+	n.vals().orders = nil
+	n.vals().has_ &^= 0x1
+}
+
+func (n Book) AppendOrders(v Order) {
+	id := n.a.refID(v.a, v.h)
+	p := &n.vals().orders
+	*p = append(*p, id)
+	n.vals().has_ |= 0x1
+}
+
+func (n Book) livePeople() ([]uint64, bool) {
+	if !(n.vals().has_&0x2 != 0) {
 		return nil, false
 	}
-	s := o.V
+	s := n.vals().people
 	return s, true
 }
 
+func (n Book) People() ([]Person, bool) {
+	s, ok := n.livePeople()
+	if !ok {
+		return nil, false
+	}
+	out := make([]Person, len(s))
+	for i, id := range s {
+		out[i] = Person{a: n.a, h: id - 1}
+	}
+	return out, true
+}
+
 func (n Book) PeopleLen() (int, bool) {
-	s, ok := n.People()
+	s, ok := n.livePeople()
 	return len(s), ok
 }
 
 func (n Book) PeopleAt(i int) Person {
-	s, _ := n.People()
-	return s[i]
+	s, _ := n.livePeople()
+	return Person{a: n.a, h: s[i] - 1}
 }
 
-func (n Book) SetPeople(v []Person) { n.vals().people = dagr.Some(v) }
+// PeopleAll yields the live elements without building a slice.
+func (n Book) PeopleAll() iter.Seq[Person] {
+	return func(yield func(Person) bool) {
+		s, _ := n.livePeople()
+		for _, id := range s {
+			if !yield(Person{a: n.a, h: id - 1}) {
+				return
+			}
+		}
+	}
+}
 
-func (n Book) ClearPeople() { n.vals().people = dagr.None[[]Person]() }
+func (n Book) SetPeople(v []Person) {
+	ids := make([]uint64, len(v))
+	for i, e := range v {
+		ids[i] = n.a.refID(e.a, e.h)
+	}
+	n.vals().people = ids
+	n.vals().has_ |= 0x2
+}
+
+func (n Book) ClearPeople() {
+	n.vals().people = nil
+	n.vals().has_ &^= 0x2
+}
+
+func (n Book) AppendPeople(v Person) {
+	id := n.a.refID(v.a, v.h)
+	p := &n.vals().people
+	*p = append(*p, id)
+	n.vals().has_ |= 0x2
+}
 
 func (n Book) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	k := dagr.NodeKey{Type: 3, Handle: n.h}
@@ -486,9 +685,9 @@ func (n Book) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("orders: ")
-	if n.vals().orders.Ok {
+	if x, ok := n.Orders(); ok {
 		sb.WriteByte('[')
-		for i, e := range n.vals().orders.V {
+		for i, e := range x {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
@@ -500,9 +699,9 @@ func (n Book) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	}
 	sb.WriteString(", ")
 	sb.WriteString("people: ")
-	if n.vals().people.Ok {
+	if x, ok := n.People(); ok {
 		sb.WriteByte('[')
-		for i, e := range n.vals().people.V {
+		for i, e := range x {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
@@ -530,136 +729,213 @@ func (n Book) Hash() uint64 { return dagr.Fnv1a([]byte(n.String())) }
 // Equals is cross-arena structural equality (cycle- and sharing-aware).
 func (n Book) Equals(o Book) bool { return n.String() == o.String() }
 
-func restoreRegion(acc RegionAccessor, a *Arena, seen map[dagr.SeenKey]uint64) Region {
+func restoreRegion(acc RegionAccessor, a *Arena, seen *dagr.Restore) Region {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return Region{a: a, h: h}
 	}
 	idx, h := a.allocRegion()
-	seen[sk] = h
+	seen.Seen[sk] = h
+	seen.Later(func() { fillRegion(acc, a, seen, idx) })
+	return Region{a: a, h: h}
+}
+
+func fillRegion(acc RegionAccessor, a *Arena, seen *dagr.Restore, idx int) {
 	var tmpCode dagr.Opt[string]
 	{
 		if v, ok := acc.Code(); ok {
 			tmpCode = dagr.Some(v)
 		}
 	}
-	a.regions[idx].code = tmpCode
+	if tmpCode.Ok {
+		a.regions[idx].code = tmpCode.V
+		a.regions[idx].has_ |= 0x1
+	}
 	var tmpNote dagr.Opt[string]
 	{
 		if v, ok := acc.Note(); ok {
 			tmpNote = dagr.Some(v)
 		}
 	}
-	a.regions[idx].note = tmpNote
+	if tmpNote.Ok {
+		a.regions[idx].note = tmpNote.V
+		a.regions[idx].has_ |= 0x2
+	}
 	var tmpVersion dagr.Opt[int32]
 	{
 		if v, ok := acc.Version(); ok {
 			tmpVersion = dagr.Some(v)
 		}
 	}
-	a.regions[idx].version = tmpVersion
-	return Region{a: a, h: h}
+	if tmpVersion.Ok {
+		a.regions[idx].version = tmpVersion.V
+		a.regions[idx].has_ |= 0x4
+	}
 }
 
-func restoreOrder(acc OrderAccessor, a *Arena, seen map[dagr.SeenKey]uint64) Order {
+func restoreOrder(acc OrderAccessor, a *Arena, seen *dagr.Restore) Order {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return Order{a: a, h: h}
 	}
 	idx, h := a.allocOrder()
-	seen[sk] = h
+	seen.Seen[sk] = h
+	seen.Later(func() { fillOrder(acc, a, seen, idx) })
+	return Order{a: a, h: h}
+}
+
+func fillOrder(acc OrderAccessor, a *Arena, seen *dagr.Restore, idx int) {
 	var tmpSku dagr.Opt[string]
 	{
 		if v, ok := acc.Sku(); ok {
 			tmpSku = dagr.Some(v)
 		}
 	}
-	a.orders[idx].sku = tmpSku
+	if tmpSku.Ok {
+		a.orders[idx].sku = tmpSku.V
+		a.orders[idx].has_ |= 0x1
+	}
 	var tmpQty dagr.Opt[int32]
 	{
 		if v, ok := acc.Qty(); ok {
 			tmpQty = dagr.Some(v)
 		}
 	}
-	a.orders[idx].qty = tmpQty
-	var tmpRegion dagr.Opt[Region]
+	if tmpQty.Ok {
+		a.orders[idx].qty = tmpQty.V
+		a.orders[idx].has_ |= 0x2
+	}
+	var tmpRegion uint64
 	{
 		if v, ok := acc.Region(); ok {
-			tmpRegion = dagr.Some(restoreRegion(v, a, seen))
+			tmpRegion = restoreRegion(v, a, seen).h + 1
 		}
 	}
 	a.orders[idx].region = tmpRegion
-	return Order{a: a, h: h}
 }
 
-func restorePerson(acc PersonAccessor, a *Arena, seen map[dagr.SeenKey]uint64) Person {
+func restorePerson(acc PersonAccessor, a *Arena, seen *dagr.Restore) Person {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return Person{a: a, h: h}
 	}
 	idx, h := a.allocPerson()
-	seen[sk] = h
+	seen.Seen[sk] = h
+	seen.Later(func() { fillPerson(acc, a, seen, idx) })
+	return Person{a: a, h: h}
+}
+
+func fillPerson(acc PersonAccessor, a *Arena, seen *dagr.Restore, idx int) {
 	var tmpName dagr.Opt[string]
 	{
 		if v, ok := acc.Name(); ok {
 			tmpName = dagr.Some(v)
 		}
 	}
-	a.persons[idx].name = tmpName
-	var tmpNext dagr.Opt[Person]
+	if tmpName.Ok {
+		a.persons[idx].name = tmpName.V
+		a.persons[idx].has_ |= 0x1
+	}
+	var tmpNext uint64
 	{
 		if v, ok := acc.Next(); ok {
-			tmpNext = dagr.Some(restorePerson(v, a, seen))
+			tmpNext = restorePerson(v, a, seen).h + 1
 		}
 	}
 	a.persons[idx].next = tmpNext
-	return Person{a: a, h: h}
 }
 
-func restoreBook(acc BookAccessor, a *Arena, seen map[dagr.SeenKey]uint64) Book {
+func restoreBook(acc BookAccessor, a *Arena, seen *dagr.Restore) Book {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return Book{a: a, h: h}
 	}
 	idx, h := a.allocBook()
-	seen[sk] = h
-	var tmpOrders dagr.Opt[[]Order]
+	seen.Seen[sk] = h
+	seen.Later(func() { fillBook(acc, a, seen, idx) })
+	return Book{a: a, h: h}
+}
+
+func fillBook(acc BookAccessor, a *Arena, seen *dagr.Restore, idx int) {
+	var tmpOrders dagr.Opt[[]uint64]
 	{
 		if cnt, ok := acc.OrdersLen(); ok {
-			s := make([]Order, cnt)
+			s := make([]uint64, cnt)
 			it := acc.OrdersIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = restoreOrder(e, a, seen)
+				s[i] = restoreOrder(e, a, seen).h + 1
 			}
 			tmpOrders = dagr.Some(s)
 		}
 	}
-	a.books[idx].orders = tmpOrders
-	var tmpPeople dagr.Opt[[]Person]
+	if tmpOrders.Ok {
+		a.books[idx].orders = tmpOrders.V
+		a.books[idx].has_ |= 0x1
+	}
+	var tmpPeople dagr.Opt[[]uint64]
 	{
 		if cnt, ok := acc.PeopleLen(); ok {
-			s := make([]Person, cnt)
+			s := make([]uint64, cnt)
 			it := acc.PeopleIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = restorePerson(e, a, seen)
+				s[i] = restorePerson(e, a, seen).h + 1
 			}
 			tmpPeople = dagr.Some(s)
 		}
 	}
-	a.books[idx].people = tmpPeople
-	return Book{a: a, h: h}
+	if tmpPeople.Ok {
+		a.books[idx].people = tmpPeople.V
+		a.books[idx].has_ |= 0x2
+	}
 }
 
 // RestoreGraphRegularGraph eagerly materializes a buffer into a fresh Arena (shared and cyclic
 // nodes materialize once).
-func RestoreGraphRegularGraph(buf []byte) (*Arena, error) {
+func RestoreGraphRegularGraph(buf []byte) (a *Arena, err error) {
 	acc, err := OpenGraphRegularGraph(buf)
 	if err != nil {
 		return nil, err
 	}
-	a := NewArena()
-	a.SetRoot(restoreBook(acc, a, map[dagr.SeenKey]uint64{}))
+	defer func() {
+		if r := recover(); r != nil {
+			if r == dagr.ErrUnknownVariant {
+				a, err = nil, dagr.ErrUnknownVariant
+				return
+			}
+			panic(r)
+		}
+	}()
+	a = NewArena()
+	seen := dagr.NewRestore()
+	root := restoreBook(acc, a, seen)
+	seen.Drain() // the nodes reached by reference (spec/49 R1)
+	a.SetRoot(root)
+	return a, nil
+}
+
+// RestoreGraphRegularGraphUnchecked is RestoreGraphRegularGraph over OpenGraphRegularGraphUnchecked: no validating walk, for
+// bytes already known to be well-formed (a buffer this process wrote — its own
+// snapshot — or one validated by an earlier Open). Malformed bytes may panic.
+func RestoreGraphRegularGraphUnchecked(buf []byte) (a *Arena, err error) {
+	acc, err := OpenGraphRegularGraphUnchecked(buf)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if r == dagr.ErrUnknownVariant {
+				a, err = nil, dagr.ErrUnknownVariant
+				return
+			}
+			panic(r)
+		}
+	}()
+	a = NewArena()
+	seen := dagr.NewRestore()
+	root := restoreBook(acc, a, seen)
+	seen.Drain() // the nodes reached by reference (spec/49 R1)
+	a.SetRoot(root)
 	return a, nil
 }

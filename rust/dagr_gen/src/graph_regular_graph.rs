@@ -30,7 +30,9 @@ pub struct PersonValues {
 // ── BookValues ──────────────────────────────────────────────────────────
 pub struct BookValues {
     pub orders: Vec<NodeRef>,
+    pub(crate) _has_orders: bool,
     pub people: Vec<NodeRef>,
+    pub(crate) _has_people: bool,
 }
 
 pub trait RegionArena {
@@ -107,6 +109,8 @@ pub trait GraphRegularGraphGraph: RegionArena + OrderArena + PersonArena + BookA
     }
     fn new_book(&self, orders: &[Order<'_, Self>], people: &[Person<'_, Self>]) -> Book<'_, Self> where Self: Sized {
         let _values = BookValues {
+                _has_orders: true,
+                _has_people: true,
                 orders: orders.iter().filter(|h| std::ptr::eq(h.graph as *const Self, self as *const Self)).map(|h| NodeRef { index: h.index }).collect(),
                 people: people.iter().filter(|h| std::ptr::eq(h.graph as *const Self, self as *const Self)).map(|h| NodeRef { index: h.index }).collect(),
         };
@@ -119,7 +123,10 @@ pub trait GraphRegularGraphGraph: RegionArena + OrderArena + PersonArena + BookA
         Book { index: index, graph: self }
     }
     fn new_book_defaulted(&self) -> Book<'_, Self> where Self: Sized {
-        self.new_book(&[], &[])
+        let _n = self.new_book(&[], &[]);
+        _n.clear_orders();
+        _n.clear_people();
+        _n
     }
 }
 impl<T: RegionArena + OrderArena + PersonArena + BookArena> GraphRegularGraphGraph for T {}
@@ -422,16 +429,33 @@ impl<'arena, G: GraphRegularGraphGraph> Book<'arena, G> {
         nrs.into_iter().map(|nr| Order { index: nr.index, graph: self.graph }).collect()
     }
     pub fn set_orders(&self, vs: &[Order<'_, G>]) {
+        self.graph.arena_of_book().borrow_mut()[self.index as usize]._has_orders = true;
         let nrs = vs.iter()
             .filter(|h| std::ptr::eq(h.graph as *const G, self.graph as *const G))
             .map(|h| NodeRef { index: h.index }).collect();
         self.graph.arena_of_book().borrow_mut()[self.index as usize].orders = nrs;
     }
     pub fn push_orders(&self, v: Order<'_, G>) {
+        self.graph.arena_of_book().borrow_mut()[self.index as usize]._has_orders = true;
         if std::ptr::eq(v.graph as *const G, self.graph as *const G) {
             let nr = NodeRef { index: v.index };
             self.graph.arena_of_book().borrow_mut()[self.index as usize].orders.push(nr);
         }
+    }
+    /// Whether the optional array is PRESENT (it may still be empty).
+    pub fn has_orders(&self) -> bool {
+        let _r = self.graph.arena_of_book().borrow();
+        _r[self.index as usize]._has_orders || !_r[self.index as usize].orders.is_empty()
+    }
+    /// Make the optional array present, as it is (an empty one: present and empty).
+    pub fn mark_orders_present(&self) {
+        self.graph.arena_of_book().borrow_mut()[self.index as usize]._has_orders = true;
+    }
+    /// Make the optional array absent.
+    pub fn clear_orders(&self) {
+        let mut _r = self.graph.arena_of_book().borrow_mut();
+        _r[self.index as usize].orders.clear();
+        _r[self.index as usize]._has_orders = false;
     }
     pub fn people(&self) -> Vec<Person<'arena, G>> {
         let nrs: Vec<_> = {
@@ -444,16 +468,33 @@ impl<'arena, G: GraphRegularGraphGraph> Book<'arena, G> {
         nrs.into_iter().map(|nr| Person { index: nr.index, graph: self.graph }).collect()
     }
     pub fn set_people(&self, vs: &[Person<'_, G>]) {
+        self.graph.arena_of_book().borrow_mut()[self.index as usize]._has_people = true;
         let nrs = vs.iter()
             .filter(|h| std::ptr::eq(h.graph as *const G, self.graph as *const G))
             .map(|h| NodeRef { index: h.index }).collect();
         self.graph.arena_of_book().borrow_mut()[self.index as usize].people = nrs;
     }
     pub fn push_people(&self, v: Person<'_, G>) {
+        self.graph.arena_of_book().borrow_mut()[self.index as usize]._has_people = true;
         if std::ptr::eq(v.graph as *const G, self.graph as *const G) {
             let nr = NodeRef { index: v.index };
             self.graph.arena_of_book().borrow_mut()[self.index as usize].people.push(nr);
         }
+    }
+    /// Whether the optional array is PRESENT (it may still be empty).
+    pub fn has_people(&self) -> bool {
+        let _r = self.graph.arena_of_book().borrow();
+        _r[self.index as usize]._has_people || !_r[self.index as usize].people.is_empty()
+    }
+    /// Make the optional array present, as it is (an empty one: present and empty).
+    pub fn mark_people_present(&self) {
+        self.graph.arena_of_book().borrow_mut()[self.index as usize]._has_people = true;
+    }
+    /// Make the optional array absent.
+    pub fn clear_people(&self) {
+        let mut _r = self.graph.arena_of_book().borrow_mut();
+        _r[self.index as usize].people.clear();
+        _r[self.index as usize]._has_people = false;
     }
 
     fn _id(&self) -> (u64, usize, usize) {
@@ -719,32 +760,38 @@ impl<'arena, G: GraphRegularGraphGraph> Book<'arena, G> {
     pub fn store(&self, b: &mut DagrBuilder) -> Result<NodeStoreRef, DagrError> {
         let _id = CycleId { type_id: G::BOOK_TYPE_ID, index: self.index as usize };
         if let Some(r) = b.begin_storing_acyclic(_id) { return Ok(r); }
-        let mut _people_items = b.take_ref_scratch();
-        {
-            let _row_people = self.graph.arena_of_book().borrow();
-            let _refs_people = &_row_people[self.index as usize].people;
-            let _cb_people = self.graph.arena_of_person().borrow();
-            for _nr in _refs_people.iter().rev() {
-                if _cb_people.get(_nr.index as usize).is_some() {
-                    if let Ok(_r) = (Person { index: _nr.index, graph: self.graph }).store(b) { _people_items.push(_r); }
+        let _people_off = if !self.has_people() { None } else {
+            let mut _people_items = b.take_ref_scratch();
+            {
+                let _row_people = self.graph.arena_of_book().borrow();
+                let _refs_people = &_row_people[self.index as usize].people;
+                let _cb_people = self.graph.arena_of_person().borrow();
+                for _nr in _refs_people.iter().rev() {
+                    if _cb_people.get(_nr.index as usize).is_some() {
+                        if let Ok(_r) = (Person { index: _nr.index, graph: self.graph }).store(b) { _people_items.push(_r); }
+                    }
                 }
             }
-        }
-        let _people_off = Some(b.store_node_ref_array(&_people_items, b.cursor()));
-        b.return_ref_scratch(_people_items);
-        let mut _orders_items = b.take_ref_scratch();
-        {
-            let _row_orders = self.graph.arena_of_book().borrow();
-            let _refs_orders = &_row_orders[self.index as usize].orders;
-            let _cb_orders = self.graph.arena_of_order().borrow();
-            for _nr in _refs_orders.iter().rev() {
-                if _cb_orders.get(_nr.index as usize).is_some() {
-                    if let Ok(_r) = (Order { index: _nr.index, graph: self.graph }).store(b) { _orders_items.push(_r); }
+            let _people_off: Option<usize> = Some(b.store_node_ref_array(&_people_items, b.cursor()));
+            b.return_ref_scratch(_people_items);
+            _people_off
+        };
+        let _orders_off = if !self.has_orders() { None } else {
+            let mut _orders_items = b.take_ref_scratch();
+            {
+                let _row_orders = self.graph.arena_of_book().borrow();
+                let _refs_orders = &_row_orders[self.index as usize].orders;
+                let _cb_orders = self.graph.arena_of_order().borrow();
+                for _nr in _refs_orders.iter().rev() {
+                    if _cb_orders.get(_nr.index as usize).is_some() {
+                        if let Ok(_r) = (Order { index: _nr.index, graph: self.graph }).store(b) { _orders_items.push(_r); }
+                    }
                 }
             }
-        }
-        let _orders_off = Some(b.store_node_ref_array(&_orders_items, b.cursor()));
-        b.return_ref_scratch(_orders_items);
+            let _orders_off: Option<usize> = Some(b.store_node_ref_array(&_orders_items, b.cursor()));
+            b.return_ref_scratch(_orders_items);
+            _orders_off
+        };
         let _people_ptr = _people_off.map(|off| b.store_forward_pointer(off));
         let _orders_ptr = _orders_off.map(|off| b.store_forward_pointer(off));
         let _offset = b.store_vtable(&[_orders_ptr, _people_ptr]);
@@ -760,7 +807,7 @@ impl<'arena, G: GraphRegularGraphGraph> Book<'arena, G> {
             let _refs_people = &_row_people[self.index as usize].people;
             let _cb_people = self.graph.arena_of_person().borrow();
             let _valid_people = _refs_people.iter().filter(|_nr| _cb_people.get(_nr.index as usize).is_some()).count();
-            if _valid_people > 0 {
+            if _valid_people > 0 || self.has_people() {
                 let _bef = b.cursor();
                 for _nr in _refs_people.iter().rev() {
                     if _cb_people.get(_nr.index as usize).is_some() {
@@ -777,7 +824,7 @@ impl<'arena, G: GraphRegularGraphGraph> Book<'arena, G> {
             let _refs_orders = &_row_orders[self.index as usize].orders;
             let _cb_orders = self.graph.arena_of_order().borrow();
             let _valid_orders = _refs_orders.iter().filter(|_nr| _cb_orders.get(_nr.index as usize).is_some()).count();
-            if _valid_orders > 0 {
+            if _valid_orders > 0 || self.has_orders() {
                 let _bef = b.cursor();
                 for _nr in _refs_orders.iter().rev() {
                     if _cb_orders.get(_nr.index as usize).is_some() {
@@ -797,15 +844,19 @@ impl<'arena, G: GraphRegularGraphGraph> Book<'arena, G> {
 
 fn _restore_region<'arena, G: GraphRegularGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Region<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::REGION_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_region().borrow();
         let _ = &a;
         return Ok(Region { index: idx, graph: arena });
-    }
+        }
+    };
     let _blank = RegionValues { code: None, note: None, version: None };
     let _idx = {
         let mut _arr = arena.arena_of_region().borrow_mut();
@@ -814,7 +865,30 @@ fn _restore_region<'arena, G: GraphRegularGraphGraph>(
         idx
     };
     let _node = Region { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
+    cache.pending.push((G::REGION_TYPE_ID, at, _node.index));
+    Ok(_node)
+}
+
+#[allow(dead_code)]
+fn _restore_now_region<'arena, G: GraphRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Region<'arena, G>, DagrError> {
+    let _n = _restore_region(data, at, arena, cache)?;
+    _drain_pending(data, arena, cache)?;
+    Ok(_n)
+}
+
+fn _fill_region<'arena, G: GraphRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G,
+    cache: &mut crate::dagr_runtime::RestoreCache, _fill_idx: u32,
+) -> Result<Region<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Region<'arena, G>, DagrError> {
+    if at >= data.len() { return Err(DagrError::InvalidData); }
+    let _cache_key = (G::REGION_TYPE_ID, at);
+    let _ = _cache_key;
+    let _node = Region { index: _fill_idx, graph: arena };
     let _slots = crate::dagr_runtime::read_vtable(data, at)?;
     let _code_val = _slots.slot(0).map(|fwd| -> Result<String, DagrError> { Ok(crate::dagr_runtime::read_string(data, crate::dagr_runtime::read_forward_pointer(data, fwd)?)?) }).transpose()?;
     let _note_val = _slots.slot(1).map(|fwd| -> Result<String, DagrError> { Ok(crate::dagr_runtime::read_string(data, crate::dagr_runtime::read_forward_pointer(data, fwd)?)?) }).transpose()?;
@@ -823,19 +897,26 @@ fn _restore_region<'arena, G: GraphRegularGraphGraph>(
     _node.set_note(_note_val.as_deref());
     _node.set_version(_version_val);
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
 }
 
 fn _restore_order<'arena, G: GraphRegularGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Order<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::ORDER_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_order().borrow();
         let _ = &a;
         return Ok(Order { index: idx, graph: arena });
-    }
+        }
+    };
     let _blank = OrderValues { sku: None, qty: None, region: None };
     let _idx = {
         let mut _arr = arena.arena_of_order().borrow_mut();
@@ -844,7 +925,30 @@ fn _restore_order<'arena, G: GraphRegularGraphGraph>(
         idx
     };
     let _node = Order { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
+    cache.pending.push((G::ORDER_TYPE_ID, at, _node.index));
+    Ok(_node)
+}
+
+#[allow(dead_code)]
+fn _restore_now_order<'arena, G: GraphRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Order<'arena, G>, DagrError> {
+    let _n = _restore_order(data, at, arena, cache)?;
+    _drain_pending(data, arena, cache)?;
+    Ok(_n)
+}
+
+fn _fill_order<'arena, G: GraphRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G,
+    cache: &mut crate::dagr_runtime::RestoreCache, _fill_idx: u32,
+) -> Result<Order<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Order<'arena, G>, DagrError> {
+    if at >= data.len() { return Err(DagrError::InvalidData); }
+    let _cache_key = (G::ORDER_TYPE_ID, at);
+    let _ = _cache_key;
+    let _node = Order { index: _fill_idx, graph: arena };
     let _slots = crate::dagr_runtime::read_vtable(data, at)?;
     let _sku_val = _slots.slot(0).map(|fwd| -> Result<String, DagrError> { Ok(crate::dagr_runtime::read_string(data, crate::dagr_runtime::read_forward_pointer(data, fwd)?)?) }).transpose()?;
     let _qty_val = _slots.slot(1).map(|at| crate::dagr_runtime::read_i32(data, at).unwrap_or_default() as i32);
@@ -853,19 +957,26 @@ fn _restore_order<'arena, G: GraphRegularGraphGraph>(
     _node.set_qty(_qty_val);
     _node.set_region(_region_val);
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
 }
 
 fn _restore_person<'arena, G: GraphRegularGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Person<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::PERSON_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_person().borrow();
         let _ = &a;
         return Ok(Person { index: idx, graph: arena });
-    }
+        }
+    };
     let _blank = PersonValues { name: None, next: None };
     let _idx = {
         let mut _arr = arena.arena_of_person().borrow_mut();
@@ -874,27 +985,57 @@ fn _restore_person<'arena, G: GraphRegularGraphGraph>(
         idx
     };
     let _node = Person { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
+    cache.pending.push((G::PERSON_TYPE_ID, at, _node.index));
+    Ok(_node)
+}
+
+#[allow(dead_code)]
+fn _restore_now_person<'arena, G: GraphRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Person<'arena, G>, DagrError> {
+    let _n = _restore_person(data, at, arena, cache)?;
+    _drain_pending(data, arena, cache)?;
+    Ok(_n)
+}
+
+fn _fill_person<'arena, G: GraphRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G,
+    cache: &mut crate::dagr_runtime::RestoreCache, _fill_idx: u32,
+) -> Result<Person<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Person<'arena, G>, DagrError> {
+    if at >= data.len() { return Err(DagrError::InvalidData); }
+    let _cache_key = (G::PERSON_TYPE_ID, at);
+    let _ = _cache_key;
+    let _node = Person { index: _fill_idx, graph: arena };
     let _slots = crate::dagr_runtime::read_vtable(data, at)?;
     let _name_val = _slots.slot(0).map(|fwd| -> Result<String, DagrError> { Ok(crate::dagr_runtime::read_string(data, crate::dagr_runtime::read_forward_pointer(data, fwd)?)?) }).transpose()?;
     let _next_val = _slots.slot(1).map(|bp_at| _restore_person(data, crate::dagr_runtime::read_bidir_pointer(data, bp_at)?, arena, cache)).transpose()?;
     _node.set_name(_name_val.as_deref());
     _node.set_next(_next_val);
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
 }
 
 fn _restore_book<'arena, G: GraphRegularGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Book<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::BOOK_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_book().borrow();
         let _ = &a;
         return Ok(Book { index: idx, graph: arena });
-    }
-    let _blank = BookValues { orders: vec![], people: vec![] };
+        }
+    };
+    let _blank = BookValues { orders: vec![], people: vec![], _has_orders: false, _has_people: false };
     let _idx = {
         let mut _arr = arena.arena_of_book().borrow_mut();
         let idx = _arr.len() as u32;
@@ -902,7 +1043,30 @@ fn _restore_book<'arena, G: GraphRegularGraphGraph>(
         idx
     };
     let _node = Book { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
+    cache.pending.push((G::BOOK_TYPE_ID, at, _node.index));
+    Ok(_node)
+}
+
+#[allow(dead_code)]
+fn _restore_now_book<'arena, G: GraphRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Book<'arena, G>, DagrError> {
+    let _n = _restore_book(data, at, arena, cache)?;
+    _drain_pending(data, arena, cache)?;
+    Ok(_n)
+}
+
+fn _fill_book<'arena, G: GraphRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G,
+    cache: &mut crate::dagr_runtime::RestoreCache, _fill_idx: u32,
+) -> Result<Book<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Book<'arena, G>, DagrError> {
+    if at >= data.len() { return Err(DagrError::InvalidData); }
+    let _cache_key = (G::BOOK_TYPE_ID, at);
+    let _ = _cache_key;
+    let _node = Book { index: _fill_idx, graph: arena };
     let _slots = crate::dagr_runtime::read_vtable(data, at)?;
     let _orders_val = if let Some(fwd) = _slots.slot(0) {
         let at = crate::dagr_runtime::read_forward_pointer(data, fwd)?;
@@ -919,8 +1083,34 @@ fn _restore_book<'arena, G: GraphRegularGraphGraph>(
         _items?
     } else { vec![] };
     _node.set_orders(&_orders_val);
+    if _slots.slot(0).is_none() { _node.clear_orders(); }
     _node.set_people(&_people_val);
+    if _slots.slot(1).is_none() { _node.clear_people(); }
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
+}
+
+#[allow(dead_code)]
+fn _drain_pending<'arena, G: GraphRegularGraphGraph>(
+    data: &'arena [u8], arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<(), DagrError> {
+    while let Some((_tid, _at, _idx)) = cache.pending.pop() {
+        let _saved = cache.depth();
+        cache.set_depth(0);
+        if _tid == G::REGION_TYPE_ID {
+            _fill_region(data, _at, arena, cache, _idx)?;
+        } else if _tid == G::ORDER_TYPE_ID {
+            _fill_order(data, _at, arena, cache, _idx)?;
+        } else if _tid == G::PERSON_TYPE_ID {
+            _fill_person(data, _at, arena, cache, _idx)?;
+        } else if _tid == G::BOOK_TYPE_ID {
+            _fill_book(data, _at, arena, cache, _idx)?;
+        }
+        cache.set_depth(_saved);
+    }
+    Ok(())
 }
 
 // ── Arena serde ─────────────────────────────────────────────────────────────
@@ -974,8 +1164,9 @@ impl<const ID: u64> GraphRegularGraphArena<ID> {
         if (framing & 1) != 0 || ((framing >> 1) & 1) != 0 { return Err(DagrError::InvalidData); }
         let root_at = rl + (framing >> 2) as usize;
         let arena = Self::new();
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::dagr_runtime::RestoreCache::new();
         let root = _restore_book(data, root_at, &arena, &mut cache)?;
+        _drain_pending(data, &arena, &mut cache)?;
         arena.set_root(Some(root));
         Ok(arena)
     }

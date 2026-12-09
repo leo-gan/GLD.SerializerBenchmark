@@ -15,16 +15,15 @@ pub mod direct {
     pub struct Telemetry<'a> {
         pub source: Option<&'a str>,
         pub ts: Option<i64>,
-        pub tags: &'a [&'a str],
-        pub values: &'a [f64],
+        pub tags: Option<&'a [&'a str]>,
+        pub values: Option<&'a [f64]>,
     }
 
     impl<'a> Telemetry<'a> {
         pub fn store_packed<B: PackedSink + ?Sized>(&self, b: &mut B) -> Result<NodeStoreRef, DagrError> {
             let _before = b.cursor();
             {
-                let _values_arr = &self.values;
-                if !_values_arr.is_empty() {
+                if let Some(_values_arr) = self.values {
                 let _cnt_values = _values_arr.len();
                 let _bef_values = b.cursor();
                 for &_e in _values_arr.iter().rev() { b.store_f64(_e)?; }
@@ -34,8 +33,7 @@ pub mod direct {
                 }
             }
             {
-                let _tags_arr = &self.tags;
-                if !_tags_arr.is_empty() {
+                if let Some(_tags_arr) = self.tags {
                 let _cnt_tags = _tags_arr.len();
                 let _bef_tags = b.cursor();
                 for _e in _tags_arr.iter().rev() { b.store_blob(_e.as_bytes())?; }

@@ -25,7 +25,10 @@ func NewStringsAccessor(buf []byte, pos int) StringsAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -48,6 +51,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewStringsAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewStringsAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewStringsAccessorFromScan(buf []byte, pos int, p [1]int, raw uint64) StringsAccessor {
+	return StringsAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -144,16 +155,16 @@ func (a StringsAccessor) ItemsAll() iter.Seq[string] {
 	}
 }
 
-func walkStrings(a StringsAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkStrings(a StringsAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
 	{
-		if n, ok := a.ItemsLen(); ok {
-			for i := 0; i < n; i++ {
-				_ = a.ItemsAt(i)
+		if n, ok := a.ItemsLen(); ok && n > 0 {
+			it := a.ItemsIter()
+			for e, ok := it.Next(); ok; e, ok = it.Next() {
+				dagr.CheckText(e)
 			}
 		}
 	}
@@ -165,28 +176,100 @@ func walkStrings(a StringsAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateStrings(a StringsAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkStrings(a, map[dagr.SeenKey]bool{})
+	walkStrings(a, nil, 0)
 	return nil
 }
 
-// OpenStringsGraph parses the framing word, then validates the whole reachable graph once
+func chkStrings(buf []byte, pos int, want bool, d int) StringsAccessor {
+	d = dagr.Deeper(d) // one level (spec/48), counted as the walker counts it
+	var fp [1]int
+	var fraw uint64
+	for i := range fp {
+		fp[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor, last := es, -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last { // spec 07: strictly ascending, else the unknown tail
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			fp[0] = pl
+			if raw {
+				fraw |= 1 << 0
+			}
+			_, blb := dagr.ReadLEB(buf, pl)
+			c := pl + blb
+			h, _ := dagr.ReadLEB(buf, c)
+			n := int(h)
+			if n > 0 {
+				_, hb := dagr.ReadLEB(buf, c)
+				p := c + hb
+				_ = p
+				for i := 0; i < n; i++ {
+					var v []byte
+					v, _ = dagr.ReadBytes(buf, p)
+					dagr.CheckTextBytes(v)
+					p = dagr.SkipBlob(buf, p)
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		default:
+			break scan
+		}
+	}
+	if !want {
+		return StringsAccessor{}
+	}
+	return NewStringsAccessorFromScan(buf, pos, fp, fraw)
+}
+
+// OpenStringsGraph parses the framing word, then validates the whole reachable graph in one
+// pass (check.py: the reads the accessor walk would make, each once), so a buffer that
+// passed Open is read panic-free; malformed input yields dagr.ErrMalformed. A spec-15
+// header is skipped. The buffer must outlive every accessor derived from it.
+func OpenStringsGraph(buf []byte) (root StringsAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = StringsAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
+	pos, err := dagr.RootOffset(buf)
+	if err != nil {
+		return StringsAccessor{}, err
+	}
+	return chkStrings(buf, pos, true, 0), nil
+}
+
+// openWalkStringsGraph is the accessor-walk Open (the gate's reference): it parses the framing word, then validates the whole reachable graph once
 // (every accessor path is exercised under recover), so a buffer that passed Open is
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
-func OpenStringsGraph(buf []byte) (root StringsAccessor, err error) {
+func openWalkStringsGraph(buf []byte) (root StringsAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = StringsAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenStringsGraphUnchecked(buf)
 	if err != nil {
 		return StringsAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = StringsAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkStrings(root, map[dagr.SeenKey]bool{})
+	walkStrings(root, nil, 0)
 	return root, nil
 }
 

@@ -106,16 +106,15 @@ func (a StringsAccessor) ItemsAll() iter.Seq[string] {
 	}
 }
 
-func walkStrings(a StringsAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkStrings(a StringsAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
 	{
 		if n, ok := a.ItemsLen(); ok {
 			for i := 0; i < n; i++ {
-				_ = a.ItemsAt(i)
+				dagr.CheckText(a.ItemsAt(i))
 			}
 		}
 	}
@@ -127,10 +126,12 @@ func walkStrings(a StringsAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateStrings(a StringsAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkStrings(a, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkStrings(a, w, 0)
+	w.Drain()
 	return nil
 }
 
@@ -139,16 +140,18 @@ func ValidateStrings(a StringsAccessor) (err error) {
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
 func OpenStringsFrozenGraph(buf []byte) (root StringsAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = StringsAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenStringsFrozenGraphUnchecked(buf)
 	if err != nil {
 		return StringsAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = StringsAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkStrings(root, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkStrings(root, w, 0)
+	w.Drain()
 	return root, nil
 }
 

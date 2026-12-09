@@ -20,7 +20,9 @@ public enum GraphRegularGraph {
 
     public struct BookValues {
         public var orders: [UInt64] = []
+        public var _hasOrders: Bool = true
         public var people: [UInt64] = []
+        public var _hasPeople: Bool = true
     }
 
     public protocol RegionArena: AnyObject {
@@ -133,14 +135,22 @@ public enum GraphRegularGraph {
             get {
                 return __graph.arenaOfBook[__index].orders.map { Order(__packed: $0, __graph: __graph) }
             }
-            nonmutating set { __graph.arenaOfBook[__index].orders = newValue.map { $0.__packed } }
+            nonmutating set { __graph.arenaOfBook[__index]._hasOrders = true; __graph.arenaOfBook[__index].orders = newValue.map { $0.__packed } }
         }
         public var people: [Person<Arena>] {
             get {
                 return __graph.arenaOfBook[__index].people.map { Person(__packed: $0, __graph: __graph) }
             }
-            nonmutating set { __graph.arenaOfBook[__index].people = newValue.map { $0.__packed } }
+            nonmutating set { __graph.arenaOfBook[__index]._hasPeople = true; __graph.arenaOfBook[__index].people = newValue.map { $0.__packed } }
         }
+        /// Whether `orders` is present. An absent array reads as `[]`, like an empty one.
+        public var hasOrders: Bool { __graph.arenaOfBook[__index]._hasOrders || !__graph.arenaOfBook[__index].orders.isEmpty }
+        /// Makes `orders` absent (assigning an array, an empty one included, makes it present).
+        public func clearOrders() { __graph.arenaOfBook[__index].orders = []; __graph.arenaOfBook[__index]._hasOrders = false }
+        /// Whether `people` is present. An absent array reads as `[]`, like an empty one.
+        public var hasPeople: Bool { __graph.arenaOfBook[__index]._hasPeople || !__graph.arenaOfBook[__index].people.isEmpty }
+        /// Makes `people` absent (assigning an array, an empty one included, makes it present).
+        public func clearPeople() { __graph.arenaOfBook[__index].people = []; __graph.arenaOfBook[__index]._hasPeople = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -160,6 +170,18 @@ public enum GraphRegularGraph {
         public static var bookTypeId: Int { 3 }
         public var arenaOfBook: [BookValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Book<Arena<Brand>>? {
@@ -255,7 +277,10 @@ extension GraphRegularGraph.Arena {
     func _adopt<S: GraphRegularGraph.BookGraph>(_ src: GraphRegularGraph.Book<S>, _ _seen: inout Set<UInt64>) throws -> GraphRegularGraph.Book<GraphRegularGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(3) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(3) << 48) | UInt64(src._index)) }
-        return newBook(orders: try src.orders.map { try _adopt($0, &_seen) }, people: try src.people.map { try _adopt($0, &_seen) })
+        let _n = newBook(orders: try src.orders.map { try _adopt($0, &_seen) }, people: try src.people.map { try _adopt($0, &_seen) })
+        if !src.hasOrders { _n.clearOrders() }
+        if !src.hasPeople { _n.clearPeople() }
+        return _n
     }
 }
 
@@ -697,10 +722,10 @@ extension GraphRegularGraph.Book: ArenaGraphStorable {
         if let offset = try builder.beginStoring(nodeId: cycleIdentifier) {
             return offset
         }
-        let _peopleValueOffset = try self.people.store(with: builder)
-        let _ordersValueOffset = try self.orders.store(with: builder)
-        let _peopleOffset: BufferOffset? = try _peopleValueOffset.storeForwardPointer(with: builder)
-        let _ordersOffset: BufferOffset? = try _ordersValueOffset.storeForwardPointer(with: builder)
+        let _peopleValueOffset: BufferOffset? = try !self.hasPeople ? nil : self.people.store(with: builder)
+        let _ordersValueOffset: BufferOffset? = try !self.hasOrders ? nil : self.orders.store(with: builder)
+        let _peopleOffset: BufferOffset? = try _peopleValueOffset?.storeForwardPointer(with: builder)
+        let _ordersOffset: BufferOffset? = try _ordersValueOffset?.storeForwardPointer(with: builder)
         let offset = try builder.store(vTable: [_ordersOffset, _peopleOffset])
         try builder.finishStoring(nodeId: cycleIdentifier, offset: offset)
         return offset
@@ -708,8 +733,12 @@ extension GraphRegularGraph.Book: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        _ = try self.people.storePacked(with: builder).store(index: 1, with: builder)
-        _ = try self.orders.storePacked(with: builder).store(index: 0, with: builder)
+        if self.hasPeople {
+            _ = try self.people.storePacked(with: builder).store(index: 1, with: builder)
+        }
+        if self.hasOrders {
+            _ = try self.orders.storePacked(with: builder).store(index: 0, with: builder)
+        }
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
         return builder.finishPackedStoring(nodeId: cycleIdentifier)
     }
@@ -760,6 +789,7 @@ extension GraphRegularGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreBook(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
@@ -768,6 +798,12 @@ extension GraphRegularGraph.Arena {
         let idx = arenaOfRegion.count
         cache[start] = idx
         arenaOfRegion.append(GraphRegularGraph.RegionValues())
+        _dagrPending.append { [unowned self] cache in try self._fillRegion(from: data, at: start, idx: idx, cache: &cache) }
+        return GraphRegularGraph.Region(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillRegion(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = GraphRegularGraph.RegionValues()
         let vtable = try restoreRTypeVTable(from: data, start: start)
         if 0 < vtable.count, let _off0 = vtable[0] {
@@ -782,11 +818,11 @@ extension GraphRegularGraph.Arena {
             values.version = try Int32.restore(from: data, at: start + Int(_off2))
         }
         arenaOfRegion[idx] = values
-        return GraphRegularGraph.Region(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreRegionPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> GraphRegularGraph.Region<GraphRegularGraph.Arena<Brand>> {
         if let idx = cache[start] { return GraphRegularGraph.Region(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfRegion.count
         cache[start] = idx
         arenaOfRegion.append(GraphRegularGraph.RegionValues())
@@ -799,7 +835,7 @@ extension GraphRegularGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_code, _sb_code) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_code
-                values.code = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_code))]); _cursor += Int(_sv_code)
+                values.code = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_code))]); _cursor += Int(_sv_code)
             }
         }
         if _cursor < _end {
@@ -807,7 +843,7 @@ extension GraphRegularGraph.Arena {
             if Int(_tag) >> 1 == 1 {
                 _cursor += _tagB
                 let (_sv_note, _sb_note) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_note
-                values.note = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_note))]); _cursor += Int(_sv_note)
+                values.note = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_note))]); _cursor += Int(_sv_note)
             }
         }
         if _cursor < _end {
@@ -830,6 +866,12 @@ extension GraphRegularGraph.Arena {
         let idx = arenaOfOrder.count
         cache[start] = idx
         arenaOfOrder.append(GraphRegularGraph.OrderValues())
+        _dagrPending.append { [unowned self] cache in try self._fillOrder(from: data, at: start, idx: idx, cache: &cache) }
+        return GraphRegularGraph.Order(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillOrder(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = GraphRegularGraph.OrderValues()
         let vtable = try restoreRTypeVTable(from: data, start: start)
         if 0 < vtable.count, let _off0 = vtable[0] {
@@ -844,11 +886,11 @@ extension GraphRegularGraph.Arena {
             values.region = try _restoreRegion(from: data, at: start + Int(_off2) + _bdb2 + _bd2, cache: &cache).__packed
         }
         arenaOfOrder[idx] = values
-        return GraphRegularGraph.Order(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreOrderPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> GraphRegularGraph.Order<GraphRegularGraph.Arena<Brand>> {
         if let idx = cache[start] { return GraphRegularGraph.Order(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfOrder.count
         cache[start] = idx
         arenaOfOrder.append(GraphRegularGraph.OrderValues())
@@ -861,7 +903,7 @@ extension GraphRegularGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_sku, _sb_sku) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_sku
-                values.sku = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_sku))]); _cursor += Int(_sv_sku)
+                values.sku = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_sku))]); _cursor += Int(_sv_sku)
             }
         }
         if _cursor < _end {
@@ -893,6 +935,12 @@ extension GraphRegularGraph.Arena {
         let idx = arenaOfPerson.count
         cache[start] = idx
         arenaOfPerson.append(GraphRegularGraph.PersonValues())
+        _dagrPending.append { [unowned self] cache in try self._fillPerson(from: data, at: start, idx: idx, cache: &cache) }
+        return GraphRegularGraph.Person(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillPerson(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = GraphRegularGraph.PersonValues()
         let vtable = try restoreRTypeVTable(from: data, start: start)
         if 0 < vtable.count, let _off0 = vtable[0] {
@@ -904,11 +952,11 @@ extension GraphRegularGraph.Arena {
             values.next = try _restorePerson(from: data, at: start + Int(_off1) + _bdb1 + _bd1, cache: &cache).__packed
         }
         arenaOfPerson[idx] = values
-        return GraphRegularGraph.Person(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restorePersonPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> GraphRegularGraph.Person<GraphRegularGraph.Arena<Brand>> {
         if let idx = cache[start] { return GraphRegularGraph.Person(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfPerson.count
         cache[start] = idx
         arenaOfPerson.append(GraphRegularGraph.PersonValues())
@@ -921,7 +969,7 @@ extension GraphRegularGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_name, _sb_name) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_name
-                values.name = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_name))]); _cursor += Int(_sv_name)
+                values.name = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_name))]); _cursor += Int(_sv_name)
             }
         }
         if _cursor < _end {
@@ -942,7 +990,14 @@ extension GraphRegularGraph.Arena {
         let idx = arenaOfBook.count
         cache[start] = idx
         arenaOfBook.append(GraphRegularGraph.BookValues())
+        _dagrPending.append { [unowned self] cache in try self._fillBook(from: data, at: start, idx: idx, cache: &cache) }
+        return GraphRegularGraph.Book(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillBook(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = GraphRegularGraph.BookValues()
+        values._hasOrders = false; values._hasPeople = false
         let vtable = try restoreRTypeVTable(from: data, start: start)
         if 0 < vtable.count, let _off0 = vtable[0] {
             let (_fwd0, _fwdb0) = try readV62(from: data, at: start + Int(_off0))
@@ -958,7 +1013,7 @@ extension GraphRegularGraph.Arena {
                     _arr0.append(try _restoreOrder(from: data, at: _base0 + Int(_ro0) - 1, cache: &cache).__packed)
                 }
             }
-            values.orders = _arr0
+            values._hasOrders = true; values.orders = _arr0
         }
         if 1 < vtable.count, let _off1 = vtable[1] {
             let (_fwd1, _fwdb1) = try readV62(from: data, at: start + Int(_off1))
@@ -974,18 +1029,19 @@ extension GraphRegularGraph.Arena {
                     _arr1.append(try _restorePerson(from: data, at: _base1 + Int(_ro1) - 1, cache: &cache).__packed)
                 }
             }
-            values.people = _arr1
+            values._hasPeople = true; values.people = _arr1
         }
         arenaOfBook[idx] = values
-        return GraphRegularGraph.Book(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreBookPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> GraphRegularGraph.Book<GraphRegularGraph.Arena<Brand>> {
         if let idx = cache[start] { return GraphRegularGraph.Book(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfBook.count
         cache[start] = idx
         arenaOfBook.append(GraphRegularGraph.BookValues())
         var values = GraphRegularGraph.BookValues()
+        values._hasOrders = false; values._hasPeople = false
         let (_bl, _blB) = try restoreLEB(from: data, at: start)
         var _cursor = start + _blB
         let _end = _cursor + Int(_bl)
@@ -1004,7 +1060,7 @@ extension GraphRegularGraph.Arena {
                     _arr_orders.append(_nd_orders.__packed)
                     _pos_orders += _nbb_orders + Int(_nb_orders)
                 }
-                values.orders = _arr_orders
+                values._hasOrders = true; values.orders = _arr_orders
                 _cursor = _s_orders + Int(_abl_orders)
             }
         }
@@ -1023,7 +1079,7 @@ extension GraphRegularGraph.Arena {
                     _arr_people.append(_nd_people.__packed)
                     _pos_people += _nbb_people + Int(_nb_people)
                 }
-                values.people = _arr_people
+                values._hasPeople = true; values.people = _arr_people
                 _cursor = _s_people + Int(_abl_people)
             }
         }

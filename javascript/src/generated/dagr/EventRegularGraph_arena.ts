@@ -2,7 +2,24 @@
 // Graph: EventRegularGraph
 import { EventAccessor } from "./EventRegularGraph";
 import type { EventAttrAccessor } from "./EventRegularGraph";
+import { DAGR_MAX_DEPTH, dagrTooDeep } from "./EventRegularGraph";
 
+
+let _depth = 0;
+
+let _pending: Array<() => void> = [];
+
+let _slotRef = false;
+
+function _drainPending(): void {
+  while (_pending.length > 0) {
+    const f = _pending.pop()!;
+    const d = _depth;
+    _depth = 0;
+    f();
+    _depth = d;
+  }
+}
 
 function _pack(gen: number, idx: number): bigint { return (BigInt(gen) << 40n) | BigInt(idx); }
 
@@ -211,9 +228,18 @@ function _fromEventAttr<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown
   if (_hit) return _hit as EventAttr<B>;
   const _n = a.newEventAttr();
   seen.set(acc._start, _n);
+  _pending.push(() => { _fillEventAttr<B>(acc, a, seen, _n, true); });
+  return _n;
+}
+
+function _fillEventAttr<B>(acc: EventAttrAccessor, a: Arena<B>, seen: Map<number, unknown>, _n: EventAttr<B>, byRef: boolean): void {
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
+  const _prevRef = _slotRef;
+  _slotRef = byRef;
   _n.key = acc.key!;
   _n.value = acc.value!;
-  return _n;
+  _depth--;
+  _slotRef = _prevRef;
 }
 
 function _fromEvent<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): Event<B> {
@@ -222,23 +248,40 @@ function _fromEvent<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): 
   if (_hit) return _hit as Event<B>;
   const _n = a.newEvent();
   seen.set(acc._start, _n);
+  _pending.push(() => { _fillEvent<B>(acc, a, seen, _n, true); });
+  return _n;
+}
+
+function _fillEvent<B>(acc: EventAccessor, a: Arena<B>, seen: Map<number, unknown>, _n: Event<B>, byRef: boolean): void {
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
+  const _prevRef = _slotRef;
+  _slotRef = byRef;
   _n.event_id = acc.event_id!;
   _n.event_type = acc.event_type!;
   _n.occurred_at = acc.occurred_at!;
   _n.producer = acc.producer!;
   _n.attrs = ((_v, _s: Map<number, unknown>) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromEventAttr<B>(_e, a, _s)))(acc.attrs, seen);
-  return _n;
+  _depth--;
+  _slotRef = _prevRef;
 }
 
 export function restore<B = unknown>(bytes: Uint8Array): Arena<B> {
   const a = new Arena<B>();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromEvent<B>(EventAccessor.lazyRoot(bytes), a, new Map<number, unknown>());
+  _drainPending();
   return a;
 }
 
 export function restoreWithMap<B = unknown>(bytes: Uint8Array): { arena: Arena<B>; byOffset: Map<number, unknown> } {
   const a = new Arena<B>();
   const byOffset = new Map<number, unknown>();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromEvent<B>(EventAccessor.lazyRoot(bytes), a, byOffset);
+  _drainPending();
   return { arena: a, byOffset };
 }

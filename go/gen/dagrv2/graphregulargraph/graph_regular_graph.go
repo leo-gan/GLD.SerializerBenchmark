@@ -324,14 +324,21 @@ func (a BookAccessor) PeopleAll() iter.Seq[PersonAccessor] {
 	}
 }
 
-func walkRegion(a RegionAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkRegion(a RegionAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Code()
-	_, _ = a.Note()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.Code(); ok {
+			dagr.CheckText(s)
+		}
+	}
+	{
+		if s, ok := a.Note(); ok {
+			dagr.CheckText(s)
+		}
+	}
 	_, _ = a.Version()
 }
 
@@ -341,24 +348,29 @@ func walkRegion(a RegionAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateRegion(a RegionAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkRegion(a, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkRegion(a, w, 0)
+	w.Drain()
 	return nil
 }
 
-func walkOrder(a OrderAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkOrder(a OrderAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Sku()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.Sku(); ok {
+			dagr.CheckText(s)
+		}
+	}
 	_, _ = a.Qty()
 	{
 		if c, ok := a.Region(); ok {
-			walkRegion(c, seen)
+			dagr.Later(seen, c, walkRegion)
 		}
 	}
 }
@@ -369,23 +381,28 @@ func walkOrder(a OrderAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateOrder(a OrderAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkOrder(a, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkOrder(a, w, 0)
+	w.Drain()
 	return nil
 }
 
-func walkPerson(a PersonAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkPerson(a PersonAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Name()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.Name(); ok {
+			dagr.CheckText(s)
+		}
+	}
 	{
 		if c, ok := a.Next(); ok {
-			walkPerson(c, seen)
+			dagr.Later(seen, c, walkPerson)
 		}
 	}
 }
@@ -396,30 +413,31 @@ func walkPerson(a PersonAccessor, seen map[dagr.SeenKey]bool) {
 func ValidatePerson(a PersonAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkPerson(a, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkPerson(a, w, 0)
+	w.Drain()
 	return nil
 }
 
-func walkBook(a BookAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkBook(a BookAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
 	{
 		if n, ok := a.OrdersLen(); ok {
 			for i := 0; i < n; i++ {
-				walkOrder(a.OrdersAt(i), seen)
+				dagr.Later(seen, a.OrdersAt(i), walkOrder)
 			}
 		}
 	}
 	{
 		if n, ok := a.PeopleLen(); ok {
 			for i := 0; i < n; i++ {
-				walkPerson(a.PeopleAt(i), seen)
+				dagr.Later(seen, a.PeopleAt(i), walkPerson)
 			}
 		}
 	}
@@ -431,10 +449,12 @@ func walkBook(a BookAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateBook(a BookAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkBook(a, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkBook(a, w, 0)
+	w.Drain()
 	return nil
 }
 
@@ -443,16 +463,18 @@ func ValidateBook(a BookAccessor) (err error) {
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
 func OpenGraphRegularGraph(buf []byte) (root BookAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = BookAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenGraphRegularGraphUnchecked(buf)
 	if err != nil {
 		return BookAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = BookAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkBook(root, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkBook(root, w, 0)
+	w.Drain()
 	return root, nil
 }
 

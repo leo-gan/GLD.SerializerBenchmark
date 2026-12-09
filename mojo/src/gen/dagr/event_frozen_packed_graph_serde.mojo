@@ -55,16 +55,17 @@ def _store_event[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: EventFroz
     var _pr1 = Bool(a._arr_event[h._index()].event_type)
     var _pr2 = Bool(h.occurred_at())
     var _pr3 = Bool(a._arr_event[h._index()].producer)
-    var _pr4 = True
-    ref _row4 = a._arr_event[h._index()].attrs
-    var _pcb4 = b.cursor
-    var _n4 = 0
-    for _k4 in range(len(_row4) - 1, -1, -1):
-        var _p4 = _row4[_k4]
-        _ = _store_event_attr(b, a, EventAttr[o](h._a, _p4))
-        _n4 += 1
-    _ = b.store_leb(UInt64(_n4))
-    _ = b.store_leb(UInt64(b.cursor - _pcb4))
+    var _pr4 = h.has_attrs()
+    if _pr4:
+        ref _row4 = a._arr_event[h._index()].attrs
+        var _pcb4 = b.cursor
+        var _n4 = 0
+        for _k4 in range(len(_row4) - 1, -1, -1):
+            var _p4 = _row4[_k4]
+            _ = _store_event_attr(b, a, EventAttr[o](h._a, _p4))
+            _n4 += 1
+        _ = b.store_leb(UInt64(_n4))
+        _ = b.store_leb(UInt64(b.cursor - _pcb4))
     if _pr3:
         _ = b.store_utf8(a._arr_event[h._index()].producer.value(), False)
     if _pr2:

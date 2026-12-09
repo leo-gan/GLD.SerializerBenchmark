@@ -27,22 +27,30 @@ def _store_telemetry[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: Telem
     if _r.is_pending or _r.off != -1:
         return _r
     var _c3 = -1
-    var _bi3 = h._index()
-    _ = b.store_raw_block(a._arr_telemetry[_bi3].values, 8)
-    _c3 = b.store_leb(UInt64(len(a._arr_telemetry[_bi3].values)))
+    var _p3 = h.has_values()
+    if _p3:
+        var _bi3 = h._index()
+        _ = b.store_raw_block(a._arr_telemetry[_bi3].values, 8)
+        _c3 = b.store_leb(UInt64(len(a._arr_telemetry[_bi3].values)))
     var _c2 = -1
-    var _bi2 = h._index()
-    var _offs2 = b.take_ints()
-    for _k2 in range(len(a._arr_telemetry[_bi2].tags) - 1, -1, -1):
-        _offs2.append(b.store_utf8(a._arr_telemetry[_bi2].tags[_k2], True))
-    _c2 = b.store_ptr_table(_offs2)
-    b.return_ints(_offs2^)
+    var _p2 = h.has_tags()
+    if _p2:
+        var _bi2 = h._index()
+        var _offs2 = b.take_ints()
+        for _k2 in range(len(a._arr_telemetry[_bi2].tags) - 1, -1, -1):
+            _offs2.append(b.store_utf8(a._arr_telemetry[_bi2].tags[_k2], True))
+        _c2 = b.store_ptr_table(_offs2)
+        b.return_ints(_offs2^)
     var _c0 = -1
     var _p0 = Bool(a._arr_telemetry[h._index()].source)
     if _p0:
         _c0 = b.store_utf8(a._arr_telemetry[h._index()].source.value(), True)
-    var _off3 = b.store_forward_pointer(_c3)
-    var _off2 = b.store_forward_pointer(_c2)
+    var _off3 = -1
+    if _p3:
+        _off3 = b.store_forward_pointer(_c3)
+    var _off2 = -1
+    if _p2:
+        _off2 = b.store_forward_pointer(_c2)
     var _off1 = -1
     var _v1 = h.ts()
     if _v1:

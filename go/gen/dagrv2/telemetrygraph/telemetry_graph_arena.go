@@ -3,17 +3,20 @@
 package telemetrygraph
 
 import (
+	"iter"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"dagrv2/dagr"
 )
 
 type telemetryValues struct {
-	source dagr.Opt[string]
-	ts     dagr.Opt[int64]
-	tags   dagr.Opt[[]string]
-	values dagr.Opt[[]float64]
+	source string
+	ts     int64
+	tags   []string
+	values []float64
+	has_   uint64
 }
 
 // Arena owns every node of one graph instance (struct-of-arrays storage; handles
@@ -24,12 +27,11 @@ type Arena struct {
 	id         uint32
 }
 
-var arenaIDs uint32
+var arenaIDs atomic.Uint32
 
 // NewArena creates an empty arena.
 func NewArena() *Arena {
-	arenaIDs++
-	return &Arena{id: arenaIDs}
+	return &Arena{id: arenaIDs.Add(1)}
 }
 
 func (a *Arena) Root() (Telemetry, bool) {
@@ -44,6 +46,18 @@ func (a *Arena) SetRoot(h Telemetry) { a.root = dagr.Some(h.h) }
 
 func (a *Arena) ClearRoot() { a.root = dagr.None[uint64]() }
 
+// refID is the id a record stores for a handle (handle + 1; the zero handle is 0 = none).
+// A record holds no arena pointer, so a handle from another arena cannot be stored.
+func (a *Arena) refID(o *Arena, h uint64) uint64 {
+	if o == nil {
+		return 0
+	}
+	if o != a {
+		panic("dagr: a handle from another arena")
+	}
+	return h + 1
+}
+
 func (a *Arena) allocTelemetry() (int, uint64) {
 	i := len(a.telemetrys)
 	a.telemetrys = append(a.telemetrys, telemetryValues{})
@@ -55,6 +69,19 @@ func (a *Arena) NewTelemetry() Telemetry {
 	idx, h := a.allocTelemetry()
 	_ = idx
 	return Telemetry{a: a, h: h}
+}
+
+// AllTelemetry yields every live Telemetry in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllTelemetry() iter.Seq[Telemetry] {
+	return func(yield func(Telemetry) bool) {
+		for i := range a.telemetrys {
+			h := Telemetry{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
 }
 
 // Telemetry is a value handle into an Arena (spec 09: generation<<40 | index).
@@ -82,34 +109,49 @@ func (n Telemetry) IsValid() bool {
 }
 
 func (n Telemetry) Source() (string, bool) {
-	o := n.vals().source
-	return o.V, o.Ok
+	r := n.vals()
+	return r.source, r.has_&0x1 != 0
 }
 
 func (n Telemetry) SourceBytes() ([]byte, bool) {
-	o := n.vals().source
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.source), r.has_&0x1 != 0
 }
 
-func (n Telemetry) SetSource(v string) { n.vals().source = dagr.Some(v) }
+func (n Telemetry) SetSource(v string) {
+	r := n.vals()
+	r.source = v
+	r.has_ |= 0x1
+}
 
-func (n Telemetry) ClearSource() { n.vals().source = dagr.None[string]() }
+func (n Telemetry) ClearSource() {
+	r := n.vals()
+	r.source = ""
+	r.has_ &^= 0x1
+}
 
 func (n Telemetry) Ts() (int64, bool) {
-	o := n.vals().ts
-	return o.V, o.Ok
+	r := n.vals()
+	return r.ts, r.has_&0x2 != 0
 }
 
-func (n Telemetry) SetTs(v int64) { n.vals().ts = dagr.Some(v) }
+func (n Telemetry) SetTs(v int64) {
+	r := n.vals()
+	r.ts = v
+	r.has_ |= 0x2
+}
 
-func (n Telemetry) ClearTs() { n.vals().ts = dagr.None[int64]() }
+func (n Telemetry) ClearTs() {
+	r := n.vals()
+	r.ts = 0
+	r.has_ &^= 0x2
+}
 
 func (n Telemetry) Tags() ([]string, bool) {
-	o := n.vals().tags
-	if !o.Ok {
+	if !(n.vals().has_&0x4 != 0) {
 		return nil, false
 	}
-	s := o.V
+	s := n.vals().tags
 	return s, true
 }
 
@@ -123,16 +165,27 @@ func (n Telemetry) TagsAt(i int) string {
 	return s[i]
 }
 
-func (n Telemetry) SetTags(v []string) { n.vals().tags = dagr.Some(v) }
+func (n Telemetry) SetTags(v []string) {
+	n.vals().tags = v
+	n.vals().has_ |= 0x4
+}
 
-func (n Telemetry) ClearTags() { n.vals().tags = dagr.None[[]string]() }
+func (n Telemetry) ClearTags() {
+	n.vals().tags = nil
+	n.vals().has_ &^= 0x4
+}
+
+func (n Telemetry) AppendTags(v string) {
+	p := &n.vals().tags
+	*p = append(*p, v)
+	n.vals().has_ |= 0x4
+}
 
 func (n Telemetry) Values() ([]float64, bool) {
-	o := n.vals().values
-	if !o.Ok {
+	if !(n.vals().has_&0x8 != 0) {
 		return nil, false
 	}
-	s := o.V
+	s := n.vals().values
 	return s, true
 }
 
@@ -146,9 +199,21 @@ func (n Telemetry) ValuesAt(i int) float64 {
 	return s[i]
 }
 
-func (n Telemetry) SetValues(v []float64) { n.vals().values = dagr.Some(v) }
+func (n Telemetry) SetValues(v []float64) {
+	n.vals().values = v
+	n.vals().has_ |= 0x8
+}
 
-func (n Telemetry) ClearValues() { n.vals().values = dagr.None[[]float64]() }
+func (n Telemetry) ClearValues() {
+	n.vals().values = nil
+	n.vals().has_ &^= 0x8
+}
+
+func (n Telemetry) AppendValues(v float64) {
+	p := &n.vals().values
+	*p = append(*p, v)
+	n.vals().has_ |= 0x8
+}
 
 func (n Telemetry) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	k := dagr.NodeKey{Type: 0, Handle: n.h}
@@ -162,23 +227,23 @@ func (n Telemetry) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("source: ")
-	if n.vals().source.Ok {
-		sb.WriteString(strconv.Quote(n.vals().source.V))
+	if x, ok := n.Source(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("ts: ")
-	if n.vals().ts.Ok {
-		sb.WriteString(strconv.FormatInt(int64(n.vals().ts.V), 10))
+	if x, ok := n.Ts(); ok {
+		sb.WriteString(strconv.FormatInt(int64(x), 10))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("tags: ")
-	if n.vals().tags.Ok {
+	if x, ok := n.Tags(); ok {
 		sb.WriteByte('[')
-		for i, e := range n.vals().tags.V {
+		for i, e := range x {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
@@ -190,9 +255,9 @@ func (n Telemetry) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	}
 	sb.WriteString(", ")
 	sb.WriteString("values: ")
-	if n.vals().values.Ok {
+	if x, ok := n.Values(); ok {
 		sb.WriteByte('[')
-		for i, e := range n.vals().values.V {
+		for i, e := range x {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
@@ -220,27 +285,33 @@ func (n Telemetry) Hash() uint64 { return dagr.Fnv1a([]byte(n.String())) }
 // Equals is cross-arena structural equality (cycle- and sharing-aware).
 func (n Telemetry) Equals(o Telemetry) bool { return n.String() == o.String() }
 
-func restoreTelemetry(acc TelemetryAccessor, a *Arena, seen map[dagr.SeenKey]uint64) Telemetry {
+func restoreTelemetry(acc TelemetryAccessor, a *Arena, seen *dagr.Restore) Telemetry {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return Telemetry{a: a, h: h}
 	}
 	idx, h := a.allocTelemetry()
-	seen[sk] = h
+	seen.Seen[sk] = h
 	var tmpSource dagr.Opt[string]
 	{
 		if v, ok := acc.Source(); ok {
 			tmpSource = dagr.Some(v)
 		}
 	}
-	a.telemetrys[idx].source = tmpSource
+	if tmpSource.Ok {
+		a.telemetrys[idx].source = tmpSource.V
+		a.telemetrys[idx].has_ |= 0x1
+	}
 	var tmpTs dagr.Opt[int64]
 	{
 		if v, ok := acc.Ts(); ok {
 			tmpTs = dagr.Some(v)
 		}
 	}
-	a.telemetrys[idx].ts = tmpTs
+	if tmpTs.Ok {
+		a.telemetrys[idx].ts = tmpTs.V
+		a.telemetrys[idx].has_ |= 0x2
+	}
 	var tmpTags dagr.Opt[[]string]
 	{
 		if cnt, ok := acc.TagsLen(); ok {
@@ -253,7 +324,10 @@ func restoreTelemetry(acc TelemetryAccessor, a *Arena, seen map[dagr.SeenKey]uin
 			tmpTags = dagr.Some(s)
 		}
 	}
-	a.telemetrys[idx].tags = tmpTags
+	if tmpTags.Ok {
+		a.telemetrys[idx].tags = tmpTags.V
+		a.telemetrys[idx].has_ |= 0x4
+	}
 	var tmpValues dagr.Opt[[]float64]
 	{
 		if cnt, ok := acc.ValuesLen(); ok {
@@ -261,18 +335,58 @@ func restoreTelemetry(acc TelemetryAccessor, a *Arena, seen map[dagr.SeenKey]uin
 			tmpValues = dagr.Some(s)
 		}
 	}
-	a.telemetrys[idx].values = tmpValues
+	if tmpValues.Ok {
+		a.telemetrys[idx].values = tmpValues.V
+		a.telemetrys[idx].has_ |= 0x8
+	}
 	return Telemetry{a: a, h: h}
 }
 
 // RestoreTelemetryGraph eagerly materializes a buffer into a fresh Arena (shared and cyclic
 // nodes materialize once).
-func RestoreTelemetryGraph(buf []byte) (*Arena, error) {
+func RestoreTelemetryGraph(buf []byte) (a *Arena, err error) {
 	acc, err := OpenTelemetryGraph(buf)
 	if err != nil {
 		return nil, err
 	}
-	a := NewArena()
-	a.SetRoot(restoreTelemetry(acc, a, map[dagr.SeenKey]uint64{}))
+	defer func() {
+		if r := recover(); r != nil {
+			if r == dagr.ErrUnknownVariant {
+				a, err = nil, dagr.ErrUnknownVariant
+				return
+			}
+			panic(r)
+		}
+	}()
+	a = NewArena()
+	seen := dagr.NewRestore()
+	root := restoreTelemetry(acc, a, seen)
+	seen.Drain() // the nodes reached by reference (spec/49 R1)
+	a.SetRoot(root)
+	return a, nil
+}
+
+// RestoreTelemetryGraphUnchecked is RestoreTelemetryGraph over OpenTelemetryGraphUnchecked: no validating walk, for
+// bytes already known to be well-formed (a buffer this process wrote — its own
+// snapshot — or one validated by an earlier Open). Malformed bytes may panic.
+func RestoreTelemetryGraphUnchecked(buf []byte) (a *Arena, err error) {
+	acc, err := OpenTelemetryGraphUnchecked(buf)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if r == dagr.ErrUnknownVariant {
+				a, err = nil, dagr.ErrUnknownVariant
+				return
+			}
+			panic(r)
+		}
+	}()
+	a = NewArena()
+	seen := dagr.NewRestore()
+	root := restoreTelemetry(acc, a, seen)
+	seen.Drain() // the nodes reached by reference (spec/49 R1)
+	a.SetRoot(root)
 	return a, nil
 }

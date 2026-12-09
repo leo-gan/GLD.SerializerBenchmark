@@ -11,7 +11,7 @@ func storeTelemetry(n Telemetry, b *dagr.Builder) dagr.NodeStoreRef {
 	var c3 int
 	x3, has3 := n.Values()
 	if has3 {
-		c3 = dagr.StoreFixedArray(b, x3, dagr.StF64)
+		c3 = dagr.StoreFixedLE(b, x3)
 	}
 	var c2 int
 	x2, has2 := n.Tags()

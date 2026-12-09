@@ -41,10 +41,13 @@ func storeEvent(n Event, b *dagr.Builder) dagr.NodeStoreRef {
 	if r, ok := b.BeginStoring(n.key()); ok {
 		return r
 	}
+	eachAttrs := func(b *dagr.Builder, id uint64) dagr.NodeStoreRef {
+		return storeEventAttr(EventAttr{a: n.a, h: id - 1}, b)
+	}
 	var c4 int
-	x4, has4 := n.Attrs()
+	x4, has4 := n.liveAttrs()
 	if has4 {
-		c4 = dagr.StoreNodeRefArrayPlain(b, x4, func(b *dagr.Builder, v EventAttr) dagr.NodeStoreRef { return storeEventAttr(v, b) })
+		c4 = dagr.StoreNodeRefArrayPlain(b, x4, eachAttrs)
 	}
 	var c3 int
 	x3, has3 := n.Producer()
@@ -89,7 +92,7 @@ func storeEvent(n Event, b *dagr.Builder) dagr.NodeStoreRef {
 	if _, ok := n.Producer(); ok {
 		bs |= 1 << 3
 	}
-	if _, ok := n.Attrs(); ok {
+	if _, ok := n.liveAttrs(); ok {
 		bs |= 1 << 4
 	}
 	b.StoreBytes([]byte{byte(bs >> 0)})

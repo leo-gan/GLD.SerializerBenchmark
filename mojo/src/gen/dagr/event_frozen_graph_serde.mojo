@@ -58,7 +58,7 @@ def _store_event[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: EventFroz
     var _pr1 = Bool(a._arr_event[h._index()].event_type)
     var _pr2 = Bool(h.occurred_at())
     var _pr3 = Bool(a._arr_event[h._index()].producer)
-    var _pr4 = True
+    var _pr4 = h.has_attrs()
     var _c4 = -1
     if _pr4:
         var _bi4 = h._index()

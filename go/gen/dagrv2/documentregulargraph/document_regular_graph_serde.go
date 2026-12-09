@@ -13,15 +13,23 @@ func storeDocumentMeta(n DocumentMeta, b *dagr.Builder) dagr.NodeStoreRef {
 	if has0 {
 		c0 = b.StoreUtf8(x0, true)
 	}
+	buf, i := b.Take()
+	if i < 12 {
+		buf, i = dagr.GrowBack(buf, i, 12)
+	}
 	off1 := -1
 	if x1, ok := n.Version(); ok {
-		off1 = b.StoreI32(x1)
+		i -= 4
+		dagr.PutI32(buf, i, x1)
+		off1 = len(buf) - i
 	}
 	off0 := -1
 	if has0 {
-		off0 = b.StoreForwardPointer(c0)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c0))
+		off0 = len(buf) - i
 	}
-	o := b.StoreVTable([]int{off0, off1})
+	b.Put(buf, i)
+	o := b.StoreVTableOf(0, []int{off0, off1})
 	b.FinishStoring(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }
@@ -35,19 +43,29 @@ func storeDocumentItem(n DocumentItem, b *dagr.Builder) dagr.NodeStoreRef {
 	if has0 {
 		c0 = b.StoreUtf8(x0, true)
 	}
+	buf, i := b.Take()
+	if i < 20 {
+		buf, i = dagr.GrowBack(buf, i, 20)
+	}
 	off2 := -1
 	if x2, ok := n.PriceMinor(); ok {
-		off2 = b.StoreI64(x2)
+		i -= 8
+		dagr.PutI64(buf, i, x2)
+		off2 = len(buf) - i
 	}
 	off1 := -1
 	if x1, ok := n.Qty(); ok {
-		off1 = b.StoreI32(x1)
+		i -= 4
+		dagr.PutI32(buf, i, x1)
+		off1 = len(buf) - i
 	}
 	off0 := -1
 	if has0 {
-		off0 = b.StoreForwardPointer(c0)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c0))
+		off0 = len(buf) - i
 	}
-	o := b.StoreVTable([]int{off0, off1, off2})
+	b.Put(buf, i)
+	o := b.StoreVTableOf(1, []int{off0, off1, off2})
 	b.FinishStoring(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }
@@ -57,9 +75,13 @@ func storeDocument(n Document, b *dagr.Builder) dagr.NodeStoreRef {
 		return r
 	}
 	var c3 int
-	x3, has3 := n.Items()
+	x3, has3 := n.liveItems()
 	if has3 {
-		c3 = dagr.StoreNodeRefArrayPlain(b, x3, func(b *dagr.Builder, v DocumentItem) dagr.NodeStoreRef { return storeDocumentItem(v, b) })
+		m3 := b.RefsBegin()
+		for k := len(x3) - 1; k >= 0; k-- {
+			b.RefsPush(storeDocumentItem(DocumentItem{a: n.a, h: x3[k] - 1}, b))
+		}
+		c3 = b.RefsEnd(m3)
 	}
 	var c2 dagr.NodeStoreRef
 	x2, has2 := n.Meta()
@@ -71,23 +93,33 @@ func storeDocument(n Document, b *dagr.Builder) dagr.NodeStoreRef {
 	if has0 {
 		c0 = b.StoreUtf8(x0, true)
 	}
+	buf, i := b.Take()
+	if i < 28 {
+		buf, i = dagr.GrowBack(buf, i, 28)
+	}
 	off3 := -1
 	if has3 {
-		off3 = b.StoreForwardPointer(c3)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c3))
+		off3 = len(buf) - i
 	}
 	off2 := -1
 	if has2 {
-		off2 = b.StoreBidirectionalPointer(c2)
+		buf, i = b.PutNodePtrAt(buf, i, c2)
+		off2 = len(buf) - i
 	}
 	off1 := -1
 	if x1, ok := n.Status(); ok {
-		off1 = b.StoreI32(x1)
+		i -= 4
+		dagr.PutI32(buf, i, x1)
+		off1 = len(buf) - i
 	}
 	off0 := -1
 	if has0 {
-		off0 = b.StoreForwardPointer(c0)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c0))
+		off0 = len(buf) - i
 	}
-	o := b.StoreVTable([]int{off0, off1, off2, off3})
+	b.Put(buf, i)
+	o := b.StoreVTableOf(2, []int{off0, off1, off2, off3})
 	b.FinishStoring(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }

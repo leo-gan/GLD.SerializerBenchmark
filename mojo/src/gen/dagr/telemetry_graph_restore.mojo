@@ -3,39 +3,95 @@
 
 from telemetry_graph_arena import TelemetryGraphArena, Telemetry
 from telemetry_graph_reader import TelemetryAccessor
-from dagr_reader import root_offset
+from dagr_reader import root_offset, check_text, checked_text
 from std.collections import Dict
+
+
+def _depth_enter(mut seen: _Seen) raises:
+    if seen.depth >= 128:
+        raise Error("DagrError: tooDeep")
+    seen.depth += 1
+
+
+def _depth_leave(mut seen: _Seen) raises:
+    seen.depth -= 1
+
+
+# spec/49 R1: a node reached by reference, registered and waiting for its fill.
+@fieldwise_init
+struct _Later(Copyable, Movable, ImplicitlyCopyable):
+    var kind: Int
+    var pos: Int
+    var packed: UInt64
+
+
+# The restore's state: the nodes already restored (by position), the fills waiting,
+# and the depth of the path being read (spec/48 counts inline nesting only, spec/49 R2).
+struct _Seen(Movable):
+    var map: Dict[Int, UInt64]
+    var pending: List[_Later]
+    var depth: Int
+
+    def __init__(out self):
+        self.map = Dict[Int, UInt64]()
+        self.pending = List[_Later]()
+        self.depth = 0
+
+    def __contains__(self, pos: Int) -> Bool:
+        return pos in self.map
+
+    def __getitem__(self, pos: Int) raises -> UInt64:
+        return self.map[pos]
+
+    def __setitem__(mut self, pos: Int, packed: UInt64):
+        self.map[pos] = packed
 
 
 def restore_telemetry_graph[o: ImmOrigin](buf: Span[UInt8, o]) raises -> TelemetryGraphArena:
     var a = TelemetryGraphArena()
-    var seen = Dict[Int, UInt64]()
+    var seen = _Seen()
     var racc = TelemetryAccessor[o](buf, root_offset(buf))
     var rh = _restore_telemetry(a, racc, seen)
     a.set_root(rh)
     return a^
 
 
-def _restore_telemetry[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: TelemetryGraphArena, acc: TelemetryAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Telemetry[ao]:
+def _restore_telemetry[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: TelemetryGraphArena, acc: TelemetryAccessor[co], mut seen: _Seen) raises -> Telemetry[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Telemetry[ao](Pointer(to=a), seen[_pos])
+    _depth_enter(seen)
     var h = a.new_telemetry()
     var i = h._index()
     var _wa = Pointer[TelemetryGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
     _wa[]._arr_telemetry[i].source = acc.source()
+    check_text(_wa[]._arr_telemetry[i].source)
     _wa[]._arr_telemetry[i].ts = acc.ts()
     var _oa2 = acc.tags()
     if _oa2:
         _wa[]._arr_telemetry[i].tags = _oa2.take().into_list()
+        _wa[]._arr_telemetry[i]._has_tags = True
     else:
         _wa[]._arr_telemetry[i].tags = List[String]()
+        _wa[]._arr_telemetry[i]._has_tags = False
+    check_text(_wa[]._arr_telemetry[i].tags)
     var _oa3 = acc.values()
     if _oa3:
         _wa[]._arr_telemetry[i].values = _oa3.take().into_list()
+        _wa[]._arr_telemetry[i]._has_values = True
     else:
         _wa[]._arr_telemetry[i].values = List[Float64]()
+        _wa[]._arr_telemetry[i]._has_values = False
+    _depth_leave(seen)
+    return h
+
+
+def _restore_telemetry_ref[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: TelemetryGraphArena, acc: TelemetryAccessor[co], mut seen: _Seen) raises -> Telemetry[ao]:
+    var outer = seen.depth
+    seen.depth = 0
+    var h = _restore_telemetry(a, acc, seen)
+    seen.depth = outer
     return h
 
 

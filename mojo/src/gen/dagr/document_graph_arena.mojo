@@ -100,6 +100,7 @@ struct DocumentValues(Copyable, Movable):
     var status: Optional[Int32]
     var meta: Optional[UInt64]
     var items: List[UInt64]
+    var _has_items: Bool
 
 @fieldwise_init
 struct DocumentMeta[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writable, Hashable, Equatable):
@@ -325,10 +326,16 @@ struct Document[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Wri
     def items(self) -> DocumentItemListView[Self.o, origin_of(self._a[]._arr_document[self._i()].items)]:
         return DocumentItemListView[Self.o, origin_of(self._a[]._arr_document[self._i()].items)](self._a, Pointer(to=self._a[]._arr_document[self._i()].items))
     def set_items(self, v: List[DocumentItem[Self.o]]):
+        self._mut()[]._arr_document[self._i()]._has_items = True
         var packed = List[UInt64]()
         for k in range(len(v)):
             packed.append(v[k]._packed)
         self._mut()[]._arr_document[self._i()].items = packed^
+    def has_items(self) -> Bool:
+        return self._a[]._arr_document[self._i()]._has_items or len(self._a[]._arr_document[self._i()].items) > 0
+    def clear_items(self):
+        self._mut()[]._arr_document[self._i()].items.clear()
+        self._mut()[]._arr_document[self._i()]._has_items = False
     def write_to[W: Writer](self, mut writer: W):
         var seen = Set[NodeKey]()
         self._repr_cyc(writer, seen)
@@ -466,7 +473,7 @@ struct DocumentGraphArena(Movable):
     def new_document[o: Origin[mut=False], //](ref [o] self, var id: String = String(""), var status: Int32 = Int32(0)) -> Document[o]:
         var up = Pointer[DocumentGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
         var idx = len(self._arr_document)
-        up[]._arr_document.append(DocumentValues(id=Optional(id^), status=Optional(status), meta=None, items=List[UInt64]()))
+        up[]._arr_document.append(DocumentValues(id=Optional(id^), status=Optional(status), meta=None, items=List[UInt64](), _has_items=False))
         return Document[o](Pointer(to=self), _pack(0, idx))
     def root[o: Origin[mut=False], //](ref [o] self) -> Optional[Document[o]]:
         if not self._root:

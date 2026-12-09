@@ -1308,7 +1308,9 @@ extension Array: ArenaGraphStorable {
 
 // ── ArenaGraphRestorable ──────────────────────────────────────────────────────
 
-public enum ArenaRestoreError: Error { case outsideOfBuffer; case invalidEnumValue; case invalidFraming; case missingHeader }
+// `tooDeep`: the values nest deeper than the restore's depth limit (spec/48, 128 levels: every
+// node value and every union value the restore enters is one level, the root included).
+public enum ArenaRestoreError: Error { case outsideOfBuffer; case invalidEnumValue; case invalidFraming; case missingHeader; case tooDeep; case invalidUtf8 }
 
 public protocol ArenaGraphRestorable {
     static func restore(from data: Data, at: Int) throws -> Self
@@ -1319,6 +1321,33 @@ extension ArenaGraphRestorable {
     public static func packedByteCount(in data: Data, at pos: Int) throws -> Int {
         throw ArenaRestoreError.outsideOfBuffer
     }
+}
+
+// ── Total reads over untrusted bytes (spec/38 §10.1) ─────────────────────────
+//
+// A lazy getter over a malformed buffer must throw or read nonsense — never trap. These are
+// what the generated readers use wherever a position or a length comes off the wire.
+
+/// The byte at `i`, or 0 outside the buffer.
+@inline(__always) func _dagrByte(_ d: Data, _ i: Int) -> UInt8 {
+    (i >= 0 && i < d.count) ? d[i] : 0
+}
+
+/// `d[r]`, or empty when `r` leaves the buffer.
+@inline(__always) func _dagrSlice(_ d: Data, _ r: Range<Int>) -> Data {
+    (r.lowerBound >= 0 && r.upperBound <= d.count) ? d[r] : Data()
+}
+
+/// A wire length, offset or count as an `Int`, clamped to 2^48: no buffer is that large, so a
+/// clamped value stays out of range for every read, and sums of positions and clamped values
+/// cannot overflow (`Int(v)` traps at 2^63, and `p + Int(v)` long before).
+@inline(__always) func _dagrPos(_ v: UInt64) -> Int {
+    v < (1 << 48) ? Int(v) : (1 << 48)
+}
+
+/// A signed wire offset (a node-ref array slot) as an `Int`, clamped to ±2^48 — `_dagrPos`'s twin.
+@inline(__always) func _dagrOff(_ v: Int64) -> Int {
+    v < -(1 << 48) ? -(1 << 48) : (v > (1 << 48) ? (1 << 48) : Int(v))
 }
 
 func restoreLEB(from data: Data, at: Int) throws -> (UInt64, Int) {
@@ -1435,7 +1464,7 @@ extension String: ArenaGraphRestorable {
     public static func restore(from d: Data, at i: Int) throws -> Self {
         let (count, bytes) = try restoreLEB(from: d, at: i)
         guard d.count >= i + bytes + Int(count) else { throw ArenaRestoreError.outsideOfBuffer }
-        return _dagrUTF8(d[(i + bytes)..<(i + bytes + Int(count))])
+        return try _dagrStrictUTF8(d[(i + bytes)..<(i + bytes + Int(count))])
     }
     public static func restorePacked(from d: Data, at i: Int) throws -> Self { try restore(from: d, at: i) }
     public static func packedByteCount(in d: Data, at i: Int) throws -> Int {
@@ -2096,7 +2125,7 @@ public struct PackedU8ArrayAccessor {
     }
     public subscript(_ idx: Int) -> UInt8 {
         guard _start >= 0, idx >= 0, idx < count else { return 0 }
-        return _data[_start + idx]
+        return _dagrByte(_data, _start + idx)
     }
 }
 
@@ -2111,7 +2140,7 @@ public struct PackedI8ArrayAccessor {
     }
     public subscript(_ idx: Int) -> Int8 {
         guard _start >= 0, idx >= 0, idx < count else { return 0 }
-        return Int8(bitPattern: _data[_start + idx])
+        return Int8(bitPattern: _dagrByte(_data, _start + idx))
     }
 }
 
@@ -2327,6 +2356,49 @@ func _packedEncOptSeek(from data: Foundation.Data, headerAt pos: Int, index idx:
     bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
 }
 
+/// Whether `p` is well-formed UTF-8 (RFC 3629): no overlong form, no surrogate, nothing above
+/// U+10FFFF, no sequence cut short.
+@usableFromInline func _dagrValidUTF8(_ p: UnsafeRawBufferPointer) -> Bool {
+    let n = p.count
+    var i = 0
+    while i < n {
+        let c = p[i]
+        if c < 0x80 { i += 1; continue }
+        let len: Int
+        var lo: UInt8 = 0x80, hi: UInt8 = 0xBF   // the bounds of the second byte
+        if c >= 0xC2 && c <= 0xDF {
+            len = 2
+        } else if c >= 0xE0 && c <= 0xEF {
+            len = 3
+            if c == 0xE0 { lo = 0xA0 }   // no overlong 3-byte form
+            if c == 0xED { hi = 0x9F }   // no surrogate
+        } else if c >= 0xF0 && c <= 0xF4 {
+            len = 4
+            if c == 0xF0 { lo = 0x90 }   // no overlong 4-byte form
+            if c == 0xF4 { hi = 0x8F }   // nothing above U+10FFFF
+        } else {
+            return false
+        }
+        if n - i < len { return false }
+        if p[i + 1] < lo || p[i + 1] > hi { return false }
+        var k = 2
+        while k < len {
+            if p[i + k] < 0x80 || p[i + k] > 0xBF { return false }
+            k += 1
+        }
+        i += len
+    }
+    return true
+}
+
+/// A restore's read of a utf8 value (spec/49 U1): invalid text throws, never becomes U+FFFD.
+@usableFromInline func _dagrStrictUTF8(_ bytes: Foundation.Data) throws -> String {
+    try bytes.withUnsafeBytes { raw in
+        guard _dagrValidUTF8(raw) else { throw ArenaRestoreError.invalidUtf8 }
+        return String(decoding: raw, as: UTF8.self)
+    }
+}
+
 // One unaligned load per value (not `width` Data subscripts). `p` is a buffer index like
 // every reader's `data[p]`, so the raw-buffer offset is taken relative to `startIndex`.
 func _readRawLE(from data: Foundation.Data, at p: Int, width: Int) -> UInt64? {
@@ -2387,7 +2459,7 @@ func _restorePackedIntOptArray<T>(from data: Foundation.Data, at countPos: Int, 
 }
 // Eager materialization of a packed complex array (self-delimiting elements: LEB length + bytes).
 // `countPos` = position of the count LEB. `make` builds the element from a byte slice.
-func _restorePackedComplexArray<T>(from data: Foundation.Data, at countPos: Int, _ make: (Foundation.Data) -> T) throws -> [T] {
+func _restorePackedComplexArray<T>(from data: Foundation.Data, at countPos: Int, _ make: (Foundation.Data) throws -> T) throws -> [T] {
     guard countPos >= 0, let (c, cB) = try? restoreLEB(from: data, at: countPos) else { return [] }
     let count = Int(c)
     var result = [T](); result.reserveCapacity(count)
@@ -2395,11 +2467,11 @@ func _restorePackedComplexArray<T>(from data: Foundation.Data, at countPos: Int,
     for _ in 0..<count {
         let (sv, sb) = try restoreLEB(from: data, at: p); p += sb
         guard p + Int(sv) <= data.count else { throw ArenaRestoreError.outsideOfBuffer }
-        result.append(make(data[p..<(p + Int(sv))])); p += Int(sv)
+        result.append(try make(data[p..<(p + Int(sv))])); p += Int(sv)
     }
     return result
 }
-func _restorePackedComplexOptArray<T>(from data: Foundation.Data, at countPos: Int, _ make: (Foundation.Data) -> T) throws -> [T?] {
+func _restorePackedComplexOptArray<T>(from data: Foundation.Data, at countPos: Int, _ make: (Foundation.Data) throws -> T) throws -> [T?] {
     guard countPos >= 0, let (c, cB) = try? restoreLEB(from: data, at: countPos) else { return [] }
     let count = Int(c)
     let nilStart = countPos + cB
@@ -2411,7 +2483,7 @@ func _restorePackedComplexOptArray<T>(from data: Foundation.Data, at countPos: I
         if isNil { result.append(nil); continue }
         let (sv, sb) = try restoreLEB(from: data, at: p); p += sb
         guard p + Int(sv) <= data.count else { throw ArenaRestoreError.outsideOfBuffer }
-        result.append(make(data[p..<(p + Int(sv))])); p += Int(sv)
+        result.append(try make(data[p..<(p + Int(sv))])); p += Int(sv)
     }
     return result
 }
@@ -3601,14 +3673,14 @@ extension PackedUtf8ArrayAccessor: DagrArrayAccessorSequence {
     public func _walkStart() -> DagrWalk? { DagrWalk(_start) }
     public func _walkNext(_ w: inout DagrWalk, _ idx: Int) -> String {
         guard let r = _walkBlob(_data, &w) else { return "" }
-        return _dagrUTF8(_data[r])
+        return _dagrUTF8(_dagrSlice(_data, r))
     }
 }
 extension PackedDataArrayAccessor: DagrArrayAccessorSequence {
     public func _walkStart() -> DagrWalk? { DagrWalk(_start) }
     public func _walkNext(_ w: inout DagrWalk, _ idx: Int) -> Foundation.Data {
         guard let r = _walkBlob(_data, &w) else { return Foundation.Data() }
-        return Foundation.Data(_data[r])
+        return Foundation.Data(_dagrSlice(_data, r))
     }
 }
 extension PackedBoolOptArrayAccessor: DagrArrayAccessorSequence {}
@@ -3720,14 +3792,14 @@ extension PackedUtf8OptArrayAccessor: DagrArrayAccessorSequence {
     public func _walkStart() -> DagrWalk? { DagrWalk(_start + (count + 7) / 8, _start) }
     public func _walkNext(_ w: inout DagrWalk, _ idx: Int) -> String? {
         guard !_bitSet(_data, w.a, idx), let r = _walkBlob(_data, &w) else { return nil }
-        return _dagrUTF8(_data[r])
+        return _dagrUTF8(_dagrSlice(_data, r))
     }
 }
 extension PackedDataOptArrayAccessor: DagrArrayAccessorSequence {
     public func _walkStart() -> DagrWalk? { DagrWalk(_start + (count + 7) / 8, _start) }
     public func _walkNext(_ w: inout DagrWalk, _ idx: Int) -> Foundation.Data? {
         guard !_bitSet(_data, w.a, idx), let r = _walkBlob(_data, &w) else { return nil }
-        return Foundation.Data(_data[r])
+        return Foundation.Data(_dagrSlice(_data, r))
     }
 }
 extension VtableBoolArrayAccessor: DagrArrayAccessorSequence {}
@@ -3900,6 +3972,110 @@ public struct BufferDestination: SinkDestination, Sendable {
     public init() {}
     public mutating func write(_ bytes: Foundation.Data) throws { buffer.append(bytes) }
     public mutating func flush() throws {}
+}
+
+// ── The forward path of a sink record (spec/11 §6.1) ─────────────────────────────
+// A record whose fields are all bounded scalars has a size bound, so its `append` writes
+// [type id][size][fields] FRONT TO BACK into one buffer of that bound — no builder, no
+// existential call per store, no copy out of a builder. Each method writes the bytes of the
+// `storePacked` the record's generated store makes for that field kind (the numeric
+// extensions above, `_storePackedF16` / `_storePackedBf16`, `ArenaEnum.storePacked`): change
+// one, change both. `tag` is the field's even tag, index << 1; a raw form writes tag | 1.
+struct SinkForward {
+    let base: UnsafeMutableRawPointer
+    let fields: Int
+    var p: Int
+
+    @inline(__always) init(_ base: UnsafeMutableRawPointer, lead: Int) {
+        self.base = base; fields = lead; p = lead
+    }
+    @inline(__always) mutating func leb(_ value: UInt64) {
+        var v = value
+        while v >= 0x80 {
+            base.storeBytes(of: UInt8(truncatingIfNeeded: v) | 0x80, toByteOffset: p, as: UInt8.self)
+            v >>= 7; p += 1
+        }
+        base.storeBytes(of: UInt8(truncatingIfNeeded: v), toByteOffset: p, as: UInt8.self); p += 1
+    }
+    @inline(__always) mutating func byte(_ v: UInt8) {
+        base.storeBytes(of: v, toByteOffset: p, as: UInt8.self); p += 1
+    }
+    @inline(__always) mutating func le<T: FixedWidthInteger>(_ v: T) {
+        base.storeBytes(of: v.littleEndian, toByteOffset: p, as: T.self); p += MemoryLayout<T>.size
+    }
+    /// A u16..u64 field (an enum's raw value at its width): a LEB under the even tag when shorter
+    /// than the width (and not raw), else the width under the odd tag.
+    @inline(__always) mutating func uint<T: FixedWidthInteger & UnsignedInteger>(_ v: T, tag: UInt64, raw: Bool) {
+        let lv = UInt64(v)
+        if !raw && lebLength(lv) < MemoryLayout<T>.size { leb(tag); leb(lv) } else { leb(tag | 1); le(v) }
+    }
+    /// An i16..i64 field: its ZigZag LEB when shorter than the width, else the two's complement.
+    @inline(__always) mutating func int<T: FixedWidthInteger & SignedInteger>(_ v: T, tag: UInt64, raw: Bool) {
+        let zz = Int64(v).toZigZag
+        if !raw && lebLength(zz) < MemoryLayout<T>.size { leb(tag); leb(zz) } else { leb(tag | 1); le(v) }
+    }
+    /// [tag | 1][byte]: u8, i8, bool and byte-wide enums.
+    @inline(__always) mutating func byteField(_ v: UInt8, tag: UInt64) { leb(tag | 1); byte(v) }
+    /// A `raw` float (spec 39): [tag | 1][4 / 8 bytes].
+    @inline(__always) mutating func rawFloat(_ v: Float, tag: UInt64) { leb(tag | 1); le(v.bitPattern) }
+    @inline(__always) mutating func rawDouble(_ v: Double, tag: UInt64) { leb(tag | 1); le(v.bitPattern) }
+    /// An f16 / bf16 field — `_storePackedF16` / `_storePackedBf16` behind its tag.
+    @inline(__always) mutating func half(_ v: Float, bf16: Bool, tag: UInt64) {
+        if v.isZero { leb(tag); byte(v.sign == .minus ? 0x01 : 0x00); return }
+        if v.isNaN { leb(tag); byte(0x04); return }
+        if v.isInfinite { leb(tag); byte(v.sign == .minus ? 0x03 : 0x02); return }
+        leb(tag | 1); le(bf16 ? _f32ToBf16Bits(v) : _f32ToF16BitsLossy(v))
+    }
+    /// An f32 field — `Float.storePacked` behind its tag (the payload after it, in wire order).
+    @inline(__always) mutating func float(_ v: Float, tag: UInt64) {
+        if v.isZero { leb(tag); byte(v.sign == .minus ? 0x01 : 0x00); return }
+        if v.isNaN { leb(tag); byte(0x04); return }
+        if v.isInfinite { leb(tag); byte(v.sign == .minus ? 0x03 : 0x02); return }
+        if let i = Int32(exactly: v), abs(i) < (1 << 21) {
+            let zz = Int64(i).toZigZag
+            if lebLength(zz) <= 3 { leb(tag); byte(0x05); leb(zz); return }
+        }
+        if let bits16 = _f32ToF16Bits(v) { leb(tag); byte(0x06); le(bits16); return }
+        leb(tag | 1); le(v.bitPattern)
+    }
+    /// An f64 field — `Double.storePacked` behind its tag.
+    @inline(__always) mutating func double(_ v: Double, tag: UInt64) {
+        if v.isZero { leb(tag); byte(v.sign == .minus ? 0x01 : 0x00); return }
+        if v.isNaN { leb(tag); byte(0x04); return }
+        if v.isInfinite { leb(tag); byte(v.sign == .minus ? 0x03 : 0x02); return }
+        if let i = Int64(exactly: v), abs(i) < (1 << 48) {
+            let zz = i.toZigZag
+            if lebLength(zz) <= 7 { leb(tag); byte(0x05); leb(zz); return }
+        }
+        let f32 = Float(v)
+        if Double(f32) == v {
+            if let bits16 = _f32ToF16Bits(f32) { leb(tag); byte(0x06); le(bits16); return }
+            leb(tag); byte(0x07); le(f32.bitPattern); return
+        }
+        leb(tag | 1); le(v.bitPattern)
+    }
+    /// Puts [type id][size] in front of the fields — which move up when the size is shorter than
+    /// its bound — and, doubly linked, the span (an RLEB: the LEB bytes last first) behind them;
+    /// the record's length.
+    mutating func finish(typeId: UInt64, doublyLinked: Bool) -> Int {
+        let body = p - fields
+        p = 0
+        leb(typeId); leb(UInt64(body))
+        if p != fields { (base + p).copyMemory(from: base + fields, byteCount: body) }
+        var end = p + body
+        if doublyLinked {
+            var span = UInt64(end)
+            let n = lebLength(span)
+            for k in stride(from: n - 1, through: 0, by: -1) {
+                var low = UInt8(truncatingIfNeeded: span & 0x7F)
+                span >>= 7
+                if span != 0 { low |= 0x80 }
+                base.storeBytes(of: low, toByteOffset: end + k, as: UInt8.self)
+            }
+            end += n
+        }
+        return end
+    }
 }
 
 // ── DataSink stream introspection ("spec/34-meta-records-and-stream-introspection.md") ──

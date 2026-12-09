@@ -21,7 +21,10 @@ func NewMessageAccessor(buf []byte, pos int) MessageAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -103,6 +106,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewMessageAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewMessageAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewMessageAccessorFromScan(buf []byte, pos int, p [8]int, raw uint64) MessageAccessor {
+	return MessageAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -228,7 +239,8 @@ type Message struct {
 	FString2 dagr.Opt[string]
 }
 
-func restoreMessage(acc MessageAccessor) Message {
+func restoreMessage(acc MessageAccessor, d int) Message {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec Message
 	{
 		if v, ok := acc.FBool(); ok {
@@ -252,7 +264,7 @@ func restoreMessage(acc MessageAccessor) Message {
 	}
 	{
 		if v, ok := acc.FString(); ok {
-			rec.FString = dagr.Some(v)
+			rec.FString = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -267,15 +279,214 @@ func restoreMessage(acc MessageAccessor) Message {
 	}
 	{
 		if v, ok := acc.FString2(); ok {
-			rec.FString2 = dagr.Some(v)
+			rec.FString2 = dagr.Some(dagr.Text(v))
 		}
 	}
 	return rec
 }
 
+func decMessage(buf []byte, pos int, rec *Message, d int) {
+	d = dagr.Deeper(d) // one level (spec/48)
+	acc := MessageAccessor{buf: buf, pos: pos}
+	for i := range acc.p {
+		acc.p[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor := es
+	last := -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last {
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			acc.p[0] = pl
+			if raw {
+				acc.raw |= 1 << 0
+			}
+			{
+				if v, ok := acc.FBool(); ok {
+					rec.FBool = dagr.Some(v)
+				}
+			}
+			cursor = pl + 1
+		case 1:
+			acc.p[1] = pl
+			if raw {
+				acc.raw |= 1 << 1
+			}
+			{
+				if v, ok := acc.FInt32(); ok {
+					rec.FInt32 = dagr.Some(v)
+				}
+			}
+			if raw {
+				cursor = pl + 4
+			} else {
+				cursor = dagr.LebEnd(buf, pl)
+			}
+		case 2:
+			acc.p[2] = pl
+			if raw {
+				acc.raw |= 1 << 2
+			}
+			{
+				if v, ok := acc.FInt64(); ok {
+					rec.FInt64 = dagr.Some(v)
+				}
+			}
+			if raw {
+				cursor = pl + 8
+			} else {
+				cursor = dagr.LebEnd(buf, pl)
+			}
+		case 3:
+			acc.p[3] = pl
+			if raw {
+				acc.raw |= 1 << 3
+			}
+			{
+				if v, ok := acc.FFloat64(); ok {
+					rec.FFloat64 = dagr.Some(v)
+				}
+			}
+			if raw {
+				cursor = pl + 8
+			} else {
+				_, n := dagr.DecodePackedF64(buf, pl)
+				cursor = pl + n
+			}
+		case 4:
+			acc.p[4] = pl
+			if raw {
+				acc.raw |= 1 << 4
+			}
+			{
+				if v, ok := acc.FString(); ok {
+					rec.FString = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		case 5:
+			acc.p[5] = pl
+			if raw {
+				acc.raw |= 1 << 5
+			}
+			{
+				if v, ok := acc.FBool2(); ok {
+					rec.FBool2 = dagr.Some(v)
+				}
+			}
+			cursor = pl + 1
+		case 6:
+			acc.p[6] = pl
+			if raw {
+				acc.raw |= 1 << 6
+			}
+			{
+				if v, ok := acc.FInt32_2(); ok {
+					rec.FInt32_2 = dagr.Some(v)
+				}
+			}
+			if raw {
+				cursor = pl + 4
+			} else {
+				cursor = dagr.LebEnd(buf, pl)
+			}
+		case 7:
+			acc.p[7] = pl
+			if raw {
+				acc.raw |= 1 << 7
+			}
+			{
+				if v, ok := acc.FString2(); ok {
+					rec.FString2 = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		default:
+			break scan
+		}
+	}
+	if acc.p[0] < 0 {
+		{
+			if v, ok := acc.FBool(); ok {
+				rec.FBool = dagr.Some(v)
+			}
+		}
+	}
+	if acc.p[1] < 0 {
+		{
+			if v, ok := acc.FInt32(); ok {
+				rec.FInt32 = dagr.Some(v)
+			}
+		}
+	}
+	if acc.p[2] < 0 {
+		{
+			if v, ok := acc.FInt64(); ok {
+				rec.FInt64 = dagr.Some(v)
+			}
+		}
+	}
+	if acc.p[3] < 0 {
+		{
+			if v, ok := acc.FFloat64(); ok {
+				rec.FFloat64 = dagr.Some(v)
+			}
+		}
+	}
+	if acc.p[4] < 0 {
+		{
+			if v, ok := acc.FString(); ok {
+				rec.FString = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+	if acc.p[5] < 0 {
+		{
+			if v, ok := acc.FBool2(); ok {
+				rec.FBool2 = dagr.Some(v)
+			}
+		}
+	}
+	if acc.p[6] < 0 {
+		{
+			if v, ok := acc.FInt32_2(); ok {
+				rec.FInt32_2 = dagr.Some(v)
+			}
+		}
+	}
+	if acc.p[7] < 0 {
+		{
+			if v, ok := acc.FString2(); ok {
+				rec.FString2 = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+}
+
 // RestoreMessage decodes one Message (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
-func RestoreMessage(acc MessageAccessor) Message { return restoreMessage(acc) }
+func RestoreMessage(acc MessageAccessor) Message {
+	return restoreMessage(acc, 0)
+}
+
+// RestoreMessageDepth is RestoreMessage for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreMessageDepth(acc MessageAccessor, d int) Message {
+	return restoreMessage(acc, d)
+}
 
 func storeMessage(n Message, b *dagr.Builder) dagr.NodeStoreRef {
 	buf, i := b.Take()
@@ -397,8 +608,9 @@ func RestoreMessageGraphValues(buf []byte) (v Message, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = Message{}, dagr.ErrMalformed
+			v, err = Message{}, dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	return restoreMessage(NewMessageAccessor(buf, pos)), nil
+	decMessage(buf, pos, &v, 0)
+	return v, nil
 }

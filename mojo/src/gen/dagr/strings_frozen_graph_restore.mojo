@@ -3,20 +3,66 @@
 
 from strings_frozen_graph_arena import StringsFrozenGraphArena, Strings
 from strings_frozen_graph_reader import StringsAccessor
-from dagr_reader import root_offset
+from dagr_reader import root_offset, check_text, checked_text
 from std.collections import Dict
+
+
+def _depth_enter(mut seen: _Seen) raises:
+    if seen.depth >= 128:
+        raise Error("DagrError: tooDeep")
+    seen.depth += 1
+
+
+def _depth_leave(mut seen: _Seen) raises:
+    seen.depth -= 1
+
+
+# spec/49 R1: a node reached by reference, registered and waiting for its fill.
+@fieldwise_init
+struct _Later(Copyable, Movable, ImplicitlyCopyable):
+    var kind: Int
+    var pos: Int
+    var packed: UInt64
+
+
+# The restore's state: the nodes already restored (by position), the fills waiting,
+# and the depth of the path being read (spec/48 counts inline nesting only, spec/49 R2).
+struct _Seen(Movable):
+    var map: Dict[Int, UInt64]
+    var pending: List[_Later]
+    var depth: Int
+
+    def __init__(out self):
+        self.map = Dict[Int, UInt64]()
+        self.pending = List[_Later]()
+        self.depth = 0
+
+    def __contains__(self, pos: Int) -> Bool:
+        return pos in self.map
+
+    def __getitem__(self, pos: Int) raises -> UInt64:
+        return self.map[pos]
+
+    def __setitem__(mut self, pos: Int, packed: UInt64):
+        self.map[pos] = packed
 
 
 def restore_strings_graph[o: ImmOrigin](buf: Span[UInt8, o]) raises -> StringsFrozenGraphArena:
     var a = StringsFrozenGraphArena()
-    var seen = Dict[Int, UInt64]()
+    var seen = _Seen()
     var racc = StringsAccessor[o](buf, root_offset(buf))
     var rh = _restore_strings(a, racc, seen)
+    var _q = 0
+    while _q < len(seen.pending):
+        var _w = seen.pending[_q]
+        _q += 1
+        if _w.kind == 0:
+            _fill_strings(a, StringsAccessor[o](buf, _w.pos), _w.packed, seen)
     a.set_root(rh)
     return a^
 
 
-def _restore_strings[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: StringsFrozenGraphArena, acc: StringsAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Strings[ao]:
+def _restore_strings[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: StringsFrozenGraphArena, acc: StringsAccessor[co], mut seen: _Seen) raises -> Strings[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Strings[ao](Pointer(to=a), seen[_pos])
@@ -24,14 +70,26 @@ def _restore_strings[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: Strin
     var i = h._index()
     var _wa = Pointer[StringsFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
+    seen.pending.append(_Later(0, _pos, h._packed))
+    return h
+
+
+def _fill_strings[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: StringsFrozenGraphArena, acc: StringsAccessor[co], packed: UInt64, mut seen: _Seen) raises:
+    _depth_enter(seen)
+    var h = Strings[ao](Pointer(to=a), packed)
+    var i = h._index()
+    var _wa = Pointer[StringsFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     var _oa0 = acc.items()
     if _oa0:
         var _l0 = List[String]()
         for _k0 in range(len(_oa0.value())):
             _l0.append(_oa0.value().get(_k0))
         _wa[]._arr_strings[i].items = _l0^
+        _wa[]._arr_strings[i]._has_items = True
     else:
         _wa[]._arr_strings[i].items = List[String]()
-    return h
+        _wa[]._arr_strings[i]._has_items = False
+    check_text(_wa[]._arr_strings[i].items)
+    _depth_leave(seen)
 
 

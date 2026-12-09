@@ -2,7 +2,24 @@
 // Graph: DocumentGraph
 import { DocumentAccessor } from "./DocumentGraph";
 import type { DocumentMetaAccessor, DocumentItemAccessor } from "./DocumentGraph";
+import { DAGR_MAX_DEPTH, dagrTooDeep } from "./DocumentGraph";
 
+
+let _depth = 0;
+
+let _pending: Array<() => void> = [];
+
+let _slotRef = false;
+
+function _drainPending(): void {
+  while (_pending.length > 0) {
+    const f = _pending.pop()!;
+    const d = _depth;
+    _depth = 0;
+    f();
+    _depth = d;
+  }
+}
 
 function _pack(gen: number, idx: number): bigint { return (BigInt(gen) << 40n) | BigInt(idx); }
 
@@ -264,50 +281,103 @@ export class Arena<B = unknown> {
 }
 
 function _fromDocumentMeta<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): DocumentMeta<B> {
+  if (!_slotRef) return _fromInDocumentMeta<B>(accU, a, seen);
+  const d = _depth;   // reached by reference: a subtree of its own (spec/49 R2)
+  _depth = 0;
+  _slotRef = false;
+  try {
+    return _fromInDocumentMeta<B>(accU, a, seen);
+  } finally {
+    _depth = d;
+    _slotRef = true;
+  }
+}
+
+function _fromInDocumentMeta<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): DocumentMeta<B> {
   const acc = accU as DocumentMetaAccessor;
   const _hit = seen.get(acc._start);
   if (_hit) return _hit as DocumentMeta<B>;
   const _n = a.newDocumentMeta();
   seen.set(acc._start, _n);
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
   _n.region = acc.region!;
   _n.version = acc.version!;
+  _depth--;
   return _n;
 }
 
 function _fromDocumentItem<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): DocumentItem<B> {
+  if (!_slotRef) return _fromInDocumentItem<B>(accU, a, seen);
+  const d = _depth;   // reached by reference: a subtree of its own (spec/49 R2)
+  _depth = 0;
+  _slotRef = false;
+  try {
+    return _fromInDocumentItem<B>(accU, a, seen);
+  } finally {
+    _depth = d;
+    _slotRef = true;
+  }
+}
+
+function _fromInDocumentItem<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): DocumentItem<B> {
   const acc = accU as DocumentItemAccessor;
   const _hit = seen.get(acc._start);
   if (_hit) return _hit as DocumentItem<B>;
   const _n = a.newDocumentItem();
   seen.set(acc._start, _n);
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
   _n.sku = acc.sku!;
   _n.qty = acc.qty!;
   _n.price_minor = acc.price_minor!;
+  _depth--;
   return _n;
 }
 
 function _fromDocument<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): Document<B> {
+  if (!_slotRef) return _fromInDocument<B>(accU, a, seen);
+  const d = _depth;   // reached by reference: a subtree of its own (spec/49 R2)
+  _depth = 0;
+  _slotRef = false;
+  try {
+    return _fromInDocument<B>(accU, a, seen);
+  } finally {
+    _depth = d;
+    _slotRef = true;
+  }
+}
+
+function _fromInDocument<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): Document<B> {
   const acc = accU as DocumentAccessor;
   const _hit = seen.get(acc._start);
   if (_hit) return _hit as Document<B>;
   const _n = a.newDocument();
   seen.set(acc._start, _n);
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
   _n.id = acc.id!;
   _n.status = acc.status!;
   _n.meta = (acc.meta === null ? null : _fromDocumentMeta<B>(acc.meta, a, seen));
   _n.items = ((_v, _s: Map<number, unknown>) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromDocumentItem<B>(_e, a, _s)))(acc.items, seen);
+  _depth--;
   return _n;
 }
 
 export function restore<B = unknown>(bytes: Uint8Array): Arena<B> {
   const a = new Arena<B>();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromDocument<B>(DocumentAccessor.lazyRoot(bytes), a, new Map<number, unknown>());
+  _drainPending();
   return a;
 }
 
 export function restoreWithMap<B = unknown>(bytes: Uint8Array): { arena: Arena<B>; byOffset: Map<number, unknown> } {
   const a = new Arena<B>();
   const byOffset = new Map<number, unknown>();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromDocument<B>(DocumentAccessor.lazyRoot(bytes), a, byOffset);
+  _drainPending();
   return { arena: a, byOffset };
 }

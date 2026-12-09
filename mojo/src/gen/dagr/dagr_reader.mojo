@@ -86,8 +86,17 @@ def zigzag_decode(n: UInt64) -> Int64:
 # f16/bf16 are NATIVE Mojo dtypes — no bit-twiddling (the TS win, plan §8.1).
 
 def _bounds(buf: Span[UInt8, _], at: Int, width: Int) raises:
-    if at < 0 or at + width > len(buf):
+    # never `at + width`: Mojo's Int wraps silently, so a hostile width could wrap past the check
+    if at < 0 or width < 0 or at > len(buf) or width > len(buf) - at:
         raise Error("outsideOfBuffer")
+
+
+# A count read off the wire, checked before anything loops over it or reserves room for it
+# (spec/38 §10.1): `count` elements of at least `bits` bits each must fit in the bytes from `at`.
+def _wire_count(buf: Span[UInt8, _], at: Int, count: Int, bits: Int) raises -> Int:
+    if count < 0 or at < 0 or at > len(buf) or count > (len(buf) - at) * 8 // bits:
+        raise Error("outsideOfBuffer")
+    return count
 
 
 # spec/43: `count` native-LE elements of `width` bytes at `base`, copied as ONE block into a
@@ -346,12 +355,12 @@ struct PackedFloatArray[o: ImmOrigin, dt: DType, width: Int](
         self.buf = buf
         var c = read_leb(buf, at)
         comptime if Self.dt == DType.float16 or Self.dt == DType.bfloat16:
-            self._count = Int(c[0])                       # plain count, no mode bits
             self._enc = at + c[1]
+            self._count = _wire_count(buf, self._enc, Int(c[0]), 9)   # plain count: enc bit + ≥ 1 byte
             self._base = self._enc + (self._count + 7) // 8
             self._raw = False
         else:
-            self._count = Int(c[0]) >> 2                  # low 2 bits = array-wide mode
+            self._count = _wire_count(buf, at + c[1], Int(c[0] >> 2), 8)   # low 2 bits = array-wide mode
             self._raw = (Int(c[0]) & 3) == 1
             self._enc = -1
             self._base = at + c[1]
@@ -363,13 +372,13 @@ struct PackedFloatArray[o: ImmOrigin, dt: DType, width: Int](
     # per-element enc-bitset bit for the half formats (unused for f32/f64).
     def _read(self, p: Int, i: Int) raises -> Tuple[Scalar[Self.dt], Int]:
         comptime if Self.dt == DType.float16:
-            if (self.buf[self._enc + (i >> 3)] >> UInt8(i & 7)) & 1 == 1:
+            if (read_u8(self.buf, self._enc + (i >> 3)) >> UInt8(i & 7)) & 1 == 1:
                 _bounds(self.buf, p, 2)
                 return ((self.buf.unsafe_ptr().unsafe_offset(p)).unsafe_bitcast[Scalar[Self.dt]]().unsafe_load[alignment=1](), 2)
             var v = decode_packed_f16(self.buf, p)
             return (rebind[Scalar[Self.dt]](v[0]), v[1])
         elif Self.dt == DType.bfloat16:
-            if (self.buf[self._enc + (i >> 3)] >> UInt8(i & 7)) & 1 == 1:
+            if (read_u8(self.buf, self._enc + (i >> 3)) >> UInt8(i & 7)) & 1 == 1:
                 _bounds(self.buf, p, 2)
                 return ((self.buf.unsafe_ptr().unsafe_offset(p)).unsafe_bitcast[Scalar[Self.dt]]().unsafe_load[alignment=1](), 2)
             var v = decode_packed_bf16(self.buf, p)
@@ -540,7 +549,7 @@ def decode_packed_half_array[dt: DType, is_bf: Bool](buf: Span[UInt8, _], at: In
     var p = enc + (count + 7) // 8
     var out = List[Scalar[dt]]()
     for i in range(count):
-        if (buf[enc + (i >> 3)] >> UInt8(i & 7)) & 1 == 1:  # raw
+        if (read_u8(buf, enc + (i >> 3)) >> UInt8(i & 7)) & 1 == 1:  # raw
             out.append((buf.unsafe_ptr().unsafe_offset(p)).unsafe_bitcast[Scalar[dt]]().unsafe_load[alignment=1]())
             p += 2
         else:  # self-describing special (rebind through the concrete dtype decoder)
@@ -694,7 +703,7 @@ def decode_packed_bool_opt_list(buf: Span[UInt8, _], at: Int) raises -> List[Opt
     for i in range(count):                  # the buffer) stays checked via `buf[...]` below
         if (bp[unsafe_offset=nil_s + (i >> 3)] >> UInt8(i & 7)) & 1 == 1:
             out.append(None); continue
-        out.append((buf[val_s + (ci >> 3)] >> UInt8(ci & 7)) & 1 != 0); ci += 1
+        out.append((read_u8(buf, val_s + (ci >> 3)) >> UInt8(ci & 7)) & 1 != 0); ci += 1
     return out^
 
 
@@ -713,7 +722,7 @@ def decode_enum_bit_opt_list[bits: Int](buf: Span[UInt8, _], at: Int) raises -> 
     for i in range(count):
         if (bp[unsafe_offset=nil_s + (i >> 3)] >> UInt8(i & 7)) & 1 == 1:
             out.append(None); continue
-        var byte = buf[val_s + ci // per_byte]
+        var byte = read_u8(buf, val_s + ci // per_byte)
         out.append((byte >> UInt8((ci % per_byte) * bits)) & mask); ci += 1
     return out^
 
@@ -874,8 +883,7 @@ def read_utf8[o: ImmOrigin](buf: Span[UInt8, o], at: Int) raises -> Tuple[String
     var r = read_leb(buf, at)
     var length = Int(r[0])
     var start = at + r[1]
-    if start + length > len(buf):
-        raise Error("outsideOfBuffer")
+    _bounds(buf, start, length)   # a hostile length may be negative as an Int, or wrap a sum
     return (StringSlice(unsafe_from_utf8=buf[start : start + length]), r[1] + length)
 
 
@@ -883,8 +891,7 @@ def read_data[o: ImmOrigin](buf: Span[UInt8, o], at: Int) raises -> Tuple[Span[U
     var r = read_leb(buf, at)
     var length = Int(r[0])
     var start = at + r[1]
-    if start + length > len(buf):
-        raise Error("outsideOfBuffer")
+    _bounds(buf, start, length)   # a hostile length may be negative as an Int, or wrap a sum
     return (buf[start : start + length], r[1] + length)
 
 
@@ -914,7 +921,7 @@ def restore_rtype_vtable(buf: Span[UInt8, _], start: Int) raises -> List[Int]:
             v = Int(read_u16(buf, cursor))
             cursor += 2
         else:
-            v = Int(buf[cursor])
+            v = Int(read_u8(buf, cursor))
             cursor += 1
         if v == 0:
             result.append(-1)
@@ -943,7 +950,7 @@ def rtype_vtable_slot(buf: Span[UInt8, _], start: Int, idx: Int) raises -> Int:
         return -1
     var wide = (vt_size & 1) != 0
     var cursor = vt_start + b2 + (idx * 2 if wide else idx)
-    var v = Int(read_u16(buf, cursor)) if wide else Int(buf[cursor])
+    var v = Int(read_u16(buf, cursor)) if wide else Int(read_u8(buf, cursor))
     if v == 0:
         return -1
     return v - 1 + b1
@@ -1094,7 +1101,7 @@ struct EnumBitOptArray[o: ImmOrigin, bits: Int](Copyable, Movable, ImplicitlyCop
 def read_rel_offset_u(buf: Span[UInt8, _], at: Int, es: Int) raises -> Int:
     var v: UInt64 = 0
     for k in range(es):
-        v += UInt64(buf[at + k]) << UInt64(8 * k)
+        v += UInt64(read_u8(buf, at + k)) << UInt64(8 * k)
     return Int(v)
 
 
@@ -1281,3 +1288,81 @@ def root_offset(buf: Span[UInt8, _]) raises -> Int:
     if (framing & 1) != 0:
         raise Error("missingHeader")
     return hdr_bytes + Int(framing >> 2)
+
+
+# ── spec/49 U1: text a restore keeps is well-formed UTF-8 ──────────────────────────
+# The lazy getters return the bytes (`read_utf8` is a view, U3); every restore and sink
+# record decode checks what it keeps (RFC 3629: no overlong form, no surrogate, nothing
+# above U+10FFFF, no sequence cut short) and raises "DagrError: invalidUtf8".
+def valid_utf8(b: Span[UInt8, _]) -> Bool:
+    var n = len(b)
+    var i = 0
+    while i < n:
+        var c = b[i]
+        if c < 0x80:
+            i += 1
+            continue
+        var ln = 0
+        var lo = UInt8(0x80)
+        var hi = UInt8(0xBF)
+        if c >= 0xC2 and c <= 0xDF:
+            ln = 2
+        elif c >= 0xE0 and c <= 0xEF:
+            ln = 3
+            if c == 0xE0:
+                lo = 0xA0      # no overlong 3-byte form
+            if c == 0xED:
+                hi = 0x9F      # no surrogate
+        elif c >= 0xF0 and c <= 0xF4:
+            ln = 4
+            if c == 0xF0:
+                lo = 0x90      # no overlong 4-byte form
+            if c == 0xF4:
+                hi = 0x8F      # nothing above U+10FFFF
+        else:
+            return False
+        if n - i < ln:
+            return False
+        if b[i + 1] < lo or b[i + 1] > hi:
+            return False
+        for k in range(2, ln):
+            if b[i + k] < 0x80 or b[i + k] > 0xBF:
+                return False
+        i += ln
+    return True
+
+
+def checked_text(var s: String) raises -> String:
+    if not valid_utf8(s.as_bytes()):
+        raise Error("DagrError: invalidUtf8")
+    return s^
+
+
+def check_text(s: String) raises:
+    if not valid_utf8(s.as_bytes()):
+        raise Error("DagrError: invalidUtf8")
+
+
+def check_text(s: Optional[String]) raises:
+    if s:
+        check_text(s.value())
+
+
+def check_text(l: List[String]) raises:
+    for k in range(len(l)):
+        check_text(l[k])
+
+
+def check_text(l: List[Optional[String]]) raises:
+    for k in range(len(l)):
+        check_text(l[k])
+
+
+def check_text(l: Optional[List[String]]) raises:
+    if l:
+        check_text(l.value())
+
+
+def check_text(l: Optional[List[Optional[String]]]) raises:
+    if l:
+        check_text(l.value())

@@ -3,20 +3,72 @@
 
 from graph_frozen_graph_arena import GraphFrozenGraphArena, Region, Order, Person, Book
 from graph_frozen_graph_reader import RegionAccessor, OrderAccessor, PersonAccessor, BookAccessor
-from dagr_reader import root_offset
+from dagr_reader import root_offset, check_text, checked_text
 from std.collections import Dict
+
+
+def _depth_enter(mut seen: _Seen) raises:
+    if seen.depth >= 128:
+        raise Error("DagrError: tooDeep")
+    seen.depth += 1
+
+
+def _depth_leave(mut seen: _Seen) raises:
+    seen.depth -= 1
+
+
+# spec/49 R1: a node reached by reference, registered and waiting for its fill.
+@fieldwise_init
+struct _Later(Copyable, Movable, ImplicitlyCopyable):
+    var kind: Int
+    var pos: Int
+    var packed: UInt64
+
+
+# The restore's state: the nodes already restored (by position), the fills waiting,
+# and the depth of the path being read (spec/48 counts inline nesting only, spec/49 R2).
+struct _Seen(Movable):
+    var map: Dict[Int, UInt64]
+    var pending: List[_Later]
+    var depth: Int
+
+    def __init__(out self):
+        self.map = Dict[Int, UInt64]()
+        self.pending = List[_Later]()
+        self.depth = 0
+
+    def __contains__(self, pos: Int) -> Bool:
+        return pos in self.map
+
+    def __getitem__(self, pos: Int) raises -> UInt64:
+        return self.map[pos]
+
+    def __setitem__(mut self, pos: Int, packed: UInt64):
+        self.map[pos] = packed
 
 
 def restore_book_graph[o: ImmOrigin](buf: Span[UInt8, o]) raises -> GraphFrozenGraphArena:
     var a = GraphFrozenGraphArena()
-    var seen = Dict[Int, UInt64]()
+    var seen = _Seen()
     var racc = BookAccessor[o](buf, root_offset(buf))
     var rh = _restore_book(a, racc, seen)
+    var _q = 0
+    while _q < len(seen.pending):
+        var _w = seen.pending[_q]
+        _q += 1
+        if _w.kind == 0:
+            _fill_region(a, RegionAccessor[o](buf, _w.pos), _w.packed, seen)
+        elif _w.kind == 1:
+            _fill_order(a, OrderAccessor[o](buf, _w.pos), _w.packed, seen)
+        elif _w.kind == 2:
+            _fill_person(a, PersonAccessor[o](buf, _w.pos), _w.packed, seen)
+        elif _w.kind == 3:
+            _fill_book(a, BookAccessor[o](buf, _w.pos), _w.packed, seen)
     a.set_root(rh)
     return a^
 
 
-def _restore_region[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: RegionAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Region[ao]:
+def _restore_region[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: RegionAccessor[co], mut seen: _Seen) raises -> Region[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Region[ao](Pointer(to=a), seen[_pos])
@@ -24,13 +76,24 @@ def _restore_region[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphF
     var i = h._index()
     var _wa = Pointer[GraphFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
-    _wa[]._arr_region[i].code = acc.code()
-    _wa[]._arr_region[i].note = acc.note()
-    _wa[]._arr_region[i].version = acc.version()
+    seen.pending.append(_Later(0, _pos, h._packed))
     return h
 
 
-def _restore_order[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: OrderAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Order[ao]:
+def _fill_region[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: RegionAccessor[co], packed: UInt64, mut seen: _Seen) raises:
+    _depth_enter(seen)
+    var h = Region[ao](Pointer(to=a), packed)
+    var i = h._index()
+    var _wa = Pointer[GraphFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
+    _wa[]._arr_region[i].code = acc.code()
+    check_text(_wa[]._arr_region[i].code)
+    _wa[]._arr_region[i].note = acc.note()
+    check_text(_wa[]._arr_region[i].note)
+    _wa[]._arr_region[i].version = acc.version()
+    _depth_leave(seen)
+
+
+def _restore_order[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: OrderAccessor[co], mut seen: _Seen) raises -> Order[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Order[ao](Pointer(to=a), seen[_pos])
@@ -38,7 +101,17 @@ def _restore_order[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFr
     var i = h._index()
     var _wa = Pointer[GraphFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
+    seen.pending.append(_Later(1, _pos, h._packed))
+    return h
+
+
+def _fill_order[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: OrderAccessor[co], packed: UInt64, mut seen: _Seen) raises:
+    _depth_enter(seen)
+    var h = Order[ao](Pointer(to=a), packed)
+    var i = h._index()
+    var _wa = Pointer[GraphFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     _wa[]._arr_order[i].sku = acc.sku()
+    check_text(_wa[]._arr_order[i].sku)
     _wa[]._arr_order[i].qty = acc.qty()
     var _o2 = acc.region()
     if _o2:
@@ -46,10 +119,10 @@ def _restore_order[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFr
         _wa[]._arr_order[i].region = Optional(_nr2)
     else:
         _wa[]._arr_order[i].region = None
-    return h
+    _depth_leave(seen)
 
 
-def _restore_person[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: PersonAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Person[ao]:
+def _restore_person[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: PersonAccessor[co], mut seen: _Seen) raises -> Person[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Person[ao](Pointer(to=a), seen[_pos])
@@ -57,17 +130,27 @@ def _restore_person[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphF
     var i = h._index()
     var _wa = Pointer[GraphFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
+    seen.pending.append(_Later(2, _pos, h._packed))
+    return h
+
+
+def _fill_person[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: PersonAccessor[co], packed: UInt64, mut seen: _Seen) raises:
+    _depth_enter(seen)
+    var h = Person[ao](Pointer(to=a), packed)
+    var i = h._index()
+    var _wa = Pointer[GraphFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     _wa[]._arr_person[i].name = acc.name()
+    check_text(_wa[]._arr_person[i].name)
     var _o1 = acc.next()
     if _o1:
         var _nr1 = _restore_person(a, _o1.value(), seen)._packed
         _wa[]._arr_person[i].next = Optional(_nr1)
     else:
         _wa[]._arr_person[i].next = None
-    return h
+    _depth_leave(seen)
 
 
-def _restore_book[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: BookAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Book[ao]:
+def _restore_book[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: BookAccessor[co], mut seen: _Seen) raises -> Book[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Book[ao](Pointer(to=a), seen[_pos])
@@ -75,6 +158,15 @@ def _restore_book[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFro
     var i = h._index()
     var _wa = Pointer[GraphFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
+    seen.pending.append(_Later(3, _pos, h._packed))
+    return h
+
+
+def _fill_book[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFrozenGraphArena, acc: BookAccessor[co], packed: UInt64, mut seen: _Seen) raises:
+    _depth_enter(seen)
+    var h = Book[ao](Pointer(to=a), packed)
+    var i = h._index()
+    var _wa = Pointer[GraphFrozenGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     var _oa0 = acc.orders()
     if _oa0:
         var _l0 = List[UInt64]()
@@ -82,8 +174,10 @@ def _restore_book[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFro
         for _k0 in range(len(_oa0.value())):
             _l0.append(_restore_order(a, _it0.next(), seen)._packed)
         _wa[]._arr_book[i].orders = _l0^
+        _wa[]._arr_book[i]._has_orders = True
     else:
         _wa[]._arr_book[i].orders = List[UInt64]()
+        _wa[]._arr_book[i]._has_orders = False
     var _oa1 = acc.people()
     if _oa1:
         var _l1 = List[UInt64]()
@@ -91,8 +185,10 @@ def _restore_book[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: GraphFro
         for _k1 in range(len(_oa1.value())):
             _l1.append(_restore_person(a, _it1.next(), seen)._packed)
         _wa[]._arr_book[i].people = _l1^
+        _wa[]._arr_book[i]._has_people = True
     else:
         _wa[]._arr_book[i].people = List[UInt64]()
-    return h
+        _wa[]._arr_book[i]._has_people = False
+    _depth_leave(seen)
 
 

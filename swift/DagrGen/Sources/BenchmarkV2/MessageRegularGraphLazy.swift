@@ -60,7 +60,7 @@ extension MessageRegularGraph {
             get throws {
                 guard let pos = _p4 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -82,7 +82,7 @@ extension MessageRegularGraph {
             get throws {
                 guard let pos = _p7 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -94,7 +94,7 @@ extension MessageRegularGraph {
     public static func lazyRoot(from data: Foundation.Data, at start: Int) throws -> MessageAccessor {
         let (framing, hdrBytes) = try restoreLEB(from: data, at: start)
         guard (framing & 1) == 0 else { throw ArenaRestoreError.missingHeader }
-        return try MessageAccessor(data: data, at: start + hdrBytes + Int(framing >> 2))
+        return try MessageAccessor(data: data, at: start + hdrBytes + _dagrPos(framing >> 2))
     }
 
 

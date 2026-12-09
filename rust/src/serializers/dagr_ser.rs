@@ -65,6 +65,13 @@ unsafe fn erase<T: ?Sized>(r: &T) -> &'static T {
     unsafe { &*(r as *const T) }
 }
 
+/// A domain list has no presence, like a protobuf `repeated`: empty means not there. Dagr keeps
+/// an absent optional array apart from an empty one, so an empty list is given as absent.
+#[inline]
+fn opt<T>(s: &[T]) -> Option<&[T]> {
+    if s.is_empty() { None } else { Some(s) }
+}
+
 /// `collect::<Result<Vec<_>, _>>()` can't see the array's length (the `Result` adapter
 /// hides the size hint), so the Vec grows 4 → 8 → …; pre-size it from the accessor's `len()`.
 fn collect_exact<T, E>(len: usize, it: impl Iterator<Item = Result<T, E>>) -> Result<Vec<T>, E> {
@@ -184,7 +191,7 @@ macro_rules! direct_cell {
                                     id: Some(&d.id),
                                     status: Some(d.status),
                                     meta: Some(meta),
-                                    items,
+                                    items: opt(items),
                                 });
                             }
                             Values::Document(docs)
@@ -199,8 +206,8 @@ macro_rules! direct_cell {
                                 ts.push(tel_core::direct::Telemetry {
                                     source: Some(&t.source),
                                     ts: Some(t.ts),
-                                    tags,
-                                    values: &t.values,
+                                    tags: opt(tags),
+                                    values: opt(&t.values),
                                 });
                             }
                             Values::Telemetry(ts)
@@ -212,7 +219,7 @@ macro_rules! direct_cell {
                                     return Err(kind_err());
                                 };
                                 ss.push(str_core::direct::Strings {
-                                    items: strs(&mut p, &st.items),
+                                    items: opt(strs(&mut p, &st.items)),
                                 });
                             }
                             Values::Strings(ss)
@@ -238,7 +245,7 @@ macro_rules! direct_cell {
                                     event_type: Some(&e.event_type),
                                     occurred_at: Some(e.occurred_at),
                                     producer: Some(&e.producer),
-                                    attrs,
+                                    attrs: opt(attrs),
                                 });
                             }
                             Values::Event(es)
@@ -384,7 +391,9 @@ macro_rules! arena_cell {
                                     let items: Vec<_> = d.items.iter()
                                         .map(|it| a.new_document_item(Some(&it.sku), Some(it.qty), Some(it.price_minor)))
                                         .collect();
-                                    Ok(a.new_document(Some(&d.id), Some(d.status), Some(meta), &items))
+                                    let n = a.new_document(Some(&d.id), Some(d.status), Some(meta), &items);
+                                    if items.is_empty() { n.clear_items(); }
+                                    Ok(n)
                                 }
                                 _ => Err(kind_err()),
                             }).collect::<Result<_>>()?)
@@ -392,15 +401,23 @@ macro_rules! arena_cell {
                         Some(Fixture::Telemetry(_)) => {
                             let a = new_arena!(p, Telemetry, TelArena);
                             Roots::Telemetry(fixtures.iter().map(|f| match f {
-                                Fixture::Telemetry(t) => Ok(a.new_telemetry(
-                                    Some(&t.source), Some(t.ts), t.tags.clone(), t.values.clone())),
+                                Fixture::Telemetry(t) => {
+                                    let n = a.new_telemetry(Some(&t.source), Some(t.ts), t.tags.clone(), t.values.clone());
+                                    if t.tags.is_empty() { n.clear_tags(); }
+                                    if t.values.is_empty() { n.clear_values(); }
+                                    Ok(n)
+                                }
                                 _ => Err(kind_err()),
                             }).collect::<Result<_>>()?)
                         }
                         Some(Fixture::Strings(_)) => {
                             let a = new_arena!(p, Strings, StrArena);
                             Roots::Strings(fixtures.iter().map(|f| match f {
-                                Fixture::Strings(st) => Ok(a.new_strings(st.items.clone())),
+                                Fixture::Strings(st) => {
+                                    let n = a.new_strings(st.items.clone());
+                                    if st.items.is_empty() { n.clear_items(); }
+                                    Ok(n)
+                                }
                                 _ => Err(kind_err()),
                             }).collect::<Result<_>>()?)
                         }
@@ -411,8 +428,10 @@ macro_rules! arena_cell {
                                     let attrs: Vec<_> = e.attrs.iter()
                                         .map(|at| a.new_event_attr(Some(&at.key), Some(&at.value)))
                                         .collect();
-                                    Ok(a.new_event(Some(&e.event_id), Some(&e.event_type), Some(e.occurred_at),
-                                                   Some(&e.producer), &attrs))
+                                    let n = a.new_event(Some(&e.event_id), Some(&e.event_type), Some(e.occurred_at),
+                                                        Some(&e.producer), &attrs);
+                                    if attrs.is_empty() { n.clear_attrs(); }
+                                    Ok(n)
                                 }
                                 _ => Err(kind_err()),
                             }).collect::<Result<_>>()?)
@@ -466,7 +485,10 @@ macro_rules! arena_cell {
                                     };
                                     h.set_next(next);
                                 }
-                                Ok(a.new_book(&orders, &people))
+                                let n = a.new_book(&orders, &people);
+                                if orders.is_empty() { n.clear_orders(); }
+                                if people.is_empty() { n.clear_people(); }
+                                Ok(n)
                             }).collect::<Result<_>>()?)
                         }
                         Some(_) => return Err(unsupported_kind()),

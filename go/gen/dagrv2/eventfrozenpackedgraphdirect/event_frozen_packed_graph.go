@@ -86,16 +86,17 @@ type EventAttr struct {
 	Value dagr.Opt[string]
 }
 
-func restoreEventAttr(acc EventAttrAccessor) EventAttr {
+func restoreEventAttr(acc EventAttrAccessor, d int) EventAttr {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec EventAttr
 	{
 		if v, ok := acc.Key(); ok {
-			rec.Key = dagr.Some(v)
+			rec.Key = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
 		if v, ok := acc.Value(); ok {
-			rec.Value = dagr.Some(v)
+			rec.Value = dagr.Some(dagr.Text(v))
 		}
 	}
 	return rec
@@ -104,7 +105,13 @@ func restoreEventAttr(acc EventAttrAccessor) EventAttr {
 // RestoreEventAttr decodes one EventAttr (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
 func RestoreEventAttr(acc EventAttrAccessor) EventAttr {
-	return restoreEventAttr(acc)
+	return restoreEventAttr(acc, 0)
+}
+
+// RestoreEventAttrDepth is RestoreEventAttr for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreEventAttrDepth(acc EventAttrAccessor, d int) EventAttr {
+	return restoreEventAttr(acc, d)
 }
 
 func storeEventAttr(n EventAttr, b *dagr.Builder) dagr.NodeStoreRef {
@@ -355,16 +362,17 @@ type Event struct {
 	Attrs      dagr.Opt[[]EventAttr]
 }
 
-func restoreEvent(acc EventAccessor) Event {
+func restoreEvent(acc EventAccessor, d int) Event {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec Event
 	{
 		if v, ok := acc.EventID(); ok {
-			rec.EventID = dagr.Some(v)
+			rec.EventID = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
 		if v, ok := acc.EventType(); ok {
-			rec.EventType = dagr.Some(v)
+			rec.EventType = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -374,16 +382,17 @@ func restoreEvent(acc EventAccessor) Event {
 	}
 	{
 		if v, ok := acc.Producer(); ok {
-			rec.Producer = dagr.Some(v)
+			rec.Producer = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
 		if cnt, ok := acc.AttrsLen(); ok {
+			dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
 			s := make([]EventAttr, cnt)
 			it := acc.AttrsIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = restoreEventAttr(e)
+				s[i] = restoreEventAttr(e, d)
 			}
 			rec.Attrs = dagr.Some(s)
 		}
@@ -393,7 +402,13 @@ func restoreEvent(acc EventAccessor) Event {
 
 // RestoreEvent decodes one Event (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
-func RestoreEvent(acc EventAccessor) Event { return restoreEvent(acc) }
+func RestoreEvent(acc EventAccessor) Event { return restoreEvent(acc, 0) }
+
+// RestoreEventDepth is RestoreEvent for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreEventDepth(acc EventAccessor, d int) Event {
+	return restoreEvent(acc, d)
+}
 
 func storeEvent(n Event, b *dagr.Builder) dagr.NodeStoreRef {
 	before := b.Cursor()
@@ -511,8 +526,8 @@ func RestoreEventFrozenPackedGraphValues(buf []byte) (v Event, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = Event{}, dagr.ErrMalformed
+			v, err = Event{}, dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	return restoreEvent(NewEventAccessor(buf, pos)), nil
+	return restoreEvent(NewEventAccessor(buf, pos), 0), nil
 }

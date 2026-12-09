@@ -30,12 +30,14 @@ from .dagr_reader import (
     read_f16, read_bf16, read_f32, read_f64, read_bool,
     read_utf8, read_data,
     decode_packed_float32, decode_packed_float64, decode_packed_f16,
+    need, type_of, wire_count,
 )
 from .dagr_model import (DagrNode, DagrUnion, runtime_graph, indexed_items, indexed_map,
                          field_can_elide, new_node, new_union)
 from .dagr_defaults import synth_default as _synth_default
 
 import contextlib
+import functools
 import struct
 
 
@@ -111,6 +113,34 @@ _SCALAR = {
 }
 
 
+# ── Depth (spec/48, spec/49 R2): anything recursive over the data takes a depth limit ──
+# A megabyte of bytes can nest packed values half a million deep. Every node value and
+# every union value nested INLINE is one level, the root included; past MAX_DEPTH the
+# restore fails, the same boundary in every target (C++ / C / Java's 128). A node reached
+# through a REFERENCE is not recursion (spec/49 R1): `_restore_node` registers its shell and
+# queues its fields on `seen[_WORK]`, which `_restore_graph` drains, each queued node starting
+# again at level 1. A chain of references costs heap, not stack.
+MAX_DEPTH = 128
+_DEPTH = object()   # `seen`'s key for how deep the restore is
+_WORK = object()    # `seen`'s key for the queued fills of referenced nodes
+
+
+def _level(fn):
+    """One level of the restore's recursion: a node value or a union value."""
+    @functools.wraps(fn)
+    def entered(*args):
+        seen = args[-1] if type(args[-1]) is dict else args[-2]   # a node fill ends with its shell
+        depth = seen.get(_DEPTH, 0)
+        if depth >= MAX_DEPTH:
+            raise DagrError(f"values nested deeper than {MAX_DEPTH} levels")
+        seen[_DEPTH] = depth + 1
+        try:
+            return fn(*args)
+        finally:
+            seen[_DEPTH] = depth
+    return entered
+
+
 def restore(graph, data, header_gate=None):
     """Restore a DataGraph buffer → the root ``DagrNode`` (or ``None`` if root-less).
 
@@ -143,47 +173,92 @@ def restore(graph, data, header_gate=None):
             header_gate(dict(header_node.fields), original_offset, body)
     elif graph.header is not None and header_gate is not None:
         raise DagrError("graph declares a header but the buffer has none")
-    return _restore_node(graph, mv, graph.root_type.inner, root_start, {})
+    return _restore_graph(graph, mv, graph.root_type.inner, root_start, {})
+
+
+def _restore_graph(graph, mv, type_name, start, seen):
+    """A graph's root node and everything reachable from it by reference: the root's fields
+    at the current depth, then the queue of referenced nodes, each from level 1 (spec/49)."""
+    work = []
+    seen[_WORK] = work
+    base = seen.get(_DEPTH, 0)
+    root = _restore_node(graph, mv, type_name, start, seen)
+    first = True
+    while work:
+        fill = work.pop()
+        seen[_DEPTH] = base if first else 0
+        first = False
+        fill()
+    seen[_DEPTH] = base
+    del seen[_WORK]
+    return root
 
 
 def _restore_node(graph, mv, type_name, start, seen):
+    """A node reached by reference (or the root): registered now, its fields queued."""
     if start in seen:                          # shared node / cycle → materialise once
         return seen[start]
     node = graph.lookup[type_name]
-    if node.frozen and node.packed:
-        return _restore_frozen_packed_node(graph, mv, node, type_name, start, seen)
-    if node.frozen:
-        return _restore_frozen_node(graph, mv, node, type_name, start, seen)
-    if node.packed:
-        return _restore_packed_node(graph, mv, node, type_name, start, seen)
-    return _restore_regular_node(graph, mv, node, type_name, start, seen)
-
-
-def _restore_regular_node(graph, mv, node, type_name, start, seen):
     shell = new_node(graph, type_name)
     seen[start] = shell                        # register BEFORE filling ref fields
+    if node.frozen and node.packed:
+        fill = _restore_frozen_packed_node
+    elif node.frozen:
+        fill = _restore_frozen_node
+    elif node.packed:
+        fill = _restore_packed_node
+    else:
+        fill = _restore_regular_node
+    seen[_WORK].append(lambda: fill(graph, mv, node, type_name, start, seen, shell))
+    return shell
+
+
+def _absent(graph, field, node):
+    """The value of a field the buffer does not hold (spec 14 §4): a required field with a
+    default reads as that default (a node default as a fresh copy of its prefab), an optional
+    field as ``None``, and a required field with no default is an error — the buffer is not
+    valid for this schema."""
+    value = _synth_default(field, node, graph.lookup, lambda name: new_node(graph, name))
+    if value is None and field.options.is_required and getattr(field, "default", None) is None:
+        raise DagrError(f"required field {field.name!r} of {node.name} is missing")
+    return value
+
+
+def _unknown_tail(mv, index, last_known, end):
+    """A packed tag that names no field of this schema (spec 07 §7). Tags only go up, so one
+    beyond the schema's last field starts the unknown-field tail — fields a newer schema
+    added — and the rest of the block is stepped over. → the block's end. A tag in a gap of
+    the schema's own indices cannot be stepped over: its length is unknown."""
+    if index <= last_known:
+        raise DagrError("packed field tag names no field of the schema")
+    need(mv, end, 0)
+    return end
+
+
+@_level
+def _restore_regular_node(graph, mv, node, type_name, start, seen, shell):
     field_pos = restore_vtable(mv, start)
     for idx, field in indexed_items(graph, node):
         pos = field_pos[idx] if idx < len(field_pos) else None
         if pos is None:                        # absent: a required field with a default synthesizes (14 §4)
-            shell.fields[field.name] = _synth_default(field, node, graph.lookup)
+            shell.fields[field.name] = _absent(graph, field, node)
         else:
             shell.fields[field.name] = _restore_value(graph, mv, field.type, pos, seen)
     return shell
 
 
-def _restore_packed_node(graph, mv, node, type_name, start, seen):
+def _restore_packed_node(graph, mv, node, type_name, start, seen, shell):
     """A packed (self-sizing) node: ``[LEB block-length][ (tag, value)* ]``. The tag is
     ``(field_index << 1) | raw_flag`` (bit 0: 1 → the value is stored raw native-LE,
     0 → LEB / ZigZag-LEB). Absent optional fields emit no tag; they restore to ``None``.
     A node-ref field inlines its child as a nested packed block (see
     ``_restore_packed_inline_node``) — a packed tree, not pointers.
     """
-    shell, _ = _restore_packed_inline_node(graph, mv, type_name, start, seen)
+    _restore_packed_block(graph, mv, node, type_name, start, seen, shell)
     return shell
 
 
-def _restore_raw_embedded(graph, mv, target_type, pos):
+def _restore_raw_embedded(graph, mv, target_type, pos, seen):
     """A ``raw`` node-ref (spec 18) stored in a packed/frozen-packed parent → an opaque
     standalone-graph blob → ``(DagrNode, new_pos)``. Payload = ``[LEB payloadLen]
     [pad byte if the target graph is alignment-bearing][standalone .dagr blob][trailing
@@ -198,13 +273,15 @@ def _restore_raw_embedded(graph, mv, target_type, pos):
     # finish-pad already aligns the blob so the count is 0 (marker byte skipped, nothing
     # more); a sink stream has no finish-pad, so the marker records a real leading pad.
     if has_pad:
-        pd = mv[after_len]                             # pad-count marker
+        pd = read_u8(mv, after_len)                    # pad-count marker
         bs = after_len + 1 + pd
     else:
         bs = after_len
     fr, after_fr = read_leb(mv, bs)
     root = after_fr + (fr >> 2)
-    node = _restore_node(graph, mv, target_type, root, {})   # fresh seen — self-contained blob
+    # A self-contained blob: its own seen map, but its root is nested inline here, so it
+    # carries the current depth (spec/49 R3).
+    node = _restore_graph(graph, mv, target_type, root, {_DEPTH: seen.get(_DEPTH, 0)})
     return node, after_len + payload_len
 
 
@@ -216,10 +293,12 @@ def _restore_packed_header(graph, mv, decl, pos):
     block_len, p = read_leb(mv, pos)
     end = p + block_len
     idx_fields = decl.indexed_fields()
+    last_known = max(idx_fields, default=-1)
     while p < end:
         tag, p = read_leb(mv, p)
         if (tag >> 1) not in idx_fields:
-            raise DagrError("header packed field tag out of range")
+            p = _unknown_tail(mv, tag >> 1, last_known, end)
+            break
         field = idx_fields[tag >> 1]
         shell.fields[field.name], p = _restore_packed_value(graph, mv, field.type, tag & 1, p, {})
     for field in idx_fields.values():          # absent optionals → None
@@ -238,54 +317,61 @@ def _restore_packed_inline_node(graph, mv, type_name, pos, seen):
         node_end = read_leb(mv, pos)                       # skip the block on a revisit
         return seen[pos], node_end[1] + node_end[0]
     node = graph.lookup[type_name]
-    if node.frozen:                                        # frozen / frozen+packed child
-        shell = _restore_frozen_packed_node(graph, mv, node, type_name, pos, seen)
-        block_len, after = read_leb(mv, pos)
-        return shell, after + block_len
     shell = new_node(graph, type_name)
     seen[pos] = shell
+    if node.frozen:                                        # frozen / frozen+packed child
+        _restore_frozen_packed_node(graph, mv, node, type_name, pos, seen, shell)
+        block_len, after = read_leb(mv, pos)
+        return shell, after + block_len
+    return _restore_packed_block(graph, mv, node, type_name, pos, seen, shell)
+
+
+@_level
+def _restore_packed_block(graph, mv, node, type_name, pos, seen, shell):
+    """A packed (non-frozen) node's block at ``pos`` → ``(DagrNode, end)``; one level."""
     block_len, p = read_leb(mv, pos)
     end = p + block_len
     idx_fields = indexed_map(graph, node)
+    last_known = max(idx_fields, default=-1)
     while p < end:
         tag, p = read_leb(mv, p)
         if (tag >> 1) not in idx_fields:
-            raise NotImplementedError("packed field tag out of range")
+            p = _unknown_tail(mv, tag >> 1, last_known, end)
+            break
         field = idx_fields[tag >> 1]
         if field.is_raw_embedded_ref(graph.lookup):     # embedded-graph blob (spec 18)
-            shell.fields[field.name], p = _restore_raw_embedded(graph, mv, field.type.inner, p)
+            shell.fields[field.name], p = _restore_raw_embedded(graph, mv, field.type.inner, p, seen)
         else:
             shell.fields[field.name], p = _restore_packed_value(
                 graph, mv, field.type, tag & 1, p, seen)
     fields = shell.fields
     for field in idx_fields.values():          # fields with no tag were absent → synth default (§8.5)
         if field.name not in fields:
-            fields[field.name] = _synth_default(field, node, graph.lookup)
+            fields[field.name] = _absent(graph, field, node)
     return shell, end
 
 
-def _restore_frozen_node(graph, mv, node, type_name, start, seen):
+@_level
+def _restore_frozen_node(graph, mv, node, type_name, start, seen, shell):
     """A frozen (positional, fixed-layout) node: fields stored in index order, native-LE,
     contiguous, with **no vtable and no per-field tags**. If the node has any optional
-    field, a **presence bitset** (LEB, one bit per field) precedes the fields; a clear
-    bit → the field is absent (no bytes) and restores to ``None``.
+    field, a **presence bitset** precedes the fields: one bit per OPTIONAL field, numbered
+    among the optional fields in field-index order (spec/06 "Presence bitset"); a clear bit →
+    the field is absent (no bytes) and restores to ``None``. Required fields have no bit.
     """
-    shell = new_node(graph, type_name)
-    seen[start] = shell
     idx_fields = indexed_map(graph, node)
-    nfields = (max(idx_fields) + 1) if idx_fields else 0
+    optional = [idx for idx in sorted(idx_fields) if not idx_fields[idx].options.is_required]
     p = start
-    if any(not f.options.is_required for f in idx_fields.values()):
-        # Presence bitset: a RAW fixed-width little-endian bitset (ceil(n/8) bytes),
-        # NOT a LEB — one bit per field, set = present.
-        nbytes = (nfields + 7) // 8
+    presence = 0
+    if optional:
+        # A RAW fixed-width little-endian bitset (ceil(n/8) bytes), NOT a LEB.
+        nbytes = (len(optional) + 7) // 8
         presence = int.from_bytes(bytes(mv[p:p + nbytes]), "little")
         p += nbytes
-    else:
-        presence = (1 << nfields) - 1
+    bit_of = {idx: i for i, idx in enumerate(optional)}
     for idx in sorted(idx_fields):
         field = idx_fields[idx]
-        if (presence >> idx) & 1:
+        if idx not in bit_of or (presence >> bit_of[idx]) & 1:
             shell.fields[field.name], p = _restore_frozen_value(graph, mv, field.type, p, seen)
         else:
             shell.fields[field.name] = None
@@ -336,15 +422,14 @@ def _is_enc_var(graph, t):
     return False
 
 
-def _restore_frozen_packed_node(graph, mv, node, type_name, start, seen):
+@_level
+def _restore_frozen_packed_node(graph, mv, node, type_name, start, seen, shell):
     """Frozen + packed: ``[LEB block-length][presence bitset?][encoding bitset?][values]``.
     Positional (no per-field tags) like frozen, self-sizing like packed. The **presence
     bitset** covers only the *optional* fields (indexed in field order among them); the
     **encoding bitset** covers only the *encoding-variable* fields (``_is_enc_var``), each
     bit = raw(1)/LEB(0). Both are omitted when their field count is 0.
     """
-    shell = new_node(graph, type_name)
-    seen[start] = shell
     idx_fields = indexed_map(graph, node)
     fields = [idx_fields[i] for i in sorted(idx_fields)]
     n_nil = sum(1 for f in fields if not f.options.is_required)
@@ -375,7 +460,7 @@ def _restore_frozen_packed_node(graph, mv, node, type_name, start, seen):
             raw_flag = 1
         if present:
             if f.is_raw_embedded_ref(graph.lookup):     # embedded-graph blob (spec 18)
-                shell.fields[f.name], p = _restore_raw_embedded(graph, mv, f.type.inner, p)
+                shell.fields[f.name], p = _restore_raw_embedded(graph, mv, f.type.inner, p, seen)
             else:
                 shell.fields[f.name], p = _restore_packed_value(graph, mv, f.type, raw_flag, p, seen)
         else:
@@ -389,7 +474,15 @@ def _restore_packed_value(graph, mv, t, raw_flag, pos, seen):
     if k in _INT_WIDTH:
         if raw_flag:
             return _SCALAR[k](mv, pos), pos + _INT_WIDTH[k]
-        return read_leb(mv, pos) if k in _UNSIGNED else read_zigzag_leb(mv, pos)
+        # A LEB can hold more than the field's type (a hostile buffer, or one written for a
+        # wider type): the value is narrowed to the type's width, as every generated reader
+        # narrows it — a Python int would otherwise carry a number no other target can return.
+        bits = 8 * _INT_WIDTH[k]
+        if k in _UNSIGNED:
+            v, p = read_leb(mv, pos)
+            return v & ((1 << bits) - 1), p
+        v, p = read_zigzag_leb(mv, pos)
+        return ((v + (1 << (bits - 1))) & ((1 << bits) - 1)) - (1 << (bits - 1)), p
     if k in ("f32", "f64"):
         if raw_flag:
             return _SCALAR[k](mv, pos), pos + _SCALAR_WIDTH[k]
@@ -404,7 +497,7 @@ def _restore_packed_value(graph, mv, t, raw_flag, pos, seen):
         return v, pos + nb
     if k == "bool":
         if raw_flag:
-            return mv[pos] != 0, pos + 1
+            return read_u8(mv, pos) != 0, pos + 1
         v, p = read_leb(mv, pos)
         return v != 0, p
     if k == "utf8":
@@ -436,11 +529,12 @@ def _restore_packed_union(graph, mv, union, pos, seen):
     schema-less skipping (0 → LEB/ZigZag, 1..4 → raw N bytes, 5 → packed float,
     6 → a self-sizing block: inline node / [size][nested union] / array)."""
     tag, after = read_leb(mv, pos)
-    label, vtype = union.types[tag >> 3]
+    label, vtype = type_of(union.types, tag >> 3)
     value, new_pos = _restore_packed_union_payload(graph, mv, vtype, tag & 7, after, seen)
     return new_union(graph, union, label, value), new_pos
 
 
+@_level
 def _restore_packed_union_payload(graph, mv, vtype, code, ep, seen):
     """Decode a packed-union payload at ``ep`` given the 3-bit ``code`` (mirrors the
     reference ``read{Union}PackedElem``). The ``code`` — not a binary raw flag — selects
@@ -522,6 +616,7 @@ def _restore_packed_int_array(mv, k, p, awo):
     reader = _SCALAR[k]
     if width == 1:                              # u8/i8 — plain count, not count-tag
         count, q = read_leb(mv, p)
+        count = wire_count(mv, q, count)
         nil = 0
         if not awo:                             # contiguous raw bytes → zero-copy view
             view = _bulk_array(mv, k, q, count)
@@ -539,6 +634,7 @@ def _restore_packed_int_array(mv, k, p, awo):
         return out
     count_raw, q = read_leb(mv, p)
     count, tag = count_raw >> 2, count_raw & 3
+    count = wire_count(mv, q, count)
     if tag == 1 and not awo:                    # all-raw contiguous native-LE → zero-copy view
         view = _bulk_array(mv, k, q, count)
         if view is not None:
@@ -569,6 +665,7 @@ def _restore_packed_float_array(mv, k, p, awo):
     dec = decode_packed_float32 if k == "f32" else decode_packed_float64
     c, q = read_leb(mv, p)
     count, mode = c >> 2, c & 3
+    count = wire_count(mv, q, count)
     if mode == 1 and not awo:                   # raw native-LE contiguous → zero-copy view
         view = _bulk_array(mv, k, q, count)
         if view is not None:
@@ -596,6 +693,7 @@ def _restore_packed_f16_array(mv, k, p, awo):
     special-value sub-tag (1 byte). AWO: ``[count][nil bitset][present raw 2-byte]``."""
     reader = _SCALAR[k]
     count, q = read_leb(mv, p)
+    count = wire_count(mv, q, count)
     if awo:
         nil, q = _read_nil_bitset(mv, count, q)
         out = []
@@ -624,6 +722,7 @@ def _restore_packed_complex_array(mv, k, p, awo):
     (``[count][nil bitset][present elems]``)."""
     reader = read_utf8 if k == "utf8" else read_data
     count, q = read_leb(mv, p)
+    count = wire_count(mv, q, count)
     nil = 0
     if awo:
         nil, q = _read_nil_bitset(mv, count, q)
@@ -641,6 +740,7 @@ def _restore_packed_bool_array(mv, p, awo):
     """Non-AWO: ``[count][value bitset]``. AWO: ``[count][nil bitset][compacted value
     bitset]`` — the value bit index counts only present elements."""
     count, q = read_leb(mv, p)
+    count = wire_count(mv, q, count)
     if not awo:
         vb = (count + 7) // 8
         value = int.from_bytes(bytes(mv[q:q + vb]), "little")
@@ -664,6 +764,7 @@ def _restore_packed_enum_array(mv, enum, p, awo):
     value rather than storing it fixed-width."""
     bits = _enum_bits_per_elem(enum)
     count, q = read_leb(mv, p)
+    count = wire_count(mv, q, count)
     if awo:
         nil, q = _read_nil_bitset(mv, count, q)
     if bits is not None:                        # sub-byte bit-packed
@@ -698,6 +799,7 @@ def _restore_packed_node_array(graph, mv, type_name, p, awo, seen):
     """``[count][nil bitset if AWO][ inlined packed child block per non-nil element ]``.
     Each child is a packed ``[LEB blockLen][block]`` regardless of its declared shape."""
     count, q = read_leb(mv, p)
+    count = wire_count(mv, q, count)
     nil = 0
     if awo:
         nil, q = _read_nil_bitset(mv, count, q)
@@ -717,6 +819,7 @@ def _restore_packed_union_array(graph, mv, union, at, awo, seen):
     [present headers][present payloads]``. Each header LEB is ``(type_id<<3)|code``; the
     payload is decoded (and its length skipped) from the payload cursor."""
     count, cB = read_leb(mv, at)
+    count = wire_count(mv, cB, count)
     if awo:
         nil_start = cB
         bs_end = nil_start + (count + 7) // 8
@@ -736,7 +839,7 @@ def _restore_packed_union_array(graph, mv, union, at, awo, seen):
             out.append(None)
             continue
         hdr, hp = read_leb(mv, hp)
-        label, vtype = union.types[hdr >> 3]
+        label, vtype = type_of(union.types, hdr >> 3)
         value, pp = _restore_packed_union_payload(graph, mv, vtype, hdr & 7, pp, seen)
         out.append(new_union(graph, union, label, value))
     return out
@@ -775,6 +878,7 @@ def _restore_value(graph, mv, t, pos, seen):
     raise NotImplementedError(f"field kind not yet supported: {k!r}")
 
 
+@_level
 def _restore_union(graph, mv, union, pos, seen):
     """`[LEB tag][payload]`. The tag is self-describing: ``type_id = raw >> 2`` and the
     low 2 bits are a payload width code (so a reader can skip a union without the
@@ -785,7 +889,7 @@ def _restore_union(graph, mv, union, pos, seen):
     are later matrix steps and raise ``NotImplementedError``.
     """
     raw, after = read_leb(mv, pos)
-    label, vtype = union.types[raw >> 2]
+    label, vtype = type_of(union.types, raw >> 2)
     vk = vtype.kind
     if vk in _SCALAR:                              # value scalar inline
         return new_union(graph, union, label, _SCALAR[vk](mv, after)), after + _SCALAR_WIDTH[vk]
@@ -830,6 +934,7 @@ def _restore_array(graph, mv, t, pos, seen, awo):
     # Non-`raw` float arrays use the same plain layout as integers (wider elements). ──
     if k in _SCALAR_WIDTH and k != "bool":
         count, p = read_leb(mv, pos)
+        count = wire_count(mv, p, count)
         nil, p = _nil_bitset(count, p)
         if not awo:                                          # contiguous native-LE → zero-copy view
             view = _bulk_array(mv, k, p, count)
@@ -845,6 +950,7 @@ def _restore_array(graph, mv, t, pos, seen, awo):
     # ── bool array: [count][nil bitset?][value bitset] (1 bit/elem, set = true) ──
     if k == "bool":
         count, p = read_leb(mv, pos)
+        count = wire_count(mv, p, count)
         nil, p = _nil_bitset(count, p)
         vb = (count + 7) // 8
         value = int.from_bytes(bytes(mv[p:p + vb]), "little")
@@ -856,6 +962,7 @@ def _restore_array(graph, mv, t, pos, seen, awo):
     if k == "ref" and isinstance(graph.lookup.get(inner.inner), Enum):
         enum = graph.lookup[inner.inner]
         count, p = read_leb(mv, pos)
+        count = wire_count(mv, p, count)
         nil, p = _nil_bitset(count, p)
         bits = _enum_bits_per_elem(enum)
         if bits is None:                               # full-byte(s) native-LE
@@ -886,6 +993,7 @@ def _restore_array(graph, mv, t, pos, seen, awo):
         header, p = read_leb(mv, pos)
         count = header >> 2
         size = (1, 2, 4, 8)[header & 3]
+        count = wire_count(mv, p, count, 8 * size)
         table_start = p
         table_end = p + count * size
         out = []
@@ -936,6 +1044,7 @@ def _restore_union_array(graph, mv, union, pos, awo, seen):
     header, p = read_leb(mv, pos)
     count = header >> 2
     es = (1, 2, 4, 8)[header & 3]
+    count = wire_count(mv, p, count, 8 * es)
     bits = _union_tid_bits(union)
     tid_start = p
     tid_len = (count * bits + 7) // 8              # sub-byte packed, elem 0 in low bits
@@ -955,12 +1064,13 @@ def _restore_union_array(graph, mv, union, pos, awo, seen):
             out.append(None)
             continue
         tid = (tids >> (i * bits)) & mask
-        label, vtype = union.types[tid]
+        label, vtype = type_of(union.types, tid)
         sp = slot_start + i * es
         out.append(new_union(graph, union, label, _restore_union_elem(graph, mv, vtype, sp, es, base, seen)))
     return out
 
 
+@_level
 def _restore_union_elem(graph, mv, vtype, sp, es, base, seen):
     """Decode one union-array element's value from its ``es``-byte slot value ``ro``.
 

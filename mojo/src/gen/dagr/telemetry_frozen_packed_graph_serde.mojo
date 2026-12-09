@@ -29,16 +29,18 @@ def _store_telemetry[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: Telem
     var _rawbits: UInt64 = 0
     var _pr0 = Bool(a._arr_telemetry[h._index()].source)
     var _pr1 = Bool(h.ts())
-    var _pr2 = True
-    var _pr3 = True
-    ref _pa3 = a._arr_telemetry[h._index()].values
-    _ = b.store_packed_float64_array(_pa3, True)
-    ref _pa2 = a._arr_telemetry[h._index()].tags
-    var _pcb2 = b.cursor
-    for _k2 in range(len(_pa2) - 1, -1, -1):
-        _ = b.store_utf8(_pa2[_k2], False)
-    _ = b.store_leb(UInt64(len(_pa2)))
-    _ = b.store_leb(UInt64(b.cursor - _pcb2))
+    var _pr2 = h.has_tags()
+    var _pr3 = h.has_values()
+    if _pr3:
+        ref _pa3 = a._arr_telemetry[h._index()].values
+        _ = b.store_packed_float64_array(_pa3, True)
+    if _pr2:
+        ref _pa2 = a._arr_telemetry[h._index()].tags
+        var _pcb2 = b.cursor
+        for _k2 in range(len(_pa2) - 1, -1, -1):
+            _ = b.store_utf8(_pa2[_k2], False)
+        _ = b.store_leb(UInt64(len(_pa2)))
+        _ = b.store_leb(UInt64(b.cursor - _pcb2))
     if _pr1:
         if leb_length(to_zigzag(Int(h.ts().value()))) < 8:
             _ = b.store_leb(to_zigzag(Int(h.ts().value())))

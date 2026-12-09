@@ -107,21 +107,29 @@ def _store_book[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: GraphRegul
     if _r.is_pending or _r.off != -1:
         return _r
     var _c1 = -1
-    var _bi1 = h._index()
-    var _refs1 = b.take_refs()
-    for _k1 in range(len(a._arr_book[_bi1].people) - 1, -1, -1):
-        _refs1.append(_store_person(b, a, Person[o](h._a, a._arr_book[_bi1].people[_k1])))
-    _c1 = b.store_node_ref_array(_refs1)
-    b.return_refs(_refs1^)
+    var _p1 = h.has_people()
+    if _p1:
+        var _bi1 = h._index()
+        var _refs1 = b.take_refs()
+        for _k1 in range(len(a._arr_book[_bi1].people) - 1, -1, -1):
+            _refs1.append(_store_person(b, a, Person[o](h._a, a._arr_book[_bi1].people[_k1])))
+        _c1 = b.store_node_ref_array(_refs1)
+        b.return_refs(_refs1^)
     var _c0 = -1
-    var _bi0 = h._index()
-    var _refs0 = b.take_refs()
-    for _k0 in range(len(a._arr_book[_bi0].orders) - 1, -1, -1):
-        _refs0.append(_store_order(b, a, Order[o](h._a, a._arr_book[_bi0].orders[_k0])))
-    _c0 = b.store_node_ref_array(_refs0)
-    b.return_refs(_refs0^)
-    var _off1 = b.store_forward_pointer(_c1)
-    var _off0 = b.store_forward_pointer(_c0)
+    var _p0 = h.has_orders()
+    if _p0:
+        var _bi0 = h._index()
+        var _refs0 = b.take_refs()
+        for _k0 in range(len(a._arr_book[_bi0].orders) - 1, -1, -1):
+            _refs0.append(_store_order(b, a, Order[o](h._a, a._arr_book[_bi0].orders[_k0])))
+        _c0 = b.store_node_ref_array(_refs0)
+        b.return_refs(_refs0^)
+    var _off1 = -1
+    if _p1:
+        _off1 = b.store_forward_pointer(_c1)
+    var _off0 = -1
+    if _p0:
+        _off0 = b.store_forward_pointer(_c0)
     var _o = b.store_vtable(_off0, _off1)
     b.finish_storing_acyclic(_id, _o)
     return resolved_ref(_o)

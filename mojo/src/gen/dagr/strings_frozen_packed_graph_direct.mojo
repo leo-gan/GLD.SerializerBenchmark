@@ -5,19 +5,20 @@ from dagr_writer import Builder, NodeStoreRef, node_offset, resolved_ref, leb_le
 comptime _VT_MAX = 1
 
 struct DirectStrings(Copyable, Movable):
-    var items: List[String]
-    def __init__(out self, var items: List[String]):
+    var items: Optional[List[String]]
+    def __init__(out self, var items: Optional[List[String]]):
         self.items = items^
 
 def _store_strings_d(mut b: Builder[_VT_MAX], n: DirectStrings) raises -> NodeStoreRef:
     var _before = b.cursor
-    var _pr0 = True
-    ref _pa0 = n.items
-    var _pcb0 = b.cursor
-    for _k0 in range(len(_pa0) - 1, -1, -1):
-        _ = b.store_utf8(_pa0[_k0], False)
-    _ = b.store_leb(UInt64(len(_pa0)))
-    _ = b.store_leb(UInt64(b.cursor - _pcb0))
+    var _pr0 = Bool(n.items)
+    if _pr0:
+        ref _pa0 = n.items.value()
+        var _pcb0 = b.cursor
+        for _k0 in range(len(_pa0) - 1, -1, -1):
+            _ = b.store_utf8(_pa0[_k0], False)
+        _ = b.store_leb(UInt64(len(_pa0)))
+        _ = b.store_leb(UInt64(b.cursor - _pcb0))
     var _pb: UInt64 = 0
     if _pr0:
         _pb |= UInt64(1) << 0

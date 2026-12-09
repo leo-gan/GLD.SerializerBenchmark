@@ -3,6 +3,7 @@ import Foundation
 public enum StringsRegularGraph {
     public struct StringsValues {
         public var items: [String] = []
+        public var _hasItems: Bool = true
     }
 
     public protocol StringsArena: AnyObject {
@@ -24,8 +25,12 @@ public enum StringsRegularGraph {
 
         public var items: [String] {
             get { __graph.arenaOfStrings[__index].items }
-            nonmutating set { __graph.arenaOfStrings[__index].items = newValue }
+            nonmutating set { __graph.arenaOfStrings[__index]._hasItems = true; __graph.arenaOfStrings[__index].items = newValue }
         }
+        /// Whether `items` is present. An absent array reads as `[]`, like an empty one.
+        public var hasItems: Bool { __graph.arenaOfStrings[__index]._hasItems || !__graph.arenaOfStrings[__index].items.isEmpty }
+        /// Makes `items` absent (assigning an array, an empty one included, makes it present).
+        public func clearItems() { __graph.arenaOfStrings[__index].items = []; __graph.arenaOfStrings[__index]._hasItems = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -39,6 +44,18 @@ public enum StringsRegularGraph {
         public static var stringsTypeId: Int { 0 }
         public var arenaOfStrings: [StringsValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Strings<Arena<Brand>>? {
@@ -68,7 +85,9 @@ extension StringsRegularGraph.Arena {
     func _adopt<S: StringsRegularGraph.StringsGraph>(_ src: StringsRegularGraph.Strings<S>, _ _seen: inout Set<UInt64>) throws -> StringsRegularGraph.Strings<StringsRegularGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(0) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(0) << 48) | UInt64(src._index)) }
-        return newStrings(items: src.items)
+        let _n = newStrings(items: src.items)
+        if !src.hasItems { _n.clearItems() }
+        return _n
     }
 }
 
@@ -154,8 +173,8 @@ extension StringsRegularGraph.Strings: ArenaGraphStorable {
         if let offset = try builder.beginStoring(nodeId: cycleIdentifier) {
             return offset
         }
-        let _itemsValueOffset = try self.items.store(with: builder)
-        let _itemsOffset: BufferOffset? = try _itemsValueOffset.storeForwardPointer(with: builder)
+        let _itemsValueOffset: BufferOffset? = try !self.hasItems ? nil : self.items.store(with: builder)
+        let _itemsOffset: BufferOffset? = try _itemsValueOffset?.storeForwardPointer(with: builder)
         let offset = try builder.store(vTable: [_itemsOffset])
         try builder.finishStoring(nodeId: cycleIdentifier, offset: offset)
         return offset
@@ -163,7 +182,9 @@ extension StringsRegularGraph.Strings: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        _ = try self.items.storePacked(with: builder).store(index: 0, with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder).store(index: 0, with: builder)
+        }
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
         return builder.finishPackedStoring(nodeId: cycleIdentifier)
     }
@@ -214,6 +235,7 @@ extension StringsRegularGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreStrings(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
@@ -222,22 +244,30 @@ extension StringsRegularGraph.Arena {
         let idx = arenaOfStrings.count
         cache[start] = idx
         arenaOfStrings.append(StringsRegularGraph.StringsValues())
+        _dagrPending.append { [unowned self] cache in try self._fillStrings(from: data, at: start, idx: idx, cache: &cache) }
+        return StringsRegularGraph.Strings(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillStrings(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = StringsRegularGraph.StringsValues()
+        values._hasItems = false
         let vtable = try restoreRTypeVTable(from: data, start: start)
         if 0 < vtable.count, let _off0 = vtable[0] {
             let (_fwd0, _fwdb0) = try readV62(from: data, at: start + Int(_off0))
-            values.items = try _restorePrimArray(type: String.self, from: data, at: start + Int(_off0) + _fwdb0 + Int(_fwd0))
+            values._hasItems = true; values.items = try _restorePrimArray(type: String.self, from: data, at: start + Int(_off0) + _fwdb0 + Int(_fwd0))
         }
         arenaOfStrings[idx] = values
-        return StringsRegularGraph.Strings(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreStringsPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> StringsRegularGraph.Strings<StringsRegularGraph.Arena<Brand>> {
         if let idx = cache[start] { return StringsRegularGraph.Strings(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfStrings.count
         cache[start] = idx
         arenaOfStrings.append(StringsRegularGraph.StringsValues())
         var values = StringsRegularGraph.StringsValues()
+        values._hasItems = false
         let (_bl, _blB) = try restoreLEB(from: data, at: start)
         var _cursor = start + _blB
         let _end = _cursor + Int(_bl)
@@ -252,10 +282,10 @@ extension StringsRegularGraph.Arena {
                 var _pos_items = _s_items + _cntB_items
                 for _ in 0..<Int(_cnt_items) {
                     let (_sv, _sb) = try restoreLEB(from: data, at: _pos_items); _pos_items += _sb
-                    _arr_items.append(_dagrUTF8(data[_pos_items..<(_pos_items + Int(_sv))]))
+                    _arr_items.append(try _dagrStrictUTF8(data[_pos_items..<(_pos_items + Int(_sv))]))
                     _pos_items += Int(_sv)
                 }
-                values.items = _arr_items
+                values._hasItems = true; values.items = _arr_items
                 _cursor = _s_items + Int(_abl_items)
             }
         }

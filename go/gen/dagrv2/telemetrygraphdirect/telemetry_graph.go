@@ -25,7 +25,10 @@ func NewTelemetryAccessor(buf []byte, pos int) TelemetryAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -70,6 +73,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewTelemetryAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewTelemetryAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewTelemetryAccessorFromScan(buf []byte, pos int, p [4]int, raw uint64) TelemetryAccessor {
+	return TelemetryAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -329,11 +340,12 @@ type Telemetry struct {
 	Values dagr.Opt[[]float64]
 }
 
-func restoreTelemetry(acc TelemetryAccessor) Telemetry {
+func restoreTelemetry(acc TelemetryAccessor, d int) Telemetry {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec Telemetry
 	{
 		if v, ok := acc.Source(); ok {
-			rec.Source = dagr.Some(v)
+			rec.Source = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -343,17 +355,19 @@ func restoreTelemetry(acc TelemetryAccessor) Telemetry {
 	}
 	{
 		if cnt, ok := acc.TagsLen(); ok {
+			dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
 			s := make([]string, cnt)
 			it := acc.TagsIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = e
+				s[i] = dagr.Text(e)
 			}
 			rec.Tags = dagr.Some(s)
 		}
 	}
 	{
 		if cnt, ok := acc.ValuesLen(); ok {
+			dagr.CheckCount(cnt, 8*len(acc.BufferBytes()))
 			s := acc.ValuesAppendTo(make([]float64, 0, cnt))
 			rec.Values = dagr.Some(s)
 		}
@@ -361,10 +375,140 @@ func restoreTelemetry(acc TelemetryAccessor) Telemetry {
 	return rec
 }
 
+func decTelemetry(buf []byte, pos int, rec *Telemetry, d int) {
+	d = dagr.Deeper(d) // one level (spec/48)
+	acc := TelemetryAccessor{buf: buf, pos: pos}
+	for i := range acc.p {
+		acc.p[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor := es
+	last := -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last {
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			acc.p[0] = pl
+			if raw {
+				acc.raw |= 1 << 0
+			}
+			{
+				if v, ok := acc.Source(); ok {
+					rec.Source = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		case 1:
+			acc.p[1] = pl
+			if raw {
+				acc.raw |= 1 << 1
+			}
+			{
+				if v, ok := acc.Ts(); ok {
+					rec.Ts = dagr.Some(v)
+				}
+			}
+			if raw {
+				cursor = pl + 8
+			} else {
+				cursor = dagr.LebEnd(buf, pl)
+			}
+		case 2:
+			acc.p[2] = pl
+			if raw {
+				acc.raw |= 1 << 2
+			}
+			{
+				if cnt, ok := acc.TagsLen(); ok {
+					dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
+					s := make([]string, cnt)
+					it := acc.TagsIter()
+					for i := 0; i < cnt; i++ {
+						e, _ := it.Next()
+						s[i] = dagr.Text(e)
+					}
+					rec.Tags = dagr.Some(s)
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		case 3:
+			acc.p[3] = pl
+			if raw {
+				acc.raw |= 1 << 3
+			}
+			{
+				if cnt, ok := acc.ValuesLen(); ok {
+					dagr.CheckCount(cnt, 8*len(acc.BufferBytes()))
+					s := acc.ValuesAppendTo(make([]float64, 0, cnt))
+					rec.Values = dagr.Some(s)
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		default:
+			break scan
+		}
+	}
+	if acc.p[0] < 0 {
+		{
+			if v, ok := acc.Source(); ok {
+				rec.Source = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+	if acc.p[1] < 0 {
+		{
+			if v, ok := acc.Ts(); ok {
+				rec.Ts = dagr.Some(v)
+			}
+		}
+	}
+	if acc.p[2] < 0 {
+		{
+			if cnt, ok := acc.TagsLen(); ok {
+				dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
+				s := make([]string, cnt)
+				it := acc.TagsIter()
+				for i := 0; i < cnt; i++ {
+					e, _ := it.Next()
+					s[i] = dagr.Text(e)
+				}
+				rec.Tags = dagr.Some(s)
+			}
+		}
+	}
+	if acc.p[3] < 0 {
+		{
+			if cnt, ok := acc.ValuesLen(); ok {
+				dagr.CheckCount(cnt, 8*len(acc.BufferBytes()))
+				s := acc.ValuesAppendTo(make([]float64, 0, cnt))
+				rec.Values = dagr.Some(s)
+			}
+		}
+	}
+}
+
 // RestoreTelemetry decodes one Telemetry (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
 func RestoreTelemetry(acc TelemetryAccessor) Telemetry {
-	return restoreTelemetry(acc)
+	return restoreTelemetry(acc, 0)
+}
+
+// RestoreTelemetryDepth is RestoreTelemetry for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreTelemetryDepth(acc TelemetryAccessor, d int) Telemetry {
+	return restoreTelemetry(acc, d)
 }
 
 func storeTelemetry(n Telemetry, b *dagr.Builder) dagr.NodeStoreRef {
@@ -466,8 +610,9 @@ func RestoreTelemetryGraphValues(buf []byte) (v Telemetry, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = Telemetry{}, dagr.ErrMalformed
+			v, err = Telemetry{}, dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	return restoreTelemetry(NewTelemetryAccessor(buf, pos)), nil
+	decTelemetry(buf, pos, &v, 0)
+	return v, nil
 }

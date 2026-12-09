@@ -16,10 +16,11 @@
 // builder's reallocation (the record grows at its front), and a pointer is the difference
 // of two of them.
 //
-// Model tier: std::vector (the caches). No exceptions, no RTTI.
+// Model tier: std::vector (the caches), std::string (restored text). No exceptions, no RTTI.
 #pragma once
 
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "fixed_writer.hpp"
@@ -698,7 +699,7 @@ class RestoreSeen {
  public:
   static constexpr std::uint64_t none = ~std::uint64_t{0};
 
-  explicit RestoreSeen(std::size_t max_depth) noexcept : depth_left_(max_depth) {}
+  explicit RestoreSeen(std::size_t max_depth) noexcept : depth_left_(max_depth), max_depth_(max_depth) {}
 
   /// The handle the node of `type` at (`buf`, `pos`) was restored as, or `none`.
   std::uint64_t find(std::uint64_t type, Bytes buf, std::size_t pos) const noexcept {
@@ -718,6 +719,47 @@ class RestoreSeen {
   void fail(Status s) noexcept {
     if (status_ == Status::ok) status_ = s;
   }
+
+  /// A utf8 value, checked and copied (spec/49 U1): invalid text records `invalid_utf8`.
+  std::string text(std::string_view s) {
+    if (!valid_utf8(s)) {
+      fail(Status::invalid_utf8);
+      return std::string();
+    }
+    return std::string(s);
+  }
+
+  /// A regular or frozen node reached by reference (spec/49 R1): allocated and registered,
+  /// its fields filled later by the restore's drain, not by a nested call.
+  struct Pending {
+    std::uint64_t type;
+    Bytes buf;
+    std::size_t pos;
+    std::uint64_t handle;
+  };
+  void later(std::uint64_t type, Bytes buf, std::size_t pos, std::uint64_t handle) {
+    pending_.push_back(Pending{type, buf, pos, handle});
+  }
+  bool next(Pending& p) {
+    if (pending_.empty() || status_ != Status::ok) return false;
+    p = pending_.back();
+    pending_.pop_back();
+    return true;
+  }
+
+  /// A subtree reached by reference starts again at level 1 (spec/49 R2): the depth is the
+  /// whole limit while it lives, the caller's again after.
+  class Restart {
+   public:
+    explicit Restart(RestoreSeen& s) noexcept : s_(s), saved_(s.depth_left_) { s_.depth_left_ = s_.max_depth_; }
+    ~Restart() { s_.depth_left_ = saved_; }
+    Restart(const Restart&) = delete;
+    Restart& operator=(const Restart&) = delete;
+
+   private:
+    RestoreSeen& s_;
+    std::size_t saved_;
+  };
 
   /// One level of the walk: false — and `depth_exceeded` recorded — at the depth limit.
   class Level {
@@ -752,7 +794,9 @@ class RestoreSeen {
 
   IndexTable index_;
   std::vector<Entry> entries_;
+  std::vector<Pending> pending_;
   std::size_t depth_left_;
+  std::size_t max_depth_;
   Status status_ = Status::ok;
 };
 

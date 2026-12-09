@@ -22,6 +22,7 @@ pub struct EventValues {
     pub occurred_at: Option<i64>,
     pub producer: Option<String>,
     pub attrs: Vec<NodeRef>,
+    pub(crate) _has_attrs: bool,
 }
 
 pub trait EventAttrArena {
@@ -54,6 +55,7 @@ pub trait EventGraphGraph: EventAttrArena + EventArena {
     }
     fn new_event(&self, event_id: Option<&str>, event_type: Option<&str>, occurred_at: Option<i64>, producer: Option<&str>, attrs: &[EventAttr<'_, Self>]) -> Event<'_, Self> where Self: Sized {
         let _values = EventValues {
+                _has_attrs: true,
                 event_id: event_id.map(str::to_owned),
                 event_type: event_type.map(str::to_owned),
                 occurred_at: occurred_at,
@@ -69,7 +71,9 @@ pub trait EventGraphGraph: EventAttrArena + EventArena {
         Event { index: index, graph: self }
     }
     fn new_event_defaulted(&self) -> Event<'_, Self> where Self: Sized {
-        self.new_event(None, None, None, None, &[])
+        let _n = self.new_event(None, None, None, None, &[]);
+        _n.clear_attrs();
+        _n
     }
 }
 impl<T: EventAttrArena + EventArena> EventGraphGraph for T {}
@@ -196,16 +200,33 @@ impl<'arena, G: EventGraphGraph> Event<'arena, G> {
         nrs.into_iter().map(|nr| EventAttr { index: nr.index, graph: self.graph }).collect()
     }
     pub fn set_attrs(&self, vs: &[EventAttr<'_, G>]) {
+        self.graph.arena_of_event().borrow_mut()[self.index as usize]._has_attrs = true;
         let nrs = vs.iter()
             .filter(|h| std::ptr::eq(h.graph as *const G, self.graph as *const G))
             .map(|h| NodeRef { index: h.index }).collect();
         self.graph.arena_of_event().borrow_mut()[self.index as usize].attrs = nrs;
     }
     pub fn push_attrs(&self, v: EventAttr<'_, G>) {
+        self.graph.arena_of_event().borrow_mut()[self.index as usize]._has_attrs = true;
         if std::ptr::eq(v.graph as *const G, self.graph as *const G) {
             let nr = NodeRef { index: v.index };
             self.graph.arena_of_event().borrow_mut()[self.index as usize].attrs.push(nr);
         }
+    }
+    /// Whether the optional array is PRESENT (it may still be empty).
+    pub fn has_attrs(&self) -> bool {
+        let _r = self.graph.arena_of_event().borrow();
+        _r[self.index as usize]._has_attrs || !_r[self.index as usize].attrs.is_empty()
+    }
+    /// Make the optional array present, as it is (an empty one: present and empty).
+    pub fn mark_attrs_present(&self) {
+        self.graph.arena_of_event().borrow_mut()[self.index as usize]._has_attrs = true;
+    }
+    /// Make the optional array absent.
+    pub fn clear_attrs(&self) {
+        let mut _r = self.graph.arena_of_event().borrow_mut();
+        _r[self.index as usize].attrs.clear();
+        _r[self.index as usize]._has_attrs = false;
     }
 
     fn _id(&self) -> (u64, usize, usize) {
@@ -384,7 +405,7 @@ impl<'arena, G: EventGraphGraph> Event<'arena, G> {
             let _refs_attrs = &_row_attrs[self.index as usize].attrs;
             let _cb_attrs = self.graph.arena_of_event_attr().borrow();
             let _valid_attrs = _refs_attrs.iter().filter(|_nr| _cb_attrs.get(_nr.index as usize).is_some()).count();
-            if _valid_attrs > 0 {
+            if _valid_attrs > 0 || self.has_attrs() {
                 let _bef = b.cursor();
                 for _nr in _refs_attrs.iter().rev() {
                     if _cb_attrs.get(_nr.index as usize).is_some() {
@@ -412,8 +433,10 @@ impl<'arena, G: EventGraphGraph> Event<'arena, G> {
 
 fn _restore_event_attr<'arena, G: EventGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<EventAttr<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<EventAttr<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::EVENTATTR_TYPE_ID, at);
     if let Some(&idx) = cache.get(&_cache_key) {
@@ -440,12 +463,17 @@ fn _restore_event_attr<'arena, G: EventGraphGraph>(
     let _node = arena.new_event_attr(_key_val.as_deref(), _value_val.as_deref());
     cache.insert(_cache_key, _node.index);
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
 }
 
 fn _restore_event<'arena, G: EventGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Event<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Event<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::EVENT_TYPE_ID, at);
     if let Some(&idx) = cache.get(&_cache_key) {
@@ -455,6 +483,7 @@ fn _restore_event<'arena, G: EventGraphGraph>(
     }
     let (_total_size, _ts_len) = crate::dagr_runtime::read_leb(data, at)?;
     let _payload_end = at + _ts_len + _total_size as usize;
+    let mut _attrs_has = false;
     let mut _event_id_val = None;
     let mut _event_type_val = None;
     let mut _occurred_at_val = None;
@@ -472,6 +501,7 @@ fn _restore_event<'arena, G: EventGraphGraph>(
             2 => { if _is_raw { _occurred_at_val = Some(crate::dagr_runtime::read_i64(data, _pos)? as i64); _pos += 8; } else { let (_v, _vl) = crate::dagr_runtime::read_leb(data, _pos)?; _occurred_at_val = Some(crate::dagr_runtime::from_zigzag(_v) as i64); _pos += _vl; } }
             3 => { _producer_val = Some(crate::dagr_runtime::read_string(data, _pos)?); let (_lv, _ll) = crate::dagr_runtime::read_leb(data, _pos)?; _pos += _lv as usize + _ll; }
             4 => {
+                _attrs_has = true;
                 let (_sz, _sl) = crate::dagr_runtime::read_leb(data, _pos)?;
                 let _arr_end = _pos + _sl + _sz as usize;
                 let _dp = _pos + _sl;
@@ -488,8 +518,25 @@ fn _restore_event<'arena, G: EventGraphGraph>(
         }
     }
     let _node = arena.new_event(_event_id_val.as_deref(), _event_type_val.as_deref(), _occurred_at_val, _producer_val.as_deref(), &_attrs_val);
+    if !_attrs_has { _node.clear_attrs(); }
     cache.insert(_cache_key, _node.index);
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
+}
+
+#[allow(dead_code)]
+fn _drain_pending<'arena, G: EventGraphGraph>(
+    data: &'arena [u8], arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<(), DagrError> {
+    let _ = (data, arena);
+    while let Some((_tid, _at, _idx)) = cache.pending.pop() {
+        let _saved = cache.depth();
+        cache.set_depth(0);
+        cache.set_depth(_saved);
+    }
+    Ok(())
 }
 
 // ── Arena serde ─────────────────────────────────────────────────────────────
@@ -543,9 +590,31 @@ impl<const ID: u64> EventGraphArena<ID> {
         if (framing & 1) != 0 || ((framing >> 1) & 1) != 0 { return Err(DagrError::InvalidData); }
         let root_at = rl + (framing >> 2) as usize;
         let arena = Self::new();
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::dagr_runtime::RestoreCache::new();
         let root = _restore_event(data, root_at, &arena, &mut cache)?;
+        _drain_pending(data, &arena, &mut cache)?;
         arena.set_root(Some(root));
         Ok(arena)
     }
+}
+#[allow(dead_code)]
+fn _restore_ref_event_attr<'arena, G: EventGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<EventAttr<'arena, G>, DagrError> {
+    let _d = cache.depth();
+    cache.set_depth(0);
+    let _r = _restore_event_attr(data, at, arena, cache);
+    cache.set_depth(_d);
+    _r
+}
+
+#[allow(dead_code)]
+fn _restore_ref_event<'arena, G: EventGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Event<'arena, G>, DagrError> {
+    let _d = cache.depth();
+    cache.set_depth(0);
+    let _r = _restore_event(data, at, arena, cache);
+    cache.set_depth(_d);
+    _r
 }

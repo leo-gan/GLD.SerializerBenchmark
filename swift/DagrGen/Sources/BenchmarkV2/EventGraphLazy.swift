@@ -9,7 +9,7 @@ extension EventGraph {
         public init(_ data: Foundation.Data, at pos: Int) {
             _data = data
             if pos >= 0, let (c, cB) = try? restoreLEB(from: data, at: pos) {
-                count = Int(c); _start = pos + cB
+                count = _dagrPos(c); _start = pos + cB
             } else { count = 0; _start = -1 }
         }
         public struct Iterator: IteratorProtocol {
@@ -21,7 +21,7 @@ extension EventGraph {
                 guard _i < _acc.count, _p >= 0 else { return nil }
                 guard let (nb, nbB) = try? restoreLEB(from: _acc._data, at: _p) else { return nil }
                 let elem = try? EventAttrAccessor(data: _acc._data, at: _p)
-                _i += 1; _p += nbB + Int(nb)
+                _i += 1; _p += nbB + _dagrPos(nb)
                 return elem
             }
         }
@@ -32,7 +32,7 @@ extension EventGraph {
             for _ in 0..<count {
                 let (nb, nbB) = try restoreLEB(from: _data, at: p)
                 try body(try EventAttrAccessor(data: _data, at: p))
-                p += nbB + Int(nb)
+                p += nbB + _dagrPos(nb)
             }
         }
         public func throwingMap<T>(_ transform: (EventAttrAccessor) throws -> T) throws -> [T] {
@@ -58,38 +58,38 @@ extension EventGraph {
             _nodeStart = start
             let (_bl, _blB) = try restoreLEB(from: data, at: start)
             var _cursor = start + _blB
-            let _end = _cursor + Int(_bl)
+            let _end = _cursor + _dagrPos(_bl)
 
             if _cursor < _end {
                 let (_tag0, _tag0B) = try restoreLEB(from: data, at: _cursor)
-                if Int(_tag0) >> 1 == 0 {
+                if _dagrPos(_tag0) >> 1 == 0 {
                     _cursor += _tag0B
                     let (_sv0, _sb0) = try restoreLEB(from: data, at: _cursor)
                     _cursor += _sb0
-                    _r0 = _cursor ..< (_cursor + Int(_sv0))
-                    _cursor += Int(_sv0)
+                    _r0 = _cursor ..< (_cursor + _dagrPos(_sv0))
+                    _cursor += _dagrPos(_sv0)
                 }
             }
             if _cursor < _end {
                 let (_tag1, _tag1B) = try restoreLEB(from: data, at: _cursor)
-                if Int(_tag1) >> 1 == 1 {
+                if _dagrPos(_tag1) >> 1 == 1 {
                     _cursor += _tag1B
                     let (_sv1, _sb1) = try restoreLEB(from: data, at: _cursor)
                     _cursor += _sb1
-                    _r1 = _cursor ..< (_cursor + Int(_sv1))
-                    _cursor += Int(_sv1)
+                    _r1 = _cursor ..< (_cursor + _dagrPos(_sv1))
+                    _cursor += _dagrPos(_sv1)
                 }
             }
         }
 
         public var key: String? {
             guard let r = _r0 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
         public var value: String? {
             guard let r = _r1 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
     }
@@ -108,35 +108,35 @@ extension EventGraph {
             _nodeStart = start
             let (_bl, _blB) = try restoreLEB(from: data, at: start)
             var _cursor = start + _blB
-            let _end = _cursor + Int(_bl)
+            let _end = _cursor + _dagrPos(_bl)
 
             if _cursor < _end {
                 let (_tag0, _tag0B) = try restoreLEB(from: data, at: _cursor)
-                if Int(_tag0) >> 1 == 0 {
+                if _dagrPos(_tag0) >> 1 == 0 {
                     _cursor += _tag0B
                     let (_sv0, _sb0) = try restoreLEB(from: data, at: _cursor)
                     _cursor += _sb0
-                    _r0 = _cursor ..< (_cursor + Int(_sv0))
-                    _cursor += Int(_sv0)
+                    _r0 = _cursor ..< (_cursor + _dagrPos(_sv0))
+                    _cursor += _dagrPos(_sv0)
                 }
             }
             if _cursor < _end {
                 let (_tag1, _tag1B) = try restoreLEB(from: data, at: _cursor)
-                if Int(_tag1) >> 1 == 1 {
+                if _dagrPos(_tag1) >> 1 == 1 {
                     _cursor += _tag1B
                     let (_sv1, _sb1) = try restoreLEB(from: data, at: _cursor)
                     _cursor += _sb1
-                    _r1 = _cursor ..< (_cursor + Int(_sv1))
-                    _cursor += Int(_sv1)
+                    _r1 = _cursor ..< (_cursor + _dagrPos(_sv1))
+                    _cursor += _dagrPos(_sv1)
                 }
             }
             if _cursor < _end {
                 let (_tag2, _tag2B) = try restoreLEB(from: data, at: _cursor)
-                if Int(_tag2) >> 1 == 2 {
+                if _dagrPos(_tag2) >> 1 == 2 {
                     _cursor += _tag2B
                     if _tag2 & 1 == 0 {
                         let (_v, _vB) = try restoreLEB(from: data, at: _cursor)
-                        _v2 = Int64(_v.fromZigZag); _cursor += _vB
+                        _v2 = Int64(truncatingIfNeeded: _v.fromZigZag); _cursor += _vB
                     } else {
                         _v2 = try Int64.restore(from: data, at: _cursor); _cursor += 8
                     }
@@ -144,40 +144,40 @@ extension EventGraph {
             }
             if _cursor < _end {
                 let (_tag3, _tag3B) = try restoreLEB(from: data, at: _cursor)
-                if Int(_tag3) >> 1 == 3 {
+                if _dagrPos(_tag3) >> 1 == 3 {
                     _cursor += _tag3B
                     let (_sv3, _sb3) = try restoreLEB(from: data, at: _cursor)
                     _cursor += _sb3
-                    _r3 = _cursor ..< (_cursor + Int(_sv3))
-                    _cursor += Int(_sv3)
+                    _r3 = _cursor ..< (_cursor + _dagrPos(_sv3))
+                    _cursor += _dagrPos(_sv3)
                 }
             }
             if _cursor < _end {
                 let (_tag4, _tag4B) = try restoreLEB(from: data, at: _cursor)
-                if Int(_tag4) >> 1 == 4 {
+                if _dagrPos(_tag4) >> 1 == 4 {
                     _cursor += _tag4B
                     let (_abl4, _ablB4) = try restoreLEB(from: data, at: _cursor)
-                    _r4 = (_cursor + _ablB4) ..< (_cursor + _ablB4 + Int(_abl4))
-                    _cursor += _ablB4 + Int(_abl4)
+                    _r4 = (_cursor + _ablB4) ..< (_cursor + _ablB4 + _dagrPos(_abl4))
+                    _cursor += _ablB4 + _dagrPos(_abl4)
                 }
             }
         }
 
         public var event_id: String? {
             guard let r = _r0 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
         public var event_type: String? {
             guard let r = _r1 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
         public var occurred_at: Int64? { return _v2 }
 
         public var producer: String? {
             guard let r = _r3 else { return nil }
-            return _dagrUTF8(_data[r])
+            return _dagrUTF8(_dagrSlice(_data, r))
         }
 
         public var attrs: PackedEventAttrNodeArrayAccessor {
@@ -193,7 +193,7 @@ extension EventGraph {
     public static func lazyRoot(from data: Foundation.Data, at start: Int) throws -> EventAccessor {
         let (framing, hdrBytes) = try restoreLEB(from: data, at: start)
         guard (framing & 1) == 0 else { throw ArenaRestoreError.missingHeader }
-        return try EventAccessor(data: data, at: start + hdrBytes + Int(framing >> 2))
+        return try EventAccessor(data: data, at: start + hdrBytes + _dagrPos(framing >> 2))
     }
 
 
