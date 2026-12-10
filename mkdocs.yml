@@ -265,6 +265,7 @@ nav:
           - "Rust: Speedy vs Postcard": analysis/call-sites/rust-speedy-vs-postcard.md
           - "Swift: FlatBuffers vs protobuf": analysis/call-sites/swift-flatbuffers-vs-protobuf.md
           - "Zig: std.json vs serde.json": analysis/call-sites/zig-std-json-vs-serde-json.md
+      - "Kiln in assembly": analysis/kiln-asm.md
       - Extending the Suite:
           - Adding a serializer: analysis/ADDING_A_SERIALIZER.md
           - Adding a language: analysis/ADDING_A_LANGUAGE.md

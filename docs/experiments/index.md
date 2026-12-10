@@ -65,6 +65,18 @@ The Fortran leaderboard times pure Fortran libraries. This experiment times the 
 
 [Dashboard](../dashboard/index.html#experiments/04-fortran-ffi-tax)
 
+## One codec, many languages
+
+The four experiments above change the records, or the way a call is made. This study holds the records still. One x86-64 Assembly implementation of Kiln is called from thirteen languages and set beside the fastest serializer in each language.
+
+**Example:** One short record, a hundred of those records, a borrowed 4 MiB matrix, and one column taken from a large table.
+
+**Trade-off:** The Assembly codec can be tiny, and the language still pays to enter it. On a short record that door often costs more than the codec. On a borrowed matrix, or on a single column, the layout starts to matter. PHP has no row, because that build of PHP cannot load the library.
+
+This is a written comparison. The Dashboard experiment list stays the four items above.
+
+[Kiln in assembly](../analysis/kiln-asm.md)
+
 ---
 
 ## The records we use
