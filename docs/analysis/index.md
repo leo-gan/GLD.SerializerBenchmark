@@ -26,6 +26,7 @@ Each language directory contains a standalone **benchmark runner** that generate
 | **Data Sets** | [Data sets overview](test_data_configuration.md) · [Suite](suite.md) · [Columnar](columnar.md) · [Graph](graph.md) · [Array](array.md) · [Tensor](tensor.md) | Shared generator contract (`make_one`), batching ($W \times C$), wall-clock budget, and schemas for all 17 data types across 5 sets. |
 | **Statistical Protocol** | [Methodology](ANALYSIS_METHODOLOGY.md) · [Metrics catalog](METRICS.md) · [Claims & replication](CLAIMS_AND_REPLICATION.md) | Warmup exclusion, Tukey IQR / Winsorization, percentile bootstrap CIs, Cliff's $\delta$, Hedges' $g$, Holm-adjusted Mann–Whitney $U$, regression gates, and L1/L2/L3 evidence tiers. |
 | **Call-Site Notes** | [Call-site catalog](call-sites/index.md) (17 per-language notes) | Source-level walkthroughs of paired timed adapters on `document` ($n = 1$, `bytes`), complementing the five canonical labs in [Serialization 401](../theory/401/index.md). |
+| **Case study** | [Kiln in assembly](kiln-asm.md) | One shared x86-64 Assembly codec across thirteen languages, set beside the fastest serializer in each language. |
 | **Extending the Suite** | [Adding a serializer](ADDING_A_SERIALIZER.md) · [Adding a language](ADDING_A_LANGUAGE.md) | Contributor checklists for registering a new codec or onboarding a new language runner. |
 
 ## Fair Comparison Rule
