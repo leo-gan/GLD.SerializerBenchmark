@@ -8,10 +8,11 @@ namespace GLD.SerializerBenchmark.Serializers
     /// <summary>
     /// <b>Honesty — not native domain Migrant graphs.</b>
     /// <para>
-    /// Timed work serializes a <see cref="MigEnvelope"/> whose payload is a
-    /// <b>Newtonsoft.Json</b> string of the suite domain object. Migrant only
-    /// round-trips that envelope (plain POCOs). Fidelity is restored in
-    /// <see cref="ToDomain"/> (untimed) from the JSON field.
+    /// Migrant's own <c>Serialize(object, stream)</c> emits bad IL on suite
+    /// graphs. The timed path therefore builds a Newtonsoft.Json string of the
+    /// N instances, then Migrant-encodes that one envelope, and parses the JSON
+    /// back on decode. Both steps are inside the timer so n=100 is N records,
+    /// not one prebuilt string.
     /// </para>
     /// <para>
     /// <b>String mode</b> wraps Migrant bytes as <b>Base64</b> (not a domain text format).
@@ -39,45 +40,53 @@ namespace GLD.SerializerBenchmark.Serializers
 
         public override void PrepareData(object data)
         {
-            // Untimed: JSON envelope once per cell.
-            _native = Make(data);
+            // Type name only. The JSON of N instances is timed.
+            _native = new MigEnvelope
+            {
+                TypeName = (data?.GetType() ?? _primaryType)?.AssemblyQualifiedName
+            };
         }
 
-        public override object ToDomain(object decoded)
-        {
-            // Untimed: JSON → suite domain.
-            if (decoded is MigEnvelope env)
-                return JsonConvert.DeserializeObject(env.Json, Type.GetType(env.TypeName));
-            return decoded;
-        }
+        public override object ToDomain(object decoded) => decoded;
 
         public override byte[] SerializeBytes(object serializable)
         {
             using var ms = new MemoryStream();
-            _serializer.Serialize(_native ?? Make(serializable), ms);
+            Write(serializable, ms);
             return ms.ToArray();
         }
 
         public override object DeserializeBytes(byte[] serialized)
         {
             using var ms = new MemoryStream(serialized);
-            return _serializer.Deserialize<MigEnvelope>(ms);
+            return Read(ms);
         }
 
         public override void Serialize(object serializable, Stream outputStream)
-            => _serializer.Serialize(_native ?? Make(serializable), outputStream);
+            => Write(serializable, outputStream);
 
         public override object Deserialize(Stream inputStream)
         {
             inputStream.Seek(0, SeekOrigin.Begin);
-            return _serializer.Deserialize<MigEnvelope>(inputStream);
+            return Read(inputStream);
         }
 
-        static MigEnvelope Make(object data) => new MigEnvelope
+        private void Write(object serializable, Stream output)
         {
-            TypeName = data.GetType().AssemblyQualifiedName,
-            Json = JsonConvert.SerializeObject(data)
-        };
+            var env = new MigEnvelope
+            {
+                TypeName = _native?.TypeName ?? serializable.GetType().AssemblyQualifiedName,
+                Json = JsonConvert.SerializeObject(serializable)
+            };
+            _serializer.Serialize(env, output);
+        }
+
+        private object Read(Stream input)
+        {
+            var env = _serializer.Deserialize<MigEnvelope>(input);
+            var type = Type.GetType(env.TypeName) ?? _primaryType;
+            return JsonConvert.DeserializeObject(env.Json, type);
+        }
 
         /// <summary>Wire type for Migrant only — holds type name + JSON payload.</summary>
         public class MigEnvelope
