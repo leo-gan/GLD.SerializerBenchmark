@@ -239,7 +239,7 @@ if want_lang csharp && command -v dotnet >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT
         "System.Text.Json" "Json.Net" "Json.Net (Helper)" "SpanJson" "Utf8Json" "NetJSON"
         "ShapeShift.Json" "ShapeShift.Cbor" "ShapeShift.MsgPack" "ShapeShift.Toml" "ShapeShift.Yaml"
         "fastJson" "ServiceStack Json" "FsPicklerJson" "MS DataContract Json" "MS Bond Json"
-        "YamlDotNet" "Toon.Format" "ToonNet" "Corvus.Toon" "SharpYaml" "MessagePack-CSharp" "Amazon.IonDotnet" "Nerdbank.MessagePack" "Google.Protobuf" "ProtoBuf"
+        "YamlDotNet" "Toon.Format" "ToonNet" "Corvus.Toon" "SharpYaml" "MessagePack-CSharp" "Amazon.IonDotnet" "Nerdbank.MessagePack" "MongoDB.Bson" "Dahomey.Cbor" "Google.Protobuf" "ProtoBuf"
         "LightProto" "Apache.Avro" "MS Bond Compact" "MS Bond Fast" "FlatSharp"
         "arrow-ipc" "parquet" "parquet-uncompressed" "PureHDF" "gld-kiln-asm"
     )
