@@ -32,21 +32,22 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/fxamacker/cbor/v2"
 	gamf "github.com/gnolizuh/gamf"
-	amf0 "github.com/yutopp/go-amf0"
 	goccyjson "github.com/goccy/go-json"
 	goccyyaml "github.com/goccy/go-yaml"
-	toongo "github.com/toon-format/toon-go"
 	hambaavro "github.com/hamba/avro/v2"
 	jsoniter "github.com/json-iterator/go"
 	goavro "github.com/linkedin/goavro/v2"
 	"github.com/pelletier/go-toml/v2"
 	segmentiojson "github.com/segmentio/encoding/json"
 	"github.com/shamaton/msgpack/v3"
+	toongo "github.com/toon-format/toon-go"
 	ugorji "github.com/ugorji/go/codec"
 	vmsgpack "github.com/vmihailenco/msgpack/v5"
+	amf0 "github.com/yutopp/go-amf0"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/bsonrw"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	goyaml "go.yaml.in/yaml/v4"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
@@ -377,6 +378,7 @@ func builtin() []adapter {
 		{"segmentio/encoding/json", "json", moduleVer("github.com/segmentio/encoding"), jsonDec(segmentiojson.Unmarshal)},
 		{"ugorji/json", "json", moduleVer("github.com/ugorji/go/codec"), ugorjiJSON},
 		{"goccy/go-yaml", "yaml", moduleVer("github.com/goccy/go-yaml"), jsonDec(goccyyaml.Unmarshal)},
+		{"go-yaml", "yaml", moduleVer("go.yaml.in/yaml/v4"), jsonDec(goyaml.Unmarshal)},
 		{"toon-go", "toon", moduleVer("github.com/toon-format/toon-go"), func(b []byte, _ string) (any, error) {
 			return toongo.Decode(b)
 		}},
@@ -566,14 +568,14 @@ func decodeSBE(b []byte, _ string) (out any, err error) {
 		})
 	}
 	return map[string]any{
-		"seq":             m.Seq(),
-		"ts":              m.Ts(),
-		"price_mantissa":  m.Price_mantissa(),
-		"qty":             int64(m.Qty()),
-		"flags":           int64(m.Flags()),
-		"legs":            legs,
-		"symbol":          m.Symbol(),
-		"venue":           m.Venue(),
+		"seq":            m.Seq(),
+		"ts":             m.Ts(),
+		"price_mantissa": m.Price_mantissa(),
+		"qty":            int64(m.Qty()),
+		"flags":          int64(m.Flags()),
+		"legs":           legs,
+		"symbol":         m.Symbol(),
+		"venue":          m.Venue(),
 	}, nil
 }
 

@@ -279,6 +279,7 @@ func TestStreamModeLabels(t *testing.T) {
 		"gld-kiln":                 StreamAdapted,
 		"gld-kiln-asm":             StreamAdapted,
 		"goccy/go-yaml":            StreamNative,
+		"go-yaml":                  StreamNative,
 		"toon-go":                  StreamAdapted,
 		"pelletier/go-toml":        StreamNative,
 		"hamba/avro":               StreamNative,

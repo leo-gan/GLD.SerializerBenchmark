@@ -45,7 +45,9 @@ def test_v2_types_supported_by_schemaless_serializers():
 
     v2_types = ("message", "document", "telemetry", "strings", "event")
     schemaless = {
-        "json", "orjson", "msgspec", "rapidjson", "msgpack", "cbor2", "amazon-ion",
+        "json", "orjson", "ujson", "msgspec", "rapidjson", "msgpack", "ormsgpack",
+        "bson", "py-ubjson", "newsmile", "flexbuffers", "plistlib", "tomlkit", "marshal",
+        "cbor2", "amazon-ion",
         "pickle", "cloudpickle", "dill", "pydantic", "mashumaro",
     }
     for ser in ALL_SERIALIZERS:
@@ -61,8 +63,9 @@ def test_full_runner_registry_size():
     assert len(ALL_SERIALIZERS) >= 16
     names = {s.name for s in ALL_SERIALIZERS}
     for required in (
-        "json", "orjson", "msgspec", "pydantic", "mashumaro", "serpyco-rs",
-        "msgpack", "cbor2", "protobuf", "avro", "flatbuffers", "yaml",
+        "json", "orjson", "ujson", "msgspec", "pydantic", "mashumaro", "serpyco-rs",
+        "msgpack", "ormsgpack", "bson", "py-ubjson", "newsmile", "flexbuffers",
+        "cbor2", "protobuf", "avro", "flatbuffers", "yaml", "plistlib", "tomlkit", "marshal",
         "pickle", "cloudpickle", "dill",
         "arrow-ipc", "parquet", "parquet-uncompressed", "orc", "orc-uncompressed",
     ):

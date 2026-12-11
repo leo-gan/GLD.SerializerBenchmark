@@ -60,8 +60,10 @@ Every row in the JavaScript runner measures the in-memory `bytes` API only; no s
 | [protobufjs](https://github.com/protobufjs/protobuf.js) | `protobuf` | `suite`, `columnar` | `bytes only` | `protobuf.js` `Type.encode` / `decode` |
 | [sia](https://github.com/TimeleapLabs/sia) | `custom` | `suite` | `bytes only` | `@timeleap/sia` typed-tag primitives over JSON model |
 | [simdjson-parse+JSON.stringify](https://github.com/simdjson/simdjson) | `json` | `suite` | `bytes only` | Optional native addon: SIMD `simdjson.parse` on decode, stdlib `JSON.stringify` on encode |
+| [smol-toml](https://github.com/squirrelchat/smol-toml) | `toml` | `suite` | `bytes only` | `stringify` / `parse`; `{items}` batch wrapper built in `prepare` |
 | [toon](https://github.com/toon-format/toon) | `toon` | `suite` | `bytes only` | Official `@toon-format/toon` (spec 4.4); size in UTF-8 bytes |
 | [v8-serializer](https://github.com/nodejs/node) | `custom` | `suite` | `bytes only` | Node-only `v8.serialize` / `v8.deserialize` |
+| [yaml](https://github.com/eemeli/yaml) | `yaml` | `suite` | `bytes only` | `YAML.stringify` / `YAML.parse` |
 
 ??? note "Library background & provenance"
 
@@ -103,8 +105,10 @@ Every row in the JavaScript runner measures the in-memory `bytes` API only; no s
     - **[protobufjs](https://github.com/protobufjs/protobuf.js)** — protobuf.js is a popular JavaScript Protocol Buffers implementation that can work from a `.proto` or a JSON descriptor. The problem was that Google's JS protobuf was awkward in Node. protobuf.js solves it with a JS-native API.
     - **[sia](https://github.com/TimeleapLabs/sia)** — Sia is Timeleap's compact binary tag format for JS values. It was created as a project-specific, typed binary encoding rather than a public interchange standard. This row times those primitive writers.
     - **[simdjson-parse+JSON.stringify](https://github.com/simdjson/simdjson)** — simdjson was created to parse JSON at memory-bandwidth speeds using SIMD. The problem was that conventional parsers were far from hardware limits. This row uses simdjson only for parse; serialize is still `JSON.stringify`.
+    - **[smol-toml](https://github.com/squirrelchat/smol-toml)** — smol-toml is a small TOML 1.0 reader and writer for JavaScript. TOML was created as an obvious config language. This row times stringify and parse. A batch is wrapped as a one-key table because TOML has no top-level array.
     - **[toon](https://github.com/toon-format/toon)** — @toon-format/toon is the official TypeScript codec and the reference for TOON specification 4.4. The timed path is encode and decode of UTF-8 text. The Size column is that byte length. A token count is not part of the measurement.
     - **[v8-serializer](https://github.com/nodejs/node)** — Node's `v8.serialize` / `v8.deserialize` snapshot V8 values. They exist so the engine can persist structured clones, not as a portable wire format. This row times that Node-only API.
+    - **[yaml](https://github.com/eemeli/yaml)** — yaml is eemeli's YAML 1.2 library for JavaScript, the implementation behind many current Node tools. It is a different parser from js-yaml. This row times stringify and parse.
 
 ## Measurement Caveats
 

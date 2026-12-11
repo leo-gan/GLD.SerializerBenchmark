@@ -41,6 +41,7 @@
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="6.*" />
     <PackageReference Include="Ceras" Version="4.*" />
     <PackageReference Include="CsvHelper" Version="33.*" />
+    <PackageReference Include="Dahomey.Cbor" Version="1.28.0" />
     <PackageReference Include="ExtendedXmlSerializer" Version="3.*" />
     <!-- FlatSharp runtime latest is 7.5.x; pin pair so Compiler does not float to 7.9 alone -->
     <PackageReference Include="FlatSharp" Version="7.5.*" />
@@ -77,6 +78,7 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
     </PackageReference>
     <PackageReference Include="Migrant" Version="0.13.*" />
+    <PackageReference Include="MongoDB.Bson" Version="3.14.1" />
     <PackageReference Include="System.Runtime.Serialization.Formatters" Version="10.*" />
     <PackageReference Include="ShapeShift.Cbor" Version="0.1.1068-alpha" />
     <PackageReference Include="ShapeShift.Json" Version="0.1.1068-alpha" />

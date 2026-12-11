@@ -17,6 +17,8 @@ namespace GLD.SerializerBenchmark
             {
                 ["System.Text.Json"] = "System.Text.Json",
                 ["Json.Net"] = "Newtonsoft.Json",
+                ["MongoDB.Bson"] = "MongoDB.Bson",
+                ["Dahomey.Cbor"] = "Dahomey.Cbor",
                 ["Json.Net (Helper)"] = "Newtonsoft.Json",
                 ["ProtoBuf"] = "protobuf-net",
                 ["LightProto"] = "LightProto",

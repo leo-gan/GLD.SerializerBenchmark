@@ -37,6 +37,7 @@ require (
 	github.com/vmihailenco/msgpack/v5 v5.4.1
 	github.com/yutopp/go-amf0 v0.1.1
 	go.mongodb.org/mongo-driver v1.17.10
+	go.yaml.in/yaml/v4 v4.0.0
 	google.golang.org/protobuf v1.36.12
 )
 
