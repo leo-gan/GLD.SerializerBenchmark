@@ -257,6 +257,16 @@ fn builtin() -> Vec<Adapter> {
             },
         },
         Adapter {
+            name: "toml",
+            format: "toml",
+            version: crate_version("toml").to_string(),
+            decode: |b, _| {
+                let text = std::str::from_utf8(b)?;
+                let v: serde_json::Value = toml::from_str(text)?;
+                Ok(v)
+            },
+        },
+        Adapter {
             name: "toon-format",
             format: "toon",
             version: crate_version("toon-format").to_string(),

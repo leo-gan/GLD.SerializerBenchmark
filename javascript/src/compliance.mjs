@@ -227,6 +227,14 @@ function makeAdapters() {
     const yaml = require('js-yaml');
     add('js-yaml', 'yaml', (buf) => yaml.load(buf.toString('utf8')), 'js-yaml load', 'js-yaml');
   } catch { /* optional */ }
+  try {
+    const YAML = require('yaml');
+    add('yaml', 'yaml', (buf) => YAML.parse(buf.toString('utf8')), 'eemeli/yaml YAML.parse', 'yaml');
+  } catch { /* optional */ }
+  try {
+    const { parse } = require('smol-toml');
+    add('smol-toml', 'toml', (buf) => parse(buf.toString('utf8')), 'smol-toml parse', 'smol-toml');
+  } catch { /* optional */ }
   add('toon', 'toon', (buf) => decodeToon(buf.toString('utf8')), '@toon-format/toon decode', '@toon-format/toon');
   try {
     const { Decoder } = require('cbor-x');

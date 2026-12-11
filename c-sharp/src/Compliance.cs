@@ -23,6 +23,7 @@ using Parquet;
 using Parquet.Schema;
 using PureHDF;
 using Dahomey.Cbor;
+using Dahomey.Cbor.ObjectModel;
 using MongoDB.Bson.Serialization;
 
 namespace GLD.SerializerBenchmark
@@ -270,8 +271,8 @@ namespace GLD.SerializerBenchmark
                 new("Corvus.Toon", "toon", SerializerVersionRegistry.Resolve("Corvus.Toon"), DecodeCorvusToon),
                 new("SharpYaml", "yaml", SerializerVersionRegistry.Resolve("SharpYaml"), DecodeSharpYaml),
                 new("MessagePack-CSharp", "msgpack", SerializerVersionRegistry.Resolve("MessagePack-CSharp"), (b, _) => MessagePack.MessagePackSerializer.Deserialize<object>(b)),
-                new("MongoDB.Bson", "bson", SerializerVersionRegistry.Resolve("MongoDB.Bson"), (b, _) => BsonSerializer.Deserialize(b, typeof(object))),
-                new("Dahomey.Cbor", "cbor", SerializerVersionRegistry.Resolve("Dahomey.Cbor"), (b, _) => Cbor.Deserialize(typeof(object), b, new CborOptions())),
+                new("MongoDB.Bson", "bson", SerializerVersionRegistry.Resolve("MongoDB.Bson"), DecodeMongoBson),
+                new("Dahomey.Cbor", "cbor", SerializerVersionRegistry.Resolve("Dahomey.Cbor"), DecodeDahomeyCbor),
                 new("Amazon.IonDotnet", "ion", SerializerVersionRegistry.Resolve("Amazon.IonDotnet"), DecodeIon),
                 new("Nerdbank.MessagePack", "msgpack", SerializerVersionRegistry.Resolve("Nerdbank.MessagePack"), DecodeNerdbankMessagePack),
                 new("Google.Protobuf", "protobuf", SerializerVersionRegistry.Resolve("Google.Protobuf"), DecodeGoogleProtobuf),
@@ -504,6 +505,75 @@ namespace GLD.SerializerBenchmark
         {
             var json = Corvus.Toon.ToonDocument.ConvertToJsonString(Encoding.UTF8.GetString(data));
             return JsonOrNull(json);
+        }
+
+        private static int _mongoObjectSerializer;
+
+        /// <summary>
+        /// BSON documents may contain binary. The default ObjectSerializer refuses that type.
+        /// </summary>
+        private static object DecodeMongoBson(byte[] data, string _)
+        {
+            if (System.Threading.Interlocked.Exchange(ref _mongoObjectSerializer, 1) == 0)
+            {
+                try
+                {
+                    BsonSerializer.RegisterSerializer(new MongoDB.Bson.Serialization.Serializers.ObjectSerializer(MongoDB.Bson.Serialization.Serializers.ObjectSerializer.AllAllowedTypes));
+                }
+                catch (MongoDB.Bson.BsonSerializationException)
+                {
+                }
+            }
+            return BsonSerializer.Deserialize(data, typeof(object));
+        }
+
+        private static readonly CborOptions DahomeyOptions = new CborOptions();
+
+        /// <summary>
+        /// Deserialize&lt;object&gt; only accepts a CBOR map. The corpus also has arrays and scalars,
+        /// so decode the object model and flatten it.
+        /// </summary>
+        private static object DecodeDahomeyCbor(byte[] data, string _)
+        {
+            return PlainCbor(Cbor.Deserialize<CborValue>(data, DahomeyOptions));
+        }
+
+        private static object PlainCbor(CborValue value)
+        {
+            if (value == null || value.Type == CborValueType.Null)
+                return null;
+            switch (value)
+            {
+                case CborObject map:
+                    var dict = new Dictionary<object, object>(map.Count);
+                    foreach (var pair in map)
+                        dict[PlainCbor(pair.Key)] = PlainCbor(pair.Value);
+                    return dict;
+                case CborArray array:
+                    var list = new List<object>(array.Count);
+                    foreach (var item in array)
+                        list.Add(PlainCbor(item));
+                    return list;
+                case CborString text:
+                    return text.Value<string>();
+                case CborBoolean flag:
+                    return flag.Value<bool>();
+                case CborDouble number:
+                    return number.Value<double>();
+                case CborSingle single:
+                    return (double)single.Value<float>();
+                case CborDecimal decimalValue:
+                    return decimalValue.Value<decimal>();
+                case CborPositive positive:
+                    var wide = positive.Value<ulong>();
+                    return wide <= long.MaxValue ? (long)wide : wide;
+                case CborNegative negative:
+                    return negative.Value<long>();
+                case CborByteString bytes:
+                    return bytes.Value<byte[]>();
+                default:
+                    return value.ToString();
+            }
         }
 
         private static object DecodeSharpYaml(byte[] data, string schema)

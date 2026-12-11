@@ -81,12 +81,23 @@ Run a targeted smoke check against a peer on the **same standard** before execut
 # Example (C#): 30 reps on message for quick size & throughput sanity check
 cd c-sharp && ./scripts/run-benchmarks.sh custom 30 YourSerializerName message
 
-# Full benchmark + analysis + compliance for the changed language only
+# Full benchmark + analysis for the changed language only
 cd ..
 ./scripts/run-all-benchmarks.sh --mode full --lang csharp --analyze
-./scripts/run-compliance.sh --lang csharp
 python3 dashboard/scripts/sync-data.py
 ```
+
+### 5. Required compliance rerun {#compliance-rerun}
+
+Every new serializer whose standard has a corpus must be scored before the change is published. `config/compliance-catalog.json` lists the formats. An empty `formats` list means there is no public spec and nothing to score (`marshal`, `ron`).
+
+Run the whole language, not a single serializer. A `--format` or `--serializer` filter rewrites `logs/compliance/latest-<lang>.json` with only the selected rows and leaves the Dashboard compliance payload unchanged.
+
+```bash
+./scripts/run-compliance.sh --lang csharp
+```
+
+Repeat `--lang` once per language that gained a scored serializer. Library misses are reported and do not fail the process. Exit `2` means the catalog did not load. When no format or serializer filter is set, the run refreshes `dashboard/public/data/compliance.json`. Commit that payload with the serializer change. Do not commit the raw files under `logs/compliance/`.
 
 ### Reviewer Sanity Checks
 
