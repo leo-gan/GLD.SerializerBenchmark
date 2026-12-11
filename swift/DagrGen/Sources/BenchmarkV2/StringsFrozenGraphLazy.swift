@@ -10,17 +10,20 @@ extension StringsFrozenGraph {
         public init(data: Foundation.Data, at start: Int) throws {
             _data = data
             _nodeStart = start
+            let _obs0: UInt8 = _dagrByte(data, start + 0)
             var _cur = start + 1
-            _p0 = _cur
-            let (_, _fwdB0) = try readV62(from: data, at: _cur)
-            _cur += _fwdB0
+            if _obs0 & 1 != 0 {
+                _p0 = _cur
+                let (_, _fwdB0) = try readV62(from: data, at: _cur)
+                _cur += _fwdB0
+            }
         }
 
         public var items: VtableUtf8ArrayAccessor {
             get throws {
                 guard let pos = _p0 else { return VtableUtf8ArrayAccessor(_data, at: -1) }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return VtableUtf8ArrayAccessor(_data, at: pos + fwdB + Int(fwd))
+                return VtableUtf8ArrayAccessor(_data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -32,7 +35,7 @@ extension StringsFrozenGraph {
     public static func lazyRoot(from data: Foundation.Data, at start: Int) throws -> StringsAccessor {
         let (framing, hdrBytes) = try restoreLEB(from: data, at: start)
         guard (framing & 1) == 0 else { throw ArenaRestoreError.missingHeader }
-        return try StringsAccessor(data: data, at: start + hdrBytes + Int(framing >> 2))
+        return try StringsAccessor(data: data, at: start + hdrBytes + _dagrPos(framing >> 2))
     }
 
 

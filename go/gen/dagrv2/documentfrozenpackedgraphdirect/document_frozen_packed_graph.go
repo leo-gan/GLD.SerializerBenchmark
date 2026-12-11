@@ -90,11 +90,12 @@ type DocumentMeta struct {
 	Version dagr.Opt[int32]
 }
 
-func restoreDocumentMeta(acc DocumentMetaAccessor) DocumentMeta {
+func restoreDocumentMeta(acc DocumentMetaAccessor, d int) DocumentMeta {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec DocumentMeta
 	{
 		if v, ok := acc.Region(); ok {
-			rec.Region = dagr.Some(v)
+			rec.Region = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -108,7 +109,13 @@ func restoreDocumentMeta(acc DocumentMetaAccessor) DocumentMeta {
 // RestoreDocumentMeta decodes one DocumentMeta (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
 func RestoreDocumentMeta(acc DocumentMetaAccessor) DocumentMeta {
-	return restoreDocumentMeta(acc)
+	return restoreDocumentMeta(acc, 0)
+}
+
+// RestoreDocumentMetaDepth is RestoreDocumentMeta for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreDocumentMetaDepth(acc DocumentMetaAccessor, d int) DocumentMeta {
+	return restoreDocumentMeta(acc, d)
 }
 
 func storeDocumentMeta(n DocumentMeta, b *dagr.Builder) dagr.NodeStoreRef {
@@ -255,11 +262,12 @@ type DocumentItem struct {
 	PriceMinor dagr.Opt[int64]
 }
 
-func restoreDocumentItem(acc DocumentItemAccessor) DocumentItem {
+func restoreDocumentItem(acc DocumentItemAccessor, d int) DocumentItem {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec DocumentItem
 	{
 		if v, ok := acc.Sku(); ok {
-			rec.Sku = dagr.Some(v)
+			rec.Sku = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -278,7 +286,13 @@ func restoreDocumentItem(acc DocumentItemAccessor) DocumentItem {
 // RestoreDocumentItem decodes one DocumentItem (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
 func RestoreDocumentItem(acc DocumentItemAccessor) DocumentItem {
-	return restoreDocumentItem(acc)
+	return restoreDocumentItem(acc, 0)
+}
+
+// RestoreDocumentItemDepth is RestoreDocumentItem for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreDocumentItemDepth(acc DocumentItemAccessor, d int) DocumentItem {
+	return restoreDocumentItem(acc, d)
 }
 
 func storeDocumentItem(n DocumentItem, b *dagr.Builder) dagr.NodeStoreRef {
@@ -520,11 +534,12 @@ type Document struct {
 	Items  dagr.Opt[[]DocumentItem]
 }
 
-func restoreDocument(acc DocumentAccessor) Document {
+func restoreDocument(acc DocumentAccessor, d int) Document {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec Document
 	{
 		if v, ok := acc.ID(); ok {
-			rec.ID = dagr.Some(v)
+			rec.ID = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -534,16 +549,17 @@ func restoreDocument(acc DocumentAccessor) Document {
 	}
 	{
 		if v, ok := acc.Meta(); ok {
-			rec.Meta = dagr.Some(restoreDocumentMeta(v))
+			rec.Meta = dagr.Some(restoreDocumentMeta(v, d))
 		}
 	}
 	{
 		if cnt, ok := acc.ItemsLen(); ok {
+			dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
 			s := make([]DocumentItem, cnt)
 			it := acc.ItemsIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = restoreDocumentItem(e)
+				s[i] = restoreDocumentItem(e, d)
 			}
 			rec.Items = dagr.Some(s)
 		}
@@ -554,7 +570,13 @@ func restoreDocument(acc DocumentAccessor) Document {
 // RestoreDocument decodes one Document (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
 func RestoreDocument(acc DocumentAccessor) Document {
-	return restoreDocument(acc)
+	return restoreDocument(acc, 0)
+}
+
+// RestoreDocumentDepth is RestoreDocument for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreDocumentDepth(acc DocumentAccessor, d int) Document {
+	return restoreDocument(acc, d)
 }
 
 func storeDocument(n Document, b *dagr.Builder) dagr.NodeStoreRef {
@@ -667,8 +689,8 @@ func RestoreDocumentFrozenPackedGraphValues(buf []byte) (v Document, err error) 
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = Document{}, dagr.ErrMalformed
+			v, err = Document{}, dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	return restoreDocument(NewDocumentAccessor(buf, pos)), nil
+	return restoreDocument(NewDocumentAccessor(buf, pos), 0), nil
 }

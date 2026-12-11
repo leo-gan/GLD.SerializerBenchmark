@@ -93,10 +93,10 @@ inline Event restore_event(dagr::RestoreContext& ctx, const EventAccessor& acc) 
   Event out;
   const dagr::Descent level(ctx);
   if (!level) return out;
-  out.event_id = acc.event_id();
-  out.event_type = acc.event_type();
+  out.event_id = ctx.text(acc.event_id());
+  out.event_type = ctx.text(acc.event_type());
   out.occurred_at = acc.occurred_at();
-  out.producer = acc.producer();
+  out.producer = ctx.text(acc.producer());
   if (const auto v = acc.attrs()) out.attrs = dagr::restore_array<EventAttr>(ctx, *v, [&ctx](const EventAttrAccessor& e) noexcept { return restore_event_attr(ctx, e); });
   return out;
 }
@@ -105,8 +105,8 @@ inline EventAttr restore_event_attr(dagr::RestoreContext& ctx, const EventAttrAc
   EventAttr out;
   const dagr::Descent level(ctx);
   if (!level) return out;
-  out.key = acc.key();
-  out.value = acc.value();
+  out.key = ctx.text(acc.key());
+  out.value = ctx.text(acc.value());
   return out;
 }
 
@@ -140,7 +140,7 @@ inline dagr::Result<dagr::Bytes> write_into(const Event& root, dagr::Span<std::u
 /// buffer. The values borrow `buf` (strings, data) and `scratch` (arrays, and nodes held
 /// by pointer), and are valid until either goes away or the scratch is reset. Safe on any
 /// bytes; fails with `bad_framing`, `depth_exceeded` (nodes nested deeper than
-/// `max_depth`) or the scratch's failure (`buffer_full` / `out_of_memory`).
+/// `max_depth`), `invalid_utf8` or the scratch's failure (`buffer_full` / `out_of_memory`).
 inline dagr::Result<Event> restore_values(dagr::Bytes buf, dagr::Scratch& scratch,
                                          std::size_t max_depth = dagr::default_max_depth) noexcept {
   const auto opened = open_event_frozen_packed_graph(buf);

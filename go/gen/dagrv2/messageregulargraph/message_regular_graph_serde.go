@@ -18,39 +18,58 @@ func storeMessage(n Message, b *dagr.Builder) dagr.NodeStoreRef {
 	if has4 {
 		c4 = b.StoreUtf8(x4, true)
 	}
+	buf, i := b.Take()
+	if i < 42 {
+		buf, i = dagr.GrowBack(buf, i, 42)
+	}
 	off7 := -1
 	if has7 {
-		off7 = b.StoreForwardPointer(c7)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c7))
+		off7 = len(buf) - i
 	}
 	off6 := -1
 	if x6, ok := n.FInt32_2(); ok {
-		off6 = b.StoreI32(x6)
+		i -= 4
+		dagr.PutI32(buf, i, x6)
+		off6 = len(buf) - i
 	}
 	off5 := -1
 	if x5, ok := n.FBool2(); ok {
-		off5 = b.StoreBool(x5)
+		i -= 1
+		dagr.PutBool(buf, i, x5)
+		off5 = len(buf) - i
 	}
 	off4 := -1
 	if has4 {
-		off4 = b.StoreForwardPointer(c4)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c4))
+		off4 = len(buf) - i
 	}
 	off3 := -1
 	if x3, ok := n.FFloat64(); ok {
-		off3 = b.StoreF64(x3)
+		i -= 8
+		dagr.PutF64(buf, i, x3)
+		off3 = len(buf) - i
 	}
 	off2 := -1
 	if x2, ok := n.FInt64(); ok {
-		off2 = b.StoreI64(x2)
+		i -= 8
+		dagr.PutI64(buf, i, x2)
+		off2 = len(buf) - i
 	}
 	off1 := -1
 	if x1, ok := n.FInt32(); ok {
-		off1 = b.StoreI32(x1)
+		i -= 4
+		dagr.PutI32(buf, i, x1)
+		off1 = len(buf) - i
 	}
 	off0 := -1
 	if x0, ok := n.FBool(); ok {
-		off0 = b.StoreBool(x0)
+		i -= 1
+		dagr.PutBool(buf, i, x0)
+		off0 = len(buf) - i
 	}
-	o := b.StoreVTable([]int{off0, off1, off2, off3, off4, off5, off6, off7})
+	b.Put(buf, i)
+	o := b.StoreVTableOf(0, []int{off0, off1, off2, off3, off4, off5, off6, off7})
 	b.FinishStoring(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }

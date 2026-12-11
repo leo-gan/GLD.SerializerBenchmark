@@ -25,7 +25,10 @@ func NewEventAttrAccessor(buf []byte, pos int) EventAttrAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -54,6 +57,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewEventAttrAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewEventAttrAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewEventAttrAccessorFromScan(buf []byte, pos int, p [2]int, raw uint64) EventAttrAccessor {
+	return EventAttrAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -105,25 +116,98 @@ type EventAttr struct {
 	Value dagr.Opt[string]
 }
 
-func restoreEventAttr(acc EventAttrAccessor) EventAttr {
+func restoreEventAttr(acc EventAttrAccessor, d int) EventAttr {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec EventAttr
 	{
 		if v, ok := acc.Key(); ok {
-			rec.Key = dagr.Some(v)
+			rec.Key = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
 		if v, ok := acc.Value(); ok {
-			rec.Value = dagr.Some(v)
+			rec.Value = dagr.Some(dagr.Text(v))
 		}
 	}
 	return rec
 }
 
+func decEventAttr(buf []byte, pos int, rec *EventAttr, d int) {
+	d = dagr.Deeper(d) // one level (spec/48)
+	acc := EventAttrAccessor{buf: buf, pos: pos}
+	for i := range acc.p {
+		acc.p[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor := es
+	last := -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last {
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			acc.p[0] = pl
+			if raw {
+				acc.raw |= 1 << 0
+			}
+			{
+				if v, ok := acc.Key(); ok {
+					rec.Key = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		case 1:
+			acc.p[1] = pl
+			if raw {
+				acc.raw |= 1 << 1
+			}
+			{
+				if v, ok := acc.Value(); ok {
+					rec.Value = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		default:
+			break scan
+		}
+	}
+	if acc.p[0] < 0 {
+		{
+			if v, ok := acc.Key(); ok {
+				rec.Key = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+	if acc.p[1] < 0 {
+		{
+			if v, ok := acc.Value(); ok {
+				rec.Value = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+}
+
 // RestoreEventAttr decodes one EventAttr (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
 func RestoreEventAttr(acc EventAttrAccessor) EventAttr {
-	return restoreEventAttr(acc)
+	return restoreEventAttr(acc, 0)
+}
+
+// RestoreEventAttrDepth is RestoreEventAttr for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreEventAttrDepth(acc EventAttrAccessor, d int) EventAttr {
+	return restoreEventAttr(acc, d)
 }
 
 func storeEventAttr(n EventAttr, b *dagr.Builder) dagr.NodeStoreRef {
@@ -161,7 +245,10 @@ func NewEventAccessor(buf []byte, pos int) EventAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -212,6 +299,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewEventAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewEventAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewEventAccessorFromScan(buf []byte, pos int, p [5]int, raw uint64) EventAccessor {
+	return EventAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -385,16 +480,17 @@ type Event struct {
 	Attrs      dagr.Opt[[]EventAttr]
 }
 
-func restoreEvent(acc EventAccessor) Event {
+func restoreEvent(acc EventAccessor, d int) Event {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec Event
 	{
 		if v, ok := acc.EventID(); ok {
-			rec.EventID = dagr.Some(v)
+			rec.EventID = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
 		if v, ok := acc.EventType(); ok {
-			rec.EventType = dagr.Some(v)
+			rec.EventType = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -404,16 +500,17 @@ func restoreEvent(acc EventAccessor) Event {
 	}
 	{
 		if v, ok := acc.Producer(); ok {
-			rec.Producer = dagr.Some(v)
+			rec.Producer = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
 		if cnt, ok := acc.AttrsLen(); ok {
+			dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
 			s := make([]EventAttr, cnt)
 			it := acc.AttrsIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = restoreEventAttr(e)
+				decEventAttr(e.BufferBytes(), e.BufferPos(), &s[i], d)
 			}
 			rec.Attrs = dagr.Some(s)
 		}
@@ -421,9 +518,153 @@ func restoreEvent(acc EventAccessor) Event {
 	return rec
 }
 
+func decEvent(buf []byte, pos int, rec *Event, d int) {
+	d = dagr.Deeper(d) // one level (spec/48)
+	acc := EventAccessor{buf: buf, pos: pos}
+	for i := range acc.p {
+		acc.p[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor := es
+	last := -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last {
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			acc.p[0] = pl
+			if raw {
+				acc.raw |= 1 << 0
+			}
+			{
+				if v, ok := acc.EventID(); ok {
+					rec.EventID = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		case 1:
+			acc.p[1] = pl
+			if raw {
+				acc.raw |= 1 << 1
+			}
+			{
+				if v, ok := acc.EventType(); ok {
+					rec.EventType = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		case 2:
+			acc.p[2] = pl
+			if raw {
+				acc.raw |= 1 << 2
+			}
+			{
+				if v, ok := acc.OccurredAt(); ok {
+					rec.OccurredAt = dagr.Some(v)
+				}
+			}
+			if raw {
+				cursor = pl + 8
+			} else {
+				cursor = dagr.LebEnd(buf, pl)
+			}
+		case 3:
+			acc.p[3] = pl
+			if raw {
+				acc.raw |= 1 << 3
+			}
+			{
+				if v, ok := acc.Producer(); ok {
+					rec.Producer = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		case 4:
+			acc.p[4] = pl
+			if raw {
+				acc.raw |= 1 << 4
+			}
+			{
+				if cnt, ok := acc.AttrsLen(); ok {
+					dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
+					s := make([]EventAttr, cnt)
+					it := acc.AttrsIter()
+					for i := 0; i < cnt; i++ {
+						e, _ := it.Next()
+						decEventAttr(e.BufferBytes(), e.BufferPos(), &s[i], d)
+					}
+					rec.Attrs = dagr.Some(s)
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		default:
+			break scan
+		}
+	}
+	if acc.p[0] < 0 {
+		{
+			if v, ok := acc.EventID(); ok {
+				rec.EventID = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+	if acc.p[1] < 0 {
+		{
+			if v, ok := acc.EventType(); ok {
+				rec.EventType = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+	if acc.p[2] < 0 {
+		{
+			if v, ok := acc.OccurredAt(); ok {
+				rec.OccurredAt = dagr.Some(v)
+			}
+		}
+	}
+	if acc.p[3] < 0 {
+		{
+			if v, ok := acc.Producer(); ok {
+				rec.Producer = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+	if acc.p[4] < 0 {
+		{
+			if cnt, ok := acc.AttrsLen(); ok {
+				dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
+				s := make([]EventAttr, cnt)
+				it := acc.AttrsIter()
+				for i := 0; i < cnt; i++ {
+					e, _ := it.Next()
+					decEventAttr(e.BufferBytes(), e.BufferPos(), &s[i], d)
+				}
+				rec.Attrs = dagr.Some(s)
+			}
+		}
+	}
+}
+
 // RestoreEvent decodes one Event (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
-func RestoreEvent(acc EventAccessor) Event { return restoreEvent(acc) }
+func RestoreEvent(acc EventAccessor) Event { return restoreEvent(acc, 0) }
+
+// RestoreEventDepth is RestoreEvent for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreEventDepth(acc EventAccessor, d int) Event {
+	return restoreEvent(acc, d)
+}
 
 func storeEvent(n Event, b *dagr.Builder) dagr.NodeStoreRef {
 	buf, i := b.Take()
@@ -529,8 +770,9 @@ func RestoreEventGraphValues(buf []byte) (v Event, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = Event{}, dagr.ErrMalformed
+			v, err = Event{}, dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	return restoreEvent(NewEventAccessor(buf, pos)), nil
+	decEvent(buf, pos, &v, 0)
+	return v, nil
 }

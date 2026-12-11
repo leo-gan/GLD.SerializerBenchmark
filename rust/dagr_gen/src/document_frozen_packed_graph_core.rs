@@ -29,7 +29,7 @@ pub mod direct {
         pub id: Option<&'a str>,
         pub status: Option<i32>,
         pub meta: Option<&'a DocumentMeta<'a>>,
-        pub items: &'a [DocumentItem<'a>],
+        pub items: Option<&'a [DocumentItem<'a>]>,
     }
 
     impl<'a> DocumentMeta<'a> {
@@ -76,12 +76,11 @@ pub mod direct {
             _obs0 |= u8::from(self.id.is_some()) << 0;
             _obs0 |= u8::from(self.status.is_some()) << 1;
             _obs0 |= u8::from(self.meta.is_some()) << 2;
-            _obs0 |= u8::from(!self.items.is_empty()) << 3;
+            _obs0 |= u8::from(self.items.is_some()) << 3;
             let mut _ebs0 = 0u8;
             if let Some(_v) = self.status { _ebs0 |= u8::from(crate::dagr_runtime::leb_length(crate::dagr_runtime::to_zigzag(_v as i64)) >= 4) << 0; }
             {
-                let _items_arr = &self.items;
-                if !_items_arr.is_empty() {
+                if let Some(_items_arr) = self.items {
                 let _cnt_items = _items_arr.len();
                 let _bef_items = b.cursor();
                 for _e in _items_arr.iter().rev() { _e.store_packed(b)?; }

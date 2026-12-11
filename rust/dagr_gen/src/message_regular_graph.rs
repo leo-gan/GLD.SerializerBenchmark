@@ -304,15 +304,19 @@ impl<'arena, G: MessageRegularGraphGraph> Message<'arena, G> {
 
 fn _restore_message<'arena, G: MessageRegularGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Message<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::MESSAGE_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_message().borrow();
         let _ = &a;
         return Ok(Message { index: idx, graph: arena });
-    }
+        }
+    };
     let _blank = MessageValues { f_bool: None, f_int32: None, f_int64: None, f_float64: None, f_string: None, f_bool_2: None, f_int32_2: None, f_string_2: None };
     let _idx = {
         let mut _arr = arena.arena_of_message().borrow_mut();
@@ -321,7 +325,30 @@ fn _restore_message<'arena, G: MessageRegularGraphGraph>(
         idx
     };
     let _node = Message { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
+    cache.pending.push((G::MESSAGE_TYPE_ID, at, _node.index));
+    Ok(_node)
+}
+
+#[allow(dead_code)]
+fn _restore_now_message<'arena, G: MessageRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Message<'arena, G>, DagrError> {
+    let _n = _restore_message(data, at, arena, cache)?;
+    _drain_pending(data, arena, cache)?;
+    Ok(_n)
+}
+
+fn _fill_message<'arena, G: MessageRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G,
+    cache: &mut crate::dagr_runtime::RestoreCache, _fill_idx: u32,
+) -> Result<Message<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Message<'arena, G>, DagrError> {
+    if at >= data.len() { return Err(DagrError::InvalidData); }
+    let _cache_key = (G::MESSAGE_TYPE_ID, at);
+    let _ = _cache_key;
+    let _node = Message { index: _fill_idx, graph: arena };
     let _slots = crate::dagr_runtime::read_vtable(data, at)?;
     let _f_bool_val = _slots.slot(0).map(|at| crate::dagr_runtime::read_bool(data, at).unwrap_or_default() as bool);
     let _f_int32_val = _slots.slot(1).map(|at| crate::dagr_runtime::read_i32(data, at).unwrap_or_default() as i32);
@@ -340,6 +367,24 @@ fn _restore_message<'arena, G: MessageRegularGraphGraph>(
     _node.set_f_int32_2(_f_int32_2_val);
     _node.set_f_string_2(_f_string_2_val.as_deref());
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
+}
+
+#[allow(dead_code)]
+fn _drain_pending<'arena, G: MessageRegularGraphGraph>(
+    data: &'arena [u8], arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<(), DagrError> {
+    while let Some((_tid, _at, _idx)) = cache.pending.pop() {
+        let _saved = cache.depth();
+        cache.set_depth(0);
+        if _tid == G::MESSAGE_TYPE_ID {
+            _fill_message(data, _at, arena, cache, _idx)?;
+        }
+        cache.set_depth(_saved);
+    }
+    Ok(())
 }
 
 // ── Arena serde ─────────────────────────────────────────────────────────────
@@ -393,8 +438,9 @@ impl<const ID: u64> MessageRegularGraphArena<ID> {
         if (framing & 1) != 0 || ((framing >> 1) & 1) != 0 { return Err(DagrError::InvalidData); }
         let root_at = rl + (framing >> 2) as usize;
         let arena = Self::new();
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::dagr_runtime::RestoreCache::new();
         let root = _restore_message(data, root_at, &arena, &mut cache)?;
+        _drain_pending(data, &arena, &mut cache)?;
         arena.set_root(Some(root));
         Ok(arena)
     }

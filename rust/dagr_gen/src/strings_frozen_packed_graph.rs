@@ -12,6 +12,7 @@ pub use crate::strings_frozen_packed_graph_core::*;
 // ── StringsValues ──────────────────────────────────────────────────────────
 pub struct StringsValues {
     pub items: Vec<String>,
+    pub(crate) _has_items: bool,
 }
 
 pub trait StringsArena {
@@ -23,6 +24,7 @@ pub trait StringsArena {
 pub trait StringsFrozenPackedGraphGraph: StringsArena {
     fn new_strings(&self, items: Vec<String>) -> Strings<'_, Self> where Self: Sized {
         let _values = StringsValues {
+                _has_items: true,
                 items: items,
         };
         let index = {
@@ -34,7 +36,9 @@ pub trait StringsFrozenPackedGraphGraph: StringsArena {
         Strings { index: index, graph: self }
     }
     fn new_strings_defaulted(&self) -> Strings<'_, Self> where Self: Sized {
-        self.new_strings(Vec::new())
+        let _n = self.new_strings(Vec::new());
+        _n.clear_items();
+        _n
     }
 }
 impl<T: StringsArena> StringsFrozenPackedGraphGraph for T {}
@@ -55,10 +59,27 @@ impl<'arena, G: StringsFrozenPackedGraphGraph> Strings<'arena, G> {
         self.graph.arena_of_strings().borrow()[self.index as usize].items.clone()
     }
     pub fn set_items(&self, vs: Vec<String>) {
+        self.graph.arena_of_strings().borrow_mut()[self.index as usize]._has_items = true;
         self.graph.arena_of_strings().borrow_mut()[self.index as usize].items = vs;
     }
     pub fn push_items(&self, v: String) {
+        self.graph.arena_of_strings().borrow_mut()[self.index as usize]._has_items = true;
         self.graph.arena_of_strings().borrow_mut()[self.index as usize].items.push(v);
+    }
+    /// Whether the optional array is PRESENT (it may still be empty).
+    pub fn has_items(&self) -> bool {
+        let _r = self.graph.arena_of_strings().borrow();
+        _r[self.index as usize]._has_items || !_r[self.index as usize].items.is_empty()
+    }
+    /// Make the optional array present, as it is (an empty one: present and empty).
+    pub fn mark_items_present(&self) {
+        self.graph.arena_of_strings().borrow_mut()[self.index as usize]._has_items = true;
+    }
+    /// Make the optional array absent.
+    pub fn clear_items(&self) {
+        let mut _r = self.graph.arena_of_strings().borrow_mut();
+        _r[self.index as usize].items.clear();
+        _r[self.index as usize]._has_items = false;
     }
 
     fn _id(&self) -> (u64, usize, usize) {
@@ -187,10 +208,10 @@ impl<'arena, G: StringsFrozenPackedGraphGraph> Strings<'arena, G> {
         let _pr_row = self.graph.arena_of_strings().borrow();
         let _pr = &_pr_row[self.index as usize];
         let mut _obs0 = 0u8;
-        _obs0 |= u8::from(!_pr.items.is_empty()) << 0;
+        _obs0 |= u8::from(self.has_items()) << 0;
         {
             let _items_arr = &_pr.items;
-            if !_items_arr.is_empty() {
+            if self.has_items() {
                 let _cnt_items = _items_arr.len();
                 let _bef_items = b.cursor();
                 for _e in _items_arr.iter().rev() { b.store_blob(_e.as_bytes()); }
@@ -207,18 +228,24 @@ impl<'arena, G: StringsFrozenPackedGraphGraph> Strings<'arena, G> {
 
 fn _restore_strings<'arena, G: StringsFrozenPackedGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Strings<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Strings<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::STRINGS_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_strings().borrow();
         let _ = &a;
         return Ok(Strings { index: idx, graph: arena });
-    }
+        }
+    };
     let (_, _fp_leb_sz) = crate::dagr_runtime::read_leb(data, at)?;
     let _obs0 = *data.get(at + _fp_leb_sz + 0).ok_or(DagrError::InvalidData)?;
-    let _blank = StringsValues { items: vec![] };
+    let _blank = StringsValues { items: vec![], _has_items: false };
     let _idx = {
         let mut _arr = arena.arena_of_strings().borrow_mut();
         let idx = _arr.len() as u32;
@@ -226,7 +253,7 @@ fn _restore_strings<'arena, G: StringsFrozenPackedGraphGraph>(
         idx
     };
     let _node = Strings { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
     let mut _cur = at + _fp_leb_sz + 1;
     let _items_val = if _obs0 & 1 != 0 {
         let (_bsz_items, _blb_items) = crate::dagr_runtime::read_leb(data, _cur)?;
@@ -241,7 +268,24 @@ fn _restore_strings<'arena, G: StringsFrozenPackedGraphGraph>(
         _arr_items
     } else { vec![] };
     _node.set_items(_items_val);
+    if !(_obs0 & 1 != 0) { _node.clear_items(); }
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
+}
+
+#[allow(dead_code)]
+fn _drain_pending<'arena, G: StringsFrozenPackedGraphGraph>(
+    data: &'arena [u8], arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<(), DagrError> {
+    let _ = (data, arena);
+    while let Some((_tid, _at, _idx)) = cache.pending.pop() {
+        let _saved = cache.depth();
+        cache.set_depth(0);
+        cache.set_depth(_saved);
+    }
+    Ok(())
 }
 
 // ── Arena serde ─────────────────────────────────────────────────────────────
@@ -295,9 +339,20 @@ impl<const ID: u64> StringsFrozenPackedGraphArena<ID> {
         if (framing & 1) != 0 || ((framing >> 1) & 1) != 0 { return Err(DagrError::InvalidData); }
         let root_at = rl + (framing >> 2) as usize;
         let arena = Self::new();
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::dagr_runtime::RestoreCache::new();
         let root = _restore_strings(data, root_at, &arena, &mut cache)?;
+        _drain_pending(data, &arena, &mut cache)?;
         arena.set_root(Some(root));
         Ok(arena)
     }
+}
+#[allow(dead_code)]
+fn _restore_ref_strings<'arena, G: StringsFrozenPackedGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Strings<'arena, G>, DagrError> {
+    let _d = cache.depth();
+    cache.set_depth(0);
+    let _r = _restore_strings(data, at, arena, cache);
+    cache.set_depth(_d);
+    _r
 }

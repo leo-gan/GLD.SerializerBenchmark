@@ -25,10 +25,13 @@ from .dagr_defaults import is_elided as _is_elided
 from dagr.codegen.shared import (
     _enum_raw_width, _enum_bits_per_elem, _elem_width, _graph_max_alignment, _aligned_n)
 
+import struct as _struct
+
 from .dagr_writer import Builder, node_offset
 from .dagr_model import RuntimeGraph, runtime_graph, indexed_items, field_can_elide, cached_plan
 from .dagr_writer import (
-    zigzag_encode, leb_length, f32_bits, f64_bits, f32_to_f16_bits, f32_to_bf16_bits)
+    zigzag_encode, leb_length, f32_bits, f64_bits, f32_to_f16_bits, f32_to_bf16_bits,
+    encode_leb, encode_packed_float32, encode_packed_float64, encode_packed_half)
 
 _FIXED_STORE = {
     "u8": "store_u8", "u16": "store_u16", "u32": "store_u32", "u64": "store_u64",
@@ -466,6 +469,83 @@ def _store_packed_field(graph, b, i, field, value, facts=None):
         getattr(b, _FIXED_STORE[k])(value)
         b.store_leb((i << 1) | 1)
 
+
+
+# ── The forward path (spec 11 §6.1) ───────────────────────────────────────────
+# A packed node whose fields are all bounded scalars (a sink record) is appended front to
+# back — `[tag][payload]` per field in index order, no Builder. `_forward_packed_scalar` is the
+# twin of `_store_packed_field`'s scalar branch: change one, change both.
+
+def _fixed_bytes(k, value):
+    """The fixed-width bytes `Builder.{_FIXED_STORE[k]}` stores, in wire order."""
+    if k in ("u8", "i8"):
+        return bytes((value & 0xFF,))
+    if k in ("u16", "i16"):
+        return (value & 0xFFFF).to_bytes(2, "little")
+    if k in ("u32", "i32"):
+        return (value & 0xFFFFFFFF).to_bytes(4, "little")
+    if k in ("u64", "i64"):
+        return (value & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "little")
+    if k == "f32":
+        return _struct.pack("<f", value)
+    if k == "f64":
+        return _struct.pack("<d", value)
+    return (f32_to_bf16_bits(value) if k == "bf16" else f32_to_f16_bits(value)).to_bytes(2, "little")
+
+
+def _forward_packed_scalar(out, i, field, k, value):
+    """Append one packed bounded-scalar field, ``[tag][payload]``, to ``out``."""
+    if field.is_raw_scalar:
+        out += encode_leb((i << 1) | 1)
+        out += _fixed_bytes(k, value)
+        return
+    if k in ("f16", "bf16"):
+        raw, payload = encode_packed_half(value, k == "bf16")
+    elif k in ("f32", "f64"):
+        raw, payload = (encode_packed_float64 if k == "f64" else encode_packed_float32)(value)
+    elif k in ("u8", "i8", "bool"):
+        out += encode_leb((i << 1) | 1)
+        out.append((1 if value else 0) if k == "bool" else value & 0xFF)
+        return
+    else:
+        lv = zigzag_encode(value) if k in _SIGNED_WIDE else value
+        if leb_length(lv) < _WIDTH[k]:
+            out += encode_leb(i << 1)
+            out += encode_leb(lv)
+        else:
+            out += encode_leb((i << 1) | 1)
+            out += _fixed_bytes(k, value)
+        return
+    out += encode_leb((i << 1) | (1 if raw else 0))
+    out += payload
+
+
+def _forward_plan(graph, decl):
+    """``(index, field, kind)`` in index order when every field of ``decl`` is a bounded scalar,
+    else None."""
+    plan = []
+    for idx, field in indexed_items(graph, decl):
+        emb, cls, k = _packed_field_facts(graph, field)
+        if emb or cls != "scalar":
+            return None
+        plan.append((idx, field, "bool" if field.type.kind == "bool" else k))
+    return tuple(plan)
+
+
+def forward_packed_block(graph, decl, node):
+    """``[LEB blockLen][fields]`` of a packed node of bounded scalars, written front to back —
+    the bytes `_store_packed_block` stores — or None when ``decl`` has another field."""
+    plan = cached_plan(graph, "forward", decl, _forward_plan)
+    if plan is None:
+        return None
+    fields = node.fields
+    body = bytearray()
+    for idx, field, k in plan:
+        val = fields.get(field.name)
+        if _field_absent(graph, field, decl, val):
+            continue
+        _forward_packed_scalar(body, idx, field, k, val)
+    return encode_leb(len(body)) + bytes(body)
 
 def _store_varlen_inline(b, field, value):
     """Inline (no dedup) utf8/data content [LEB count][bytes] for a packed node."""

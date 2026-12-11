@@ -805,13 +805,18 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_document();
     s.add(2, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(2, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_document(Arena& a, dagr::RestoreSeen& s, const DocumentAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::string> o;
       if (const auto got = acc.id()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.document_store_, dagr::handle_index(h))).id = std::move(o);
@@ -845,7 +850,6 @@ struct Serde {
       }
       (*dagr::slot(a.document_store_, dagr::handle_index(h))).items = std::move(o);
     }
-    return h;
   }
 
   static std::uint64_t restore_document_meta(Arena& a, dagr::RestoreSeen& s, const DocumentMetaAccessor& acc) {
@@ -853,13 +857,18 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_document_meta();
     s.add(0, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(0, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_document_meta(Arena& a, dagr::RestoreSeen& s, const DocumentMetaAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::string> o;
       if (const auto got = acc.region()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.document_meta_store_, dagr::handle_index(h))).region = std::move(o);
@@ -873,7 +882,6 @@ struct Serde {
       }
       (*dagr::slot(a.document_meta_store_, dagr::handle_index(h))).version = std::move(o);
     }
-    return h;
   }
 
   static std::uint64_t restore_document_item(Arena& a, dagr::RestoreSeen& s, const DocumentItemAccessor& acc) {
@@ -881,13 +889,18 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_document_item();
     s.add(1, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(1, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_document_item(Arena& a, dagr::RestoreSeen& s, const DocumentItemAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::string> o;
       if (const auto got = acc.sku()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.document_item_store_, dagr::handle_index(h))).sku = std::move(o);
@@ -910,7 +923,26 @@ struct Serde {
       }
       (*dagr::slot(a.document_item_store_, dagr::handle_index(h))).price_minor = std::move(o);
     }
-    return h;
+  }
+
+  static void drain(Arena& a, dagr::RestoreSeen& s) {
+    dagr::RestoreSeen::Pending p{};
+    while (s.next(p)) {
+      const dagr::RestoreSeen::Restart fresh(s);
+      switch (p.type) {
+        case 2:
+          fill_document(a, s, DocumentAccessor(p.buf, p.pos), p.handle);
+          break;
+        case 0:
+          fill_document_meta(a, s, DocumentMetaAccessor(p.buf, p.pos), p.handle);
+          break;
+        case 1:
+          fill_document_item(a, s, DocumentItemAccessor(p.buf, p.pos), p.handle);
+          break;
+        default:
+          break;
+      }
+    }
   }
 
 };
@@ -943,6 +975,7 @@ inline dagr::Status Arena::restore(dagr::Bytes buf, std::size_t max_depth) {
   if (!opened.ok()) return opened.status();
   dagr::RestoreSeen seen(max_depth);
   root_ = detail::Serde::restore_document(*this, seen, opened.value());
+  detail::Serde::drain(*this, seen);   // the nodes reached by reference (spec/49 R1)
   if (seen.status() != dagr::Status::ok) {
     *this = Arena();
     return seen.status();

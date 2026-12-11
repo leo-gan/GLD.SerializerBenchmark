@@ -12,6 +12,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
+#include <utility>
 
 #include "fixed_writer.hpp"
 #include "reader.hpp"
@@ -304,6 +306,142 @@ inline void frame_sink_record(B& b, std::uint64_t type_id, bool doubly_linked) n
   b.append_tail(tail, n);
 }
 
+// ── The forward path (spec/41 §10.1) ─────────────────────────────────────────
+// A record whose fields are all bounded scalars has a size bound, so its append asks for
+// that much room ONCE and writes `[type id][size][fields]` front to back — no claim per
+// field — into the destination itself when it offers room (`room(n)` + `commit(len)`, as
+// `FixedDest` and `HeapDest` do), else into the builder (`room(n)`), and hands it over in
+// one write. Every `SinkForward` store writes the bytes of its backward twin in
+// fixed_writer.hpp: change one, change both.
+
+namespace detail {
+template <class D, class = void>
+struct has_room : std::false_type {};
+template <class D>
+struct has_room<D, std::void_t<decltype(std::declval<D&>().room(std::size_t{})),
+                               decltype(std::declval<D&>().commit(std::size_t{}))>> : std::true_type {};
+template <class B, class = void>
+struct builder_has_room : std::false_type {};
+template <class B>
+struct builder_has_room<B, std::void_t<decltype(std::declval<B&>().room(std::size_t{}))>> : std::true_type {};
+}  // namespace detail
+
+/// Room for a record of at most `n` bytes, written forward: in `dest` (`in_place` set) when
+/// it offers room, else in `b`, reset for it; nullptr when neither has it — store backward.
+/// Both are optional: a destination needs only `write`, a builder only what a store claims.
+template <class Dest, class B>
+inline std::uint8_t* sink_room(Dest& dest, B& b, std::size_t n, bool& in_place) noexcept {
+  if constexpr (detail::has_room<Dest>::value) {
+    if (std::uint8_t* p = dest.room(n)) {
+      in_place = true;
+      return p;
+    }
+  }
+  in_place = false;
+  if constexpr (detail::builder_has_room<B>::value) {
+    b.reset();
+    return b.room(n);
+  } else {
+    return nullptr;
+  }
+}
+
+/// Hands a record written forward to `dest`: committed when it was written there, else in
+/// one write.
+template <class Dest>
+inline Status sink_hand_over(Dest& dest, Bytes record, bool in_place) noexcept {
+  if constexpr (detail::has_room<Dest>::value) {
+    if (in_place) return dest.commit(record.size());
+  }
+  return dest.write(record);
+}
+
+/// A record of bounded scalars written front to back over room from `sink_room`: the fields
+/// from `lead` bytes in — room for the type id and the size at their bound — then `finish`.
+class SinkForward {
+ public:
+  SinkForward(std::uint8_t* room, std::size_t lead) noexcept : start_(room), fields_(room + lead), p_(room + lead) {}
+
+  /// `[tag][payload]` of a u16..i64 field — as `store_packed_int_field`.
+  template <class T>
+  void int_field(T v, std::uint64_t index, bool force_raw) noexcept {
+    const std::uint64_t lv = detail::leb_form(v);
+    if (!force_raw && leb_length(lv) < sizeof(T)) {
+      p_ += detail::put_leb(p_, index << 1);
+      p_ += detail::put_leb(p_, lv);
+      return;
+    }
+    p_ += detail::put_leb(p_, (index << 1) | 1u);
+    detail::put_le(p_, detail::fixed_form(v));
+    p_ += sizeof(T);
+  }
+
+  /// `[tag | 1][byte]` — as `store_packed_byte_field`.
+  void byte_field(std::uint8_t v, std::uint64_t index) noexcept {
+    p_ += detail::put_leb(p_, (index << 1) | 1u);
+    *p_++ = v;
+  }
+
+  /// An f32 / f64 field through the float codec — as `store_packed_f32` / `_f64` behind its tag.
+  void f32_field(float v, std::uint64_t index) noexcept { encoded(detail::encode_packed_f32(v, false), index); }
+  void f64_field(double v, std::uint64_t index) noexcept { encoded(detail::encode_packed_f64(v, false), index); }
+
+  /// A `raw` f32 / f64 field (spec 39): `[tag | 1][4 / 8 bytes]`.
+  void raw_f32_field(float v, std::uint64_t index) noexcept { fixed(detail::bits<std::uint32_t>(v), index); }
+  void raw_f64_field(double v, std::uint64_t index) noexcept { fixed(detail::bits<std::uint64_t>(v), index); }
+
+  /// An f16 / bf16 field — as `store_packed_half` behind its tag.
+  void half_field(float v, bool bf16, std::uint64_t index) noexcept {
+    const std::uint8_t special = detail::half_special(v);
+    if (special != 0xff) {
+      p_ += detail::put_leb(p_, index << 1);
+      *p_++ = special;
+      return;
+    }
+    fixed(bf16 ? f32_to_bf16_bits(v) : f32_to_f16_bits(v), index);
+  }
+
+  /// Puts `[type id][size]` in front of the fields — which move up when the size is
+  /// shorter than its bound — and, doubly linked, the span after them (as
+  /// `frame_sink_record`); the record's bytes, from the room's start.
+  Bytes finish(std::uint64_t type_id, bool doubly_linked) noexcept {
+    const std::size_t body = static_cast<std::size_t>(p_ - fields_);
+    std::uint8_t* q = start_ + detail::put_leb(start_, type_id);
+    q += detail::put_leb(q, body);
+    if (q != fields_) std::memmove(q, fields_, body);
+    std::uint8_t* end = q + body;
+    if (doubly_linked) {
+      std::uint64_t span = static_cast<std::uint64_t>(end - start_);
+      const std::size_t n = leb_length(span);
+      for (std::size_t i = 0; i < n; i++) {           // the LEB bytes, last byte first
+        const std::uint8_t low = static_cast<std::uint8_t>(span & 0x7fu);
+        span >>= 7;
+        end[n - 1 - i] = static_cast<std::uint8_t>(span != 0 ? low | 0x80u : low);
+      }
+      end += n;
+    }
+    return Bytes(start_, static_cast<std::size_t>(end - start_));
+  }
+
+ private:
+  void encoded(const detail::PackedFloat& f, std::uint64_t index) noexcept {
+    p_ += detail::put_leb(p_, (index << 1) | (f.raw ? 1u : 0u));
+    std::memcpy(p_, f.bytes, f.len);
+    p_ += f.len;
+  }
+
+  template <class U>
+  void fixed(U bits, std::uint64_t index) noexcept {
+    p_ += detail::put_leb(p_, (index << 1) | 1u);
+    detail::put_le(p_, bits);
+    p_ += sizeof(U);
+  }
+
+  std::uint8_t* start_;
+  std::uint8_t* fields_;
+  std::uint8_t* p_;
+};
+
 /// Stores the content of an ENUM record (spec 11 §2): its value — one raw byte for a
 /// byte-wide enum; a wider one as a LEB when that is shorter than its width — behind the
 /// size prefix every record content starts with.
@@ -339,6 +477,16 @@ class FixedDest {
     if (bytes.size() > cap_ - size_) return Status::buffer_full;
     if (!bytes.empty()) std::memcpy(data_ + size_, bytes.data(), bytes.size());
     size_ += bytes.size();
+    return Status::ok;
+  }
+
+  /// Writing IN PLACE (`sink_room`): `n` bytes right after what is written, or nullptr.
+  std::uint8_t* room(std::size_t n) noexcept { return n <= cap_ - size_ ? data_ + size_ : nullptr; }
+
+  /// Takes the `len` bytes written in place at what `room` returned.
+  Status commit(std::size_t len) noexcept {
+    if (len > cap_ - size_) return Status::buffer_full;
+    size_ += len;
     return Status::ok;
   }
 

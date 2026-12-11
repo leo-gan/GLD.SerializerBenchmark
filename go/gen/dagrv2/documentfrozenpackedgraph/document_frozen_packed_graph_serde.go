@@ -5,7 +5,7 @@ package documentfrozenpackedgraph
 import "dagrv2/dagr"
 
 func storeDocumentMeta(n DocumentMeta, b *dagr.Builder) dagr.NodeStoreRef {
-	if d, ok := b.StructLookup[n.key()]; ok {
+	if d, ok := b.Stored(n.key()); ok {
 		return dagr.NodeStoreRef{Off: d}
 	}
 	before := b.Cursor()
@@ -39,12 +39,12 @@ func storeDocumentMeta(n DocumentMeta, b *dagr.Builder) dagr.NodeStoreRef {
 	b.StoreBytes([]byte{byte(nbits >> 0)})
 	b.StoreLEB(uint64(b.Cursor() - before))
 	o := b.Cursor()
-	b.StructLookup[n.key()] = o
+	b.SetStored(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }
 
 func storeDocumentItem(n DocumentItem, b *dagr.Builder) dagr.NodeStoreRef {
-	if d, ok := b.StructLookup[n.key()]; ok {
+	if d, ok := b.Stored(n.key()); ok {
 		return dagr.NodeStoreRef{Off: d}
 	}
 	before := b.Cursor()
@@ -90,12 +90,12 @@ func storeDocumentItem(n DocumentItem, b *dagr.Builder) dagr.NodeStoreRef {
 	b.StoreBytes([]byte{byte(nbits >> 0)})
 	b.StoreLEB(uint64(b.Cursor() - before))
 	o := b.Cursor()
-	b.StructLookup[n.key()] = o
+	b.SetStored(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }
 
 func storeDocument(n Document, b *dagr.Builder) dagr.NodeStoreRef {
-	if d, ok := b.StructLookup[n.key()]; ok {
+	if d, ok := b.Stored(n.key()); ok {
 		return dagr.NodeStoreRef{Off: d}
 	}
 	before := b.Cursor()
@@ -141,7 +141,7 @@ func storeDocument(n Document, b *dagr.Builder) dagr.NodeStoreRef {
 	b.StoreBytes([]byte{byte(nbits >> 0)})
 	b.StoreLEB(uint64(b.Cursor() - before))
 	o := b.Cursor()
-	b.StructLookup[n.key()] = o
+	b.SetStored(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }
 

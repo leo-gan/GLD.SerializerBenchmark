@@ -60,55 +60,79 @@ class DagrNode:
 
 # ── cycle-aware structural helpers (visited-set guarded) ─────────────────────
 
-def _repr(v, seen):
+#: How deep `_hash` and `_repr` unfold a value. Past it a node hashes as its type and prints
+#: as `…`, so a long chain of references (spec/49) costs neither a deep stack nor a huge string.
+#: Equal values unfold alike, so they still hash alike.
+_UNFOLD = 64
+
+
+def _repr(v, seen, depth=0):
     if isinstance(v, DagrNode):
         if id(v) in seen:
             return f"{v.type_name}@…"            # back-reference (shared / cycle)
+        if depth >= _UNFOLD:
+            return f"{v.type_name}(…)"
         seen = seen | {id(v)}
-        inner = ", ".join(f"{k}={_repr(val, seen)}" for k, val in v.fields.items())
+        inner = ", ".join(f"{k}={_repr(val, seen, depth + 1)}" for k, val in v.fields.items())
         return f"{v.type_name}({inner})"
     if isinstance(v, DagrUnion):
-        return f"{v.tag}({_repr(v.value, seen)})"
+        return f"{v.tag}({_repr(v.value, seen, depth)})"
     if isinstance(v, list):
-        return "[" + ", ".join(_repr(x, seen) for x in v) + "]"
+        return "[" + ", ".join(_repr(x, seen, depth) for x in v) + "]"
     return repr(v)
 
 
-def _hash(v, seen):
+def _hash(v, seen, depth=0):
     if isinstance(v, DagrNode):
         if id(v) in seen:
             return hash(("<cycle>", v.type_name))
+        if depth >= _UNFOLD:
+            return hash(v.type_name)
         seen = seen | {id(v)}
         h = hash(v.type_name)
         for k, val in v.fields.items():
-            h = (h * 1000003) ^ hash(k) ^ _hash(val, seen)
+            h = (h * 1000003) ^ hash(k) ^ _hash(val, seen, depth + 1)
         return h & 0x7FFFFFFFFFFFFFFF
     if isinstance(v, DagrUnion):
-        return (hash(v.tag) * 1000003) ^ _hash(v.value, seen)
+        return (hash(v.tag) * 1000003) ^ _hash(v.value, seen, depth)
     if isinstance(v, list):
         h = 0x345678
         for x in v:
-            h = (h * 1000003) ^ _hash(x, seen)
+            h = (h * 1000003) ^ _hash(x, seen, depth)
         return h & 0x7FFFFFFFFFFFFFFF
     return hash(v)
 
 
 def _eq(a, b, seen):
-    if isinstance(a, DagrNode) and isinstance(b, DagrNode):
-        if a.type_name != b.type_name:
+    """Structural equality of two values, graphs with shared nodes and cycles included: a pair
+    of nodes already being compared is assumed equal (a bisimulation). The walk keeps its own
+    worklist, so a long chain of references doesn't deepen the stack (spec/49)."""
+    work = [(a, b)]
+    while work:
+        a, b = work.pop()
+        if isinstance(a, DagrNode) and isinstance(b, DagrNode):
+            if a.type_name != b.type_name:
+                return False
+            key = (id(a), id(b))
+            if key in seen:
+                continue                          # assume-equal on a repeated pair
+            seen.add(key)
+            if a.fields.keys() != b.fields.keys():
+                return False
+            work.extend((a.fields[k], b.fields[k]) for k in a.fields)
+        elif isinstance(a, DagrUnion) and isinstance(b, DagrUnion):
+            if a.tag != b.tag:
+                return False
+            work.append((a.value, b.value))
+        elif isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                return False
+            work.extend(zip(a, b))
+        elif isinstance(a, (DagrNode, DagrUnion, list)) or isinstance(b, (DagrNode, DagrUnion, list)):
             return False
-        key = (id(a), id(b))
-        if key in seen:
-            return True                           # assume-equal on a repeated pair
-        seen = seen | {key}
-        if a.fields.keys() != b.fields.keys():
+        elif a != b:
             return False
-        return all(_eq(a.fields[k], b.fields[k], seen) for k in a.fields)
-    if isinstance(a, DagrUnion) and isinstance(b, DagrUnion):
-        return a.tag == b.tag and _eq(a.value, b.value, seen)
-    if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_eq(x, y, seen) for x, y in zip(a, b))
-    return a == b
+    return True
 
 
 # ── Per-call schema facts ─────────────────────────────────────────────────────

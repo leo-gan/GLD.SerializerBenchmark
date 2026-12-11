@@ -476,7 +476,8 @@ pub fn read_string(data: &[u8], at: usize) -> Result<String, DagrError> {
     let (len, lb) = read_leb(data, at)?;
     let end = at.checked_add(lb).and_then(|x| x.checked_add(len as usize)).ok_or(DagrError::InvalidData)?;
     let bytes = data.get(at + lb..end).ok_or(DagrError::InvalidData)?;
-    Ok(String::from_utf8_lossy(bytes).into_owned())
+    // spec/49 U1/U2: invalid text is an error, never replaced
+    Ok(str_from(bytes).ok_or(DagrError::InvalidUtf8)?.to_owned())
 }
 #[cfg(not(dagr_no_alloc))]
 pub fn read_blob(data: &[u8], at: usize) -> Result<Vec<u8>, DagrError> {
@@ -855,7 +856,98 @@ pub struct CycleId { pub type_id: u64, pub index: usize }
 pub enum DagrError { StaleReference, CycleWhilePackedStoring, InvalidData,
     /// A fixed-capacity destination or scratch slice is exhausted (36 §4). Nothing past the
     /// failing write was committed.
-    BufferFull }
+    BufferFull,
+    /// A restore met values nested deeper than `MAX_DEPTH` (spec/48).
+    TooDeep,
+    /// A utf8 value is not well-formed UTF-8 (spec/49 U1).
+    InvalidUtf8 }
+
+/// The depth every walk over the data is bounded by, in every target (spec/48): each node
+/// value and each union value entered is one level, the root included, and a path of
+/// MAX_DEPTH levels is read. A megabyte of bytes can nest packed values half a million deep.
+pub const MAX_DEPTH: u32 = 128;
+/// One level deeper in an eager restore. An error aborts the whole restore, so only a
+/// successful level is released (`depth_leave`).
+#[cfg(not(dagr_no_std))]
+#[inline]
+pub fn depth_enter(cache: &mut RestoreCache) -> Result<(), DagrError> {
+    if cache.depth >= MAX_DEPTH { return Err(DagrError::TooDeep); }
+    cache.depth += 1;
+    Ok(())
+}
+#[cfg(not(dagr_no_std))]
+#[inline]
+pub fn depth_leave(cache: &mut RestoreCache) { cache.depth -= 1; }
+/// A raw-embedded graph is restored with a cache of its own: it continues the depth.
+#[cfg(not(dagr_no_std))]
+#[inline]
+pub fn depth_carry(from: &RestoreCache, to: &mut RestoreCache) { to.depth = from.depth; }
+/// An eager restore's state (spec/49 R1): the node index of every position already restored
+/// (the map), the regular and frozen nodes reached by reference whose fields are still to
+/// restore — `(type id, position, index)`, filled by the graph's `_drain_pending`, not by
+/// nested calls, so a chain of references costs heap, not stack — and the depth (spec/48).
+/// The depth is a field, not an entry of the map: each node enters and leaves a level, and a
+/// queued fill saves and restarts it, so as a map entry it cost five SipHash lookups per node
+/// and doubled the restore of a flat graph (2026-12-09).
+/// The hash of a restore's identity map. Its keys are `(type id, buffer position)`, two
+/// integers, so a keyed byte-string hash (SipHash, std's default) is wasted work: it was half
+/// of a flat graph's eager restore. It also buys no protection: positions are bounded by the
+/// buffer's length N, so only ~sqrt(N) nodes can be placed to share a bucket, and probing them
+/// costs ~N, the order of reading the buffer anyway.
+///
+/// The mixer is wyhash's folded multiply (a 64x64 -> 128-bit product, halves XORed), by Wang
+/// Yi, public domain: https://github.com/wangyi-fudan/wyhash. The two constants are
+/// rapidhash's default secrets, by Nicolas De Carli, MIT licence:
+/// https://github.com/Nicoshev/rapidhash. Only this integer step is taken from them.
+#[cfg(not(dagr_no_std))]
+#[derive(Default, Clone, Copy)]
+pub struct PosHasher(u64);
+#[cfg(not(dagr_no_std))]
+impl PosHasher {
+    const S0: u64 = 0x2d35_8dcc_aa6c_78a5;
+    const S1: u64 = 0x8bb8_4b93_962e_acc9;
+    #[inline]
+    fn mix(a: u64, b: u64) -> u64 {
+        let r = (a as u128).wrapping_mul(b as u128);
+        (r as u64) ^ ((r >> 64) as u64)
+    }
+}
+#[cfg(not(dagr_no_std))]
+impl core::hash::Hasher for PosHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) { for &b in bytes { self.write_u64(b as u64); } }
+    #[inline]
+    fn write_u64(&mut self, x: u64) { self.0 = Self::mix(self.0 ^ x ^ Self::S0, Self::S1); }
+    #[inline]
+    fn write_usize(&mut self, x: usize) { self.write_u64(x as u64); }
+    #[inline]
+    fn finish(&self) -> u64 { self.0 }
+}
+#[cfg(not(dagr_no_std))]
+pub type PosMap<V> = HashMap<(u64, usize), V, core::hash::BuildHasherDefault<PosHasher>>;
+#[cfg(not(dagr_no_std))]
+pub use std::collections::hash_map::Entry as CacheEntry;
+#[cfg(not(dagr_no_std))]
+#[derive(Default)]
+pub struct RestoreCache { map: PosMap<u32>, pub pending: Vec<(u64, usize, u32)>, depth: u32 }
+#[cfg(not(dagr_no_std))]
+impl RestoreCache {
+    pub fn new() -> Self { Self::default() }
+    /// The depth the restore is at; a queued fill starts again at 0.
+    #[inline]
+    pub fn depth(&self) -> u32 { self.depth }
+    #[inline]
+    pub fn set_depth(&mut self, d: u32) { self.depth = d; }
+}
+#[cfg(not(dagr_no_std))]
+impl core::ops::Deref for RestoreCache {
+    type Target = PosMap<u32>;
+    fn deref(&self) -> &Self::Target { &self.map }
+}
+#[cfg(not(dagr_no_std))]
+impl core::ops::DerefMut for RestoreCache {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.map }
+}
 
 // ── no_std writer / reader seams ("spec/36-no-std-rust-builders-and-readers.md" §4–§6) ──────
 
@@ -867,7 +959,7 @@ pub fn read_blob_slice(data: &[u8], at: usize) -> Result<&[u8], DagrError> {
 }
 /// Borrowed `[LEB len][utf8]` string at `at` — the core-tier counterpart of `read_string`.
 pub fn read_str_slice(data: &[u8], at: usize) -> Result<&str, DagrError> {
-    str_from(read_blob_slice(data, at)?).ok_or(DagrError::InvalidData)
+    str_from(read_blob_slice(data, at)?).ok_or(DagrError::InvalidUtf8)
 }
 /// `&data[start..start + len]`, or an empty slice when that range is not inside `data` (or
 /// overflows) — for the eager sink decoders, which must not panic on a truncated or hostile
@@ -970,6 +1062,10 @@ pub trait PackedSink {
     fn append_tail(&mut self, bytes: &[u8]) -> Result<(), DagrError>;
     /// The bytes written so far, in wire order.
     fn record_bytes(&self) -> &[u8];
+    /// `n` bytes below what is written that may be written FORWARD without storing them —
+    /// what a sink record of bounded scalars is written into (`SinkForward`) — or `None`
+    /// (the default): the record is then stored backward, as ever.
+    #[inline] fn room(&mut self, _n: usize) -> Option<&mut [u8]> { None }
 
     #[inline] fn store_u8(&mut self, v: u8) -> Result<(), DagrError> { self.store_raw(&[v]) }
     #[inline] fn store_u16(&mut self, v: u16) -> Result<(), DagrError> { self.store_raw(&v.to_le_bytes()) }
@@ -1158,6 +1254,11 @@ impl PackedSink for FixedBuilder<'_> {
         Ok(())
     }
     #[inline] fn record_bytes(&self) -> &[u8] { &self.buf[self.buf.len() - self.cursor..] }
+    #[inline] fn room(&mut self, n: usize) -> Option<&mut [u8]> {
+        let end = self.buf.len() - self.cursor;
+        if end < n { return None; }
+        Some(&mut self.buf[end - n..end])
+    }
 }
 
 #[cfg(not(dagr_no_std))]
@@ -1188,6 +1289,11 @@ impl PackedSink for DagrBuilder {
         Ok(())
     }
     #[inline] fn record_bytes(&self) -> &[u8] { DagrBuilder::record_bytes(self) }
+    #[inline] fn room(&mut self, n: usize) -> Option<&mut [u8]> {
+        self.reserve(n);
+        let end = self.left_cursor();
+        Some(&mut self.buf[end - n..end])
+    }
     #[inline] fn store_u8(&mut self, v: u8) -> Result<(), DagrError> { DagrBuilder::store_u8(self, v); Ok(()) }
     #[inline] fn store_u16(&mut self, v: u16) -> Result<(), DagrError> { DagrBuilder::store_u16(self, v); Ok(()) }
     #[inline] fn store_u32(&mut self, v: u32) -> Result<(), DagrError> { DagrBuilder::store_u32(self, v); Ok(()) }
@@ -1259,6 +1365,141 @@ impl<F: FnMut(RecordRange, &[u8])> SinkObserver for F {
     #[inline] fn observe(&mut self, range: RecordRange, bytes: &[u8]) { self(range, bytes) }
 }
 
+/// A sink record of bounded scalars written FRONT TO BACK (spec/36 §5.1) into room a builder
+/// gave (`PackedSink::room`): its fields from `lead` bytes in — room for the type id and the
+/// size at their bound — then `finish` puts `[type id][size]` in front and, doubly linked, the
+/// span behind. No store per field, no `Result` per store. Every method writes the bytes of
+/// the backward store the generated `store_packed` body makes for that field kind: change
+/// one, change both (gated by the forward sink suite).
+pub struct SinkForward<'r> { buf: &'r mut [u8], fields: usize, p: usize }
+
+impl<'r> SinkForward<'r> {
+    #[inline] pub fn new(buf: &'r mut [u8], lead: usize) -> Self { SinkForward { buf, fields: lead, p: lead } }
+    #[inline] fn leb(&mut self, mut v: u64) {
+        while v >= 0x80 {
+            self.buf[self.p] = (v as u8) | 0x80;
+            v >>= 7;
+            self.p += 1;
+        }
+        self.buf[self.p] = v as u8;
+        self.p += 1;
+    }
+    #[inline] fn raw<const W: usize>(&mut self, bytes: [u8; W]) {
+        self.buf[self.p..self.p + W].copy_from_slice(&bytes);
+        self.p += W;
+    }
+    /// The low `W` bytes of `v`, little-endian.
+    #[inline] fn low<const W: usize>(v: u64) -> [u8; W] {
+        let all = v.to_le_bytes();
+        let mut out = [0u8; W];
+        out.copy_from_slice(&all[..W]);
+        out
+    }
+    #[inline] fn tagged_byte(&mut self, tag: u64, v: u8) {
+        self.leb(tag);
+        self.buf[self.p] = v;
+        self.p += 1;
+    }
+    /// `[tag][payload]` of a u16..u64 field (an enum's raw value): a LEB when shorter than `W` bytes.
+    #[inline] pub fn uint<const W: usize>(&mut self, v: u64, index: u64, raw: bool) {
+        if !raw && leb_length(v) < W {
+            self.leb(index << 1);
+            self.leb(v);
+        } else {
+            self.leb((index << 1) | 1);
+            self.raw(Self::low::<W>(v));
+        }
+    }
+    /// `[tag][payload]` of an i16..i64 field: its ZigZag LEB when shorter than `W` bytes.
+    #[inline] pub fn int<const W: usize>(&mut self, v: i64, index: u64, raw: bool) {
+        let zz = to_zigzag(v);
+        if !raw && leb_length(zz) < W {
+            self.leb(index << 1);
+            self.leb(zz);
+        } else {
+            self.leb((index << 1) | 1);
+            self.raw(Self::low::<W>(v as u64));
+        }
+    }
+    /// `[tag | 1][byte]` — u8, i8, bool and byte-wide enums.
+    #[inline] pub fn byte(&mut self, v: u8, index: u64) { self.tagged_byte((index << 1) | 1, v); }
+    /// A `raw` f32 / f64 field (spec 39): `[tag | 1][4 / 8 bytes]`.
+    #[inline] pub fn raw_f32(&mut self, v: f32, index: u64) { self.leb((index << 1) | 1); self.raw(v.to_le_bytes()); }
+    #[inline] pub fn raw_f64(&mut self, v: f64, index: u64) { self.leb((index << 1) | 1); self.raw(v.to_le_bytes()); }
+    /// An f16 / bf16 field: ±0, NaN and ±infinity as their one tag byte, else the two bytes.
+    #[inline] pub fn half(&mut self, v: f32, bf16: bool, index: u64) {
+        if v == 0.0_f32 { self.tagged_byte(index << 1, if v.is_sign_negative() { 1 } else { 0 }); }
+        else if v.is_nan() { self.tagged_byte(index << 1, 0x04); }
+        else if v.is_infinite() { self.tagged_byte(index << 1, if v.is_sign_negative() { 3 } else { 2 }); }
+        else {
+            self.leb((index << 1) | 1);
+            self.raw((if bf16 { f32_to_bf16_bits(v) } else { f32_to_f16_bits_lossy(v) }).to_le_bytes());
+        }
+    }
+    /// An f32 field through the float codec — as `DagrBuilder::store_packed_f32` behind its tag.
+    #[inline] pub fn f32(&mut self, v: f32, index: u64) {
+        let ubits = v.to_bits();
+        if ubits << 1 == 0 { return self.tagged_byte(index << 1, (ubits >> 31) as u8); }
+        if (ubits >> 23) & 0xFF == 0xFF {
+            return self.tagged_byte(index << 1, if ubits & 0x7F_FFFF != 0 { 0x04 } else if ubits >> 31 != 0 { 0x03 } else { 0x02 });
+        }
+        let iv = v as i64;
+        if (iv as f32) == v {
+            let zz = to_zigzag(iv);
+            if leb_length(zz) < 4 { self.tagged_byte(index << 1, 0x05); return self.leb(zz); }
+        }
+        if ubits & 0x1FFF == 0 {
+            let bits16 = f32_to_f16_bits_lossy(v);
+            if f16_bits_to_f32(bits16) == v { self.tagged_byte(index << 1, 0x06); return self.raw(bits16.to_le_bytes()); }
+        }
+        self.leb((index << 1) | 1);
+        self.raw(v.to_le_bytes());
+    }
+    /// An f64 field through the float codec — as `DagrBuilder::store_packed_f64` behind its tag.
+    #[inline] pub fn f64(&mut self, v: f64, index: u64) {
+        let ubits = v.to_bits();
+        if ubits << 1 == 0 { return self.tagged_byte(index << 1, (ubits >> 63) as u8); }
+        if (ubits >> 52) & 0x7FF == 0x7FF {
+            return self.tagged_byte(index << 1, if ubits & 0xF_FFFF_FFFF_FFFF != 0 { 0x04 } else if ubits >> 63 != 0 { 0x03 } else { 0x02 });
+        }
+        let iv = v as i64;
+        if (iv as f64) == v {
+            let zz = to_zigzag(iv);
+            if leb_length(zz) < 8 { self.tagged_byte(index << 1, 0x05); return self.leb(zz); }
+        }
+        let f32v = v as f32;
+        if (f32v as f64) == v {
+            if f32v.to_bits() & 0x1FFF == 0 {
+                let bits16 = f32_to_f16_bits_lossy(f32v);
+                if f16_bits_to_f32(bits16) == f32v { self.tagged_byte(index << 1, 0x06); return self.raw(bits16.to_le_bytes()); }
+            }
+            self.tagged_byte(index << 1, 0x07);
+            return self.raw(f32v.to_le_bytes());
+        }
+        self.leb((index << 1) | 1);
+        self.raw(v.to_le_bytes());
+    }
+    /// Puts `[type id][size]` in front of the fields — which move up when the size is shorter
+    /// than its bound — and, doubly linked, the span (an RLEB) behind; the record's bytes.
+    pub fn finish(self, type_id: u64, doubly_linked: bool) -> &'r [u8] {
+        let SinkForward { buf, fields, p } = self;
+        let body = p - fields;
+        let mut w = SinkForward { buf, fields: 0, p: 0 };
+        w.leb(type_id);
+        w.leb(body as u64);
+        let q = w.p;
+        if q != fields { w.buf.copy_within(fields..p, q); }
+        let mut end = q + body;
+        if doubly_linked {
+            let (rl, rn) = rleb_bytes(end as u64);
+            w.buf[end..end + rn].copy_from_slice(&rl[..rn]);
+            end += rn;
+        }
+        let buf = w.buf;
+        &buf[..end]
+    }
+}
+
 /// The std writer's replaceable, boxed observer (`set_observer` / `clear_observer`).
 #[cfg(not(dagr_no_std))]
 #[derive(Default)]
@@ -1326,6 +1567,9 @@ pub struct DagrBuilder {
     // Bytes that will PRECEDE the finished buffer in whatever carries it (12 §14): finish
     // padding aligns `alignment_offset + length`. Configuration — `reset` keeps it.
     alignment_offset: usize,
+    // How many times this builder was `reset`, + 1. A reference into the buffer (spec/51) carries
+    // the pass it was made in: after a `reset` its offset means nothing.
+    pass: u32,
 }
 
 fn _next_pow2(mut x: usize) -> usize {
@@ -1401,8 +1645,12 @@ impl DagrBuilder {
             reserve_field_pointer_size: rfps,
             elide_defaults: true,
             alignment_offset: 0,
+            pass: 1,
         }
     }
+
+    /// The current pass: 1 for a new builder, one more after each `reset` (spec/51).
+    #[inline] pub fn pass(&self) -> u32 { self.pass }
 
     /// The number of bytes that will PRECEDE the finished buffer in whatever carries it — a
     /// frame header, a length word (12 §14). Finish padding then makes `offset + length` a
@@ -1459,6 +1707,7 @@ impl DagrBuilder {
     /// records into one output buffer without allocating a builder per record.
     pub fn reset(&mut self) {
         self.cursor = 0;
+        self.pass = self.pass.wrapping_add(1).max(1);
         self.string_cache.clear();
         self.vtable_cache.clear();
         self.vtable_cache_wide.clear();
@@ -2407,7 +2656,7 @@ dagr_bulk!(PackedF32Array,f32,mode); dagr_bulk!(PackedF64Array,f64,mode);
     let s = data.get(at + lb..end).ok_or(DagrError::InvalidData)?;
     Ok((s, lb + len as usize))
 }
-#[inline] pub fn pk_str_from(s: &[u8]) -> Result<&str, DagrError> { str_from(s).ok_or(DagrError::InvalidData) }
+#[inline] pub fn pk_str_from(s: &[u8]) -> Result<&str, DagrError> { str_from(s).ok_or(DagrError::InvalidUtf8) }
 #[inline] pub fn pk_bytes_from(s: &[u8]) -> Result<&[u8], DagrError> { Ok(s) }
 
 macro_rules! dagr_pk_slice {
@@ -2469,6 +2718,28 @@ macro_rules! dagr_vt_fixed {
             #[inline] pub fn len(&self)->usize{self.len} #[inline] pub fn is_empty(&self)->bool{self.len==0}
             #[inline] pub fn get(&self, i: usize)->Result<$ty,DagrError>{ if i>=self.len {return Err(DagrError::InvalidData);} $rd(self.data, self.base + i*$sz) }
             #[inline] pub fn iter(&self)->$ai<'a>{$ai{data:self.data,base:self.base,len:self.len,idx:0}}
+            /// The elements in place (zero-copy, Go's `{F}View()`): `Some` when the element type
+            /// is the wire width (not f16 / bf16), the block is in bounds, the target
+            /// little-endian, and the block naturally aligned in memory (an `aligned(N)` array
+            /// of a buffer whose base is aligned, e.g. an mmap); else `None`, and `get` /
+            /// `iter` / `to_vec` still read it.
+            #[inline] pub fn view(&self) -> Option<&'a [$ty]> {
+                #[cfg(target_endian = "little")]
+                {
+                    // f16 / bf16 decode 2 wire bytes into an f32: no view of those
+                    if core::mem::size_of::<$ty>() != $sz { return None; }
+                    let nb = self.len.checked_mul($sz)?;
+                    let end = self.base.checked_add(nb)?;
+                    if end > self.data.len() { return None; }
+                    if self.len == 0 { return Some(&[]); }
+                    let p = self.data[self.base..end].as_ptr();
+                    if (p as usize) % core::mem::align_of::<$ty>() != 0 { return None; }
+                    // SAFETY: in bounds, aligned, and every bit pattern is a valid $ty.
+                    return Some(unsafe { core::slice::from_raw_parts(p as *const $ty, self.len) });
+                }
+                #[cfg(not(target_endian = "little"))]
+                { None }
+            }
         }
         impl<'a> IntoIterator for &$a<'a> { type Item=Result<$ty,DagrError>; type IntoIter=$ai<'a>; #[inline] fn into_iter(self)->$ai<'a>{self.iter()} }
         pub struct $ai<'a> { data: &'a [u8], base: usize, len: usize, idx: usize }

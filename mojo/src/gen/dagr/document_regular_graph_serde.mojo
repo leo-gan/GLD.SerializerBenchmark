@@ -73,12 +73,14 @@ def _store_document[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: Docume
     if _r.is_pending or _r.off != -1:
         return _r
     var _c3 = -1
-    var _bi3 = h._index()
-    var _refs3 = b.take_refs()
-    for _k3 in range(len(a._arr_document[_bi3].items) - 1, -1, -1):
-        _refs3.append(_store_document_item(b, a, DocumentItem[o](h._a, a._arr_document[_bi3].items[_k3])))
-    _c3 = b.store_node_ref_array(_refs3)
-    b.return_refs(_refs3^)
+    var _p3 = h.has_items()
+    if _p3:
+        var _bi3 = h._index()
+        var _refs3 = b.take_refs()
+        for _k3 in range(len(a._arr_document[_bi3].items) - 1, -1, -1):
+            _refs3.append(_store_document_item(b, a, DocumentItem[o](h._a, a._arr_document[_bi3].items[_k3])))
+        _c3 = b.store_node_ref_array(_refs3)
+        b.return_refs(_refs3^)
     var _c2 = nil_ref()
     var _p2 = h.meta()
     if _p2:
@@ -87,7 +89,9 @@ def _store_document[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: Docume
     var _p0 = Bool(a._arr_document[h._index()].id)
     if _p0:
         _c0 = b.store_utf8(a._arr_document[h._index()].id.value(), True)
-    var _off3 = b.store_forward_pointer(_c3)
+    var _off3 = -1
+    if _p3:
+        _off3 = b.store_forward_pointer(_c3)
     var _off2 = -1
     if _p2:
         _off2 = b.store_bidirectional_pointer(_c2)

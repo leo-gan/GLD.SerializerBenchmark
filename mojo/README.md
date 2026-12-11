@@ -24,10 +24,10 @@ Native Mojo 1.1 benchmark runner for Data Model v2 fixtures (`message`, `documen
 | gld-hdf5 | Binary | leo-gan/gld-hdf5 0.2.0 | One contiguous float64 `grid` dataset. The window is a slice of the decoded file (vendored sources; no libhdf5) |
 | gld-netcdf | Binary | leo-gan/gld-hdf5 0.2.0 | NetCDF-4 float64 variables for the five suite types |
 | gld-adios2 | Binary | leo-gan/gld-hdf5 0.2.0 | BP5 directory framed as bytes; one float64 variable |
-| dagr-packed | Schema | dagr 2026.10.1 (generator) | Generated from `schemas/v2/dagr/schema.py` into `src/gen/dagr/`: generated direct builder into one reused `Builder` (`write_{root}_graph_direct`), lazy reader decode (`read_{root}_root`) |
-| dagr-regular | Schema | dagr 2026.10.1 (generator) | Same schema, `<Type>RegularGraph` (all nodes `regular`, vtables): no direct builder for this layout, so the suite value is copied into the generated arena and written with `write_{root}_graph(b, arena)` into a reused per-graph `Builder` (both timed); lazy reader decode |
-| dagr-frozen | Schema | dagr 2026.10.1 (generator) | Same schema, `<Type>FrozenGraph` (all nodes `frozen`, fixed layout, no evolution): generated arena + `write_{root}_graph` into a reused `Builder` (both timed); lazy reader decode |
-| dagr-frozen-packed | Schema | dagr 2026.10.1 (generator) | Same schema, `<Type>FrozenPackedGraph` (all nodes `frozen` + `packed`): generated direct builder into one reused `Builder`, like `dagr-packed`; lazy reader decode |
+| dagr-packed | Schema | dagr 2026.12.0 (generator) | Generated from `schemas/v2/dagr/schema.py` into `src/gen/dagr/`: generated direct builder into one reused `Builder` (`write_{root}_graph_direct`), lazy reader decode (`read_{root}_root`) |
+| dagr-regular | Schema | dagr 2026.12.0 (generator) | Same schema, `<Type>RegularGraph` (all nodes `regular`, vtables): no direct builder for this layout, so the suite value is copied into the generated arena and written with `write_{root}_graph(b, arena)` into a reused per-graph `Builder` (both timed); lazy reader decode |
+| dagr-frozen | Schema | dagr 2026.12.0 (generator) | Same schema, `<Type>FrozenGraph` (all nodes `frozen`, fixed layout, no evolution): generated arena + `write_{root}_graph` into a reused `Builder` (both timed); lazy reader decode |
+| dagr-frozen-packed | Schema | dagr 2026.12.0 (generator) | Same schema, `<Type>FrozenPackedGraph` (all nodes `frozen` + `packed`): generated direct builder into one reused `Builder`, like `dagr-packed`; lazy reader decode |
 | arrow-ipc | Columnar | leo-gan/gld-arrow 0.2.0 | IPC stream `encode_ipc_stream` / `decode_ipc_stream` on columnar types (vendored sources) |
 | parquet | Columnar | leo-gan/gld-parquet 0.2.0 | Parquet file with Snappy pages (vendored sources) |
 | parquet-uncompressed | Columnar | leo-gan/gld-parquet 0.2.0 | Same writer with page compression off |

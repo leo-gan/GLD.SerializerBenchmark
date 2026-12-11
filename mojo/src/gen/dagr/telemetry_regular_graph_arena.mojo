@@ -89,6 +89,8 @@ struct TelemetryValues(Copyable, Movable):
     var ts: Optional[Int64]
     var tags: List[String]
     var values: List[Float64]
+    var _has_tags: Bool
+    var _has_values: Bool
 
 @fieldwise_init
 struct Telemetry[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writable, Hashable, Equatable):
@@ -119,11 +121,23 @@ struct Telemetry[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Wr
     def tags(self) -> List[String]:
         return self._a[]._arr_telemetry[self._i()].tags.copy()
     def set_tags(self, var v: List[String]):
+        self._mut()[]._arr_telemetry[self._i()]._has_tags = True
         self._mut()[]._arr_telemetry[self._i()].tags = v^
     def values(self) -> List[Float64]:
         return self._a[]._arr_telemetry[self._i()].values.copy()
     def set_values(self, var v: List[Float64]):
+        self._mut()[]._arr_telemetry[self._i()]._has_values = True
         self._mut()[]._arr_telemetry[self._i()].values = v^
+    def has_tags(self) -> Bool:
+        return self._a[]._arr_telemetry[self._i()]._has_tags or len(self._a[]._arr_telemetry[self._i()].tags) > 0
+    def clear_tags(self):
+        self._mut()[]._arr_telemetry[self._i()].tags.clear()
+        self._mut()[]._arr_telemetry[self._i()]._has_tags = False
+    def has_values(self) -> Bool:
+        return self._a[]._arr_telemetry[self._i()]._has_values or len(self._a[]._arr_telemetry[self._i()].values) > 0
+    def clear_values(self):
+        self._mut()[]._arr_telemetry[self._i()].values.clear()
+        self._mut()[]._arr_telemetry[self._i()]._has_values = False
     def write_to[W: Writer](self, mut writer: W):
         var seen = Set[NodeKey]()
         self._repr_cyc(writer, seen)
@@ -215,7 +229,7 @@ struct TelemetryRegularGraphArena(Movable):
     def new_telemetry[o: Origin[mut=False], //](ref [o] self, var source: String = String(""), var ts: Int64 = Int64(0)) -> Telemetry[o]:
         var up = Pointer[TelemetryRegularGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
         var idx = len(self._arr_telemetry)
-        up[]._arr_telemetry.append(TelemetryValues(source=Optional(source^), ts=Optional(ts), tags=List[String](), values=List[Float64]()))
+        up[]._arr_telemetry.append(TelemetryValues(source=Optional(source^), ts=Optional(ts), tags=List[String](), values=List[Float64](), _has_tags=False, _has_values=False))
         return Telemetry[o](Pointer(to=self), _pack(0, idx))
     def root[o: Origin[mut=False], //](ref [o] self) -> Optional[Telemetry[o]]:
         if not self._root:

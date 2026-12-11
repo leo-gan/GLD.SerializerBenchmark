@@ -25,7 +25,10 @@ func NewStringsAccessor(buf []byte, pos int) StringsAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -48,6 +51,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewStringsAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewStringsAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewStringsAccessorFromScan(buf []byte, pos int, p [1]int, raw uint64) StringsAccessor {
+	return StringsAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -149,15 +160,17 @@ type Strings struct {
 	Items dagr.Opt[[]string]
 }
 
-func restoreStrings(acc StringsAccessor) Strings {
+func restoreStrings(acc StringsAccessor, d int) Strings {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec Strings
 	{
 		if cnt, ok := acc.ItemsLen(); ok {
+			dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
 			s := make([]string, cnt)
 			it := acc.ItemsIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = e
+				s[i] = dagr.Text(e)
 			}
 			rec.Items = dagr.Some(s)
 		}
@@ -165,9 +178,79 @@ func restoreStrings(acc StringsAccessor) Strings {
 	return rec
 }
 
+func decStrings(buf []byte, pos int, rec *Strings, d int) {
+	d = dagr.Deeper(d) // one level (spec/48)
+	acc := StringsAccessor{buf: buf, pos: pos}
+	for i := range acc.p {
+		acc.p[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor := es
+	last := -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last {
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			acc.p[0] = pl
+			if raw {
+				acc.raw |= 1 << 0
+			}
+			{
+				if cnt, ok := acc.ItemsLen(); ok {
+					dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
+					s := make([]string, cnt)
+					it := acc.ItemsIter()
+					for i := 0; i < cnt; i++ {
+						e, _ := it.Next()
+						s[i] = dagr.Text(e)
+					}
+					rec.Items = dagr.Some(s)
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		default:
+			break scan
+		}
+	}
+	if acc.p[0] < 0 {
+		{
+			if cnt, ok := acc.ItemsLen(); ok {
+				dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
+				s := make([]string, cnt)
+				it := acc.ItemsIter()
+				for i := 0; i < cnt; i++ {
+					e, _ := it.Next()
+					s[i] = dagr.Text(e)
+				}
+				rec.Items = dagr.Some(s)
+			}
+		}
+	}
+}
+
 // RestoreStrings decodes one Strings (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
-func RestoreStrings(acc StringsAccessor) Strings { return restoreStrings(acc) }
+func RestoreStrings(acc StringsAccessor) Strings {
+	return restoreStrings(acc, 0)
+}
+
+// RestoreStringsDepth is RestoreStrings for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreStringsDepth(acc StringsAccessor, d int) Strings {
+	return restoreStrings(acc, d)
+}
 
 func storeStrings(n Strings, b *dagr.Builder) dagr.NodeStoreRef {
 	buf, i := b.Take()
@@ -250,8 +333,9 @@ func RestoreStringsGraphValues(buf []byte) (v Strings, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = Strings{}, dagr.ErrMalformed
+			v, err = Strings{}, dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	return restoreStrings(NewStringsAccessor(buf, pos)), nil
+	decStrings(buf, pos, &v, 0)
+	return v, nil
 }

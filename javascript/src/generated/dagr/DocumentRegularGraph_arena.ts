@@ -2,7 +2,24 @@
 // Graph: DocumentRegularGraph
 import { DocumentAccessor } from "./DocumentRegularGraph";
 import type { DocumentMetaAccessor, DocumentItemAccessor } from "./DocumentRegularGraph";
+import { DAGR_MAX_DEPTH, dagrTooDeep } from "./DocumentRegularGraph";
 
+
+let _depth = 0;
+
+let _pending: Array<() => void> = [];
+
+let _slotRef = false;
+
+function _drainPending(): void {
+  while (_pending.length > 0) {
+    const f = _pending.pop()!;
+    const d = _depth;
+    _depth = 0;
+    f();
+    _depth = d;
+  }
+}
 
 function _pack(gen: number, idx: number): bigint { return (BigInt(gen) << 40n) | BigInt(idx); }
 
@@ -269,9 +286,18 @@ function _fromDocumentMeta<B>(accU: unknown, a: Arena<B>, seen: Map<number, unkn
   if (_hit) return _hit as DocumentMeta<B>;
   const _n = a.newDocumentMeta();
   seen.set(acc._start, _n);
+  _pending.push(() => { _fillDocumentMeta<B>(acc, a, seen, _n, true); });
+  return _n;
+}
+
+function _fillDocumentMeta<B>(acc: DocumentMetaAccessor, a: Arena<B>, seen: Map<number, unknown>, _n: DocumentMeta<B>, byRef: boolean): void {
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
+  const _prevRef = _slotRef;
+  _slotRef = byRef;
   _n.region = acc.region!;
   _n.version = acc.version!;
-  return _n;
+  _depth--;
+  _slotRef = _prevRef;
 }
 
 function _fromDocumentItem<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): DocumentItem<B> {
@@ -280,10 +306,19 @@ function _fromDocumentItem<B>(accU: unknown, a: Arena<B>, seen: Map<number, unkn
   if (_hit) return _hit as DocumentItem<B>;
   const _n = a.newDocumentItem();
   seen.set(acc._start, _n);
+  _pending.push(() => { _fillDocumentItem<B>(acc, a, seen, _n, true); });
+  return _n;
+}
+
+function _fillDocumentItem<B>(acc: DocumentItemAccessor, a: Arena<B>, seen: Map<number, unknown>, _n: DocumentItem<B>, byRef: boolean): void {
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
+  const _prevRef = _slotRef;
+  _slotRef = byRef;
   _n.sku = acc.sku!;
   _n.qty = acc.qty!;
   _n.price_minor = acc.price_minor!;
-  return _n;
+  _depth--;
+  _slotRef = _prevRef;
 }
 
 function _fromDocument<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): Document<B> {
@@ -292,22 +327,39 @@ function _fromDocument<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>
   if (_hit) return _hit as Document<B>;
   const _n = a.newDocument();
   seen.set(acc._start, _n);
+  _pending.push(() => { _fillDocument<B>(acc, a, seen, _n, true); });
+  return _n;
+}
+
+function _fillDocument<B>(acc: DocumentAccessor, a: Arena<B>, seen: Map<number, unknown>, _n: Document<B>, byRef: boolean): void {
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
+  const _prevRef = _slotRef;
+  _slotRef = byRef;
   _n.id = acc.id!;
   _n.status = acc.status!;
   _n.meta = (acc.meta === null ? null : _fromDocumentMeta<B>(acc.meta, a, seen));
   _n.items = ((_v, _s: Map<number, unknown>) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromDocumentItem<B>(_e, a, _s)))(acc.items, seen);
-  return _n;
+  _depth--;
+  _slotRef = _prevRef;
 }
 
 export function restore<B = unknown>(bytes: Uint8Array): Arena<B> {
   const a = new Arena<B>();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromDocument<B>(DocumentAccessor.lazyRoot(bytes), a, new Map<number, unknown>());
+  _drainPending();
   return a;
 }
 
 export function restoreWithMap<B = unknown>(bytes: Uint8Array): { arena: Arena<B>; byOffset: Map<number, unknown> } {
   const a = new Arena<B>();
   const byOffset = new Map<number, unknown>();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromDocument<B>(DocumentAccessor.lazyRoot(bytes), a, byOffset);
+  _drainPending();
   return { arena: a, byOffset };
 }

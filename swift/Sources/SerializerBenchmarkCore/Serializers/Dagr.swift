@@ -166,7 +166,7 @@ public final class DagrSerializer: BenchSerializer {
     }
 
     /// Generator version from the committed receipt
-    /// (`provenance.tool_version: "dagr 2026.10.1"` → `2026.10.1`).
+    /// (`provenance.tool_version: "dagr 2026.12.0"` → `2026.12.0`).
     static func receiptVersion() -> String {
         let rel = "schemas/v2/dagr/dagr.lock.json"
         let candidates = [

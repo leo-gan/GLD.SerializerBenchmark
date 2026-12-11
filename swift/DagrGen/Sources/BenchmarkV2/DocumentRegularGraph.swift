@@ -17,6 +17,7 @@ public enum DocumentRegularGraph {
         public var status: Int32? = nil
         public var meta: UInt64? = nil
         public var items: [UInt64] = []
+        public var _hasItems: Bool = true
     }
 
     public protocol DocumentMetaArena: AnyObject {
@@ -109,8 +110,12 @@ public enum DocumentRegularGraph {
             get {
                 return __graph.arenaOfDocument[__index].items.map { DocumentItem(__packed: $0, __graph: __graph) }
             }
-            nonmutating set { __graph.arenaOfDocument[__index].items = newValue.map { $0.__packed } }
+            nonmutating set { __graph.arenaOfDocument[__index]._hasItems = true; __graph.arenaOfDocument[__index].items = newValue.map { $0.__packed } }
         }
+        /// Whether `items` is present. An absent array reads as `[]`, like an empty one.
+        public var hasItems: Bool { __graph.arenaOfDocument[__index]._hasItems || !__graph.arenaOfDocument[__index].items.isEmpty }
+        /// Makes `items` absent (assigning an array, an empty one included, makes it present).
+        public func clearItems() { __graph.arenaOfDocument[__index].items = []; __graph.arenaOfDocument[__index]._hasItems = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -128,6 +133,18 @@ public enum DocumentRegularGraph {
         public static var documentTypeId: Int { 2 }
         public var arenaOfDocument: [DocumentValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Document<Arena<Brand>>? {
@@ -201,7 +218,9 @@ extension DocumentRegularGraph.Arena {
     func _adopt<S: DocumentRegularGraph.DocumentGraph>(_ src: DocumentRegularGraph.Document<S>, _ _seen: inout Set<UInt64>) throws -> DocumentRegularGraph.Document<DocumentRegularGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(2) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(2) << 48) | UInt64(src._index)) }
-        return newDocument(id: src.id, status: src.status, meta: try src.meta.map { try _adopt($0, &_seen) }, items: try src.items.map { try _adopt($0, &_seen) })
+        let _n = newDocument(id: src.id, status: src.status, meta: try src.meta.map { try _adopt($0, &_seen) }, items: try src.items.map { try _adopt($0, &_seen) })
+        if !src.hasItems { _n.clearItems() }
+        return _n
     }
 }
 
@@ -525,10 +544,10 @@ extension DocumentRegularGraph.Document: ArenaGraphStorable {
         if let offset = try builder.beginStoring(nodeId: cycleIdentifier) {
             return offset
         }
-        let _itemsValueOffset = try self.items.store(with: builder)
+        let _itemsValueOffset: BufferOffset? = try !self.hasItems ? nil : self.items.store(with: builder)
         let _metaValueOffset = try self.meta?.store(with: builder)
         let _idValueOffset = try self.id?.store(with: builder)
-        let _itemsOffset: BufferOffset? = try _itemsValueOffset.storeForwardPointer(with: builder)
+        let _itemsOffset: BufferOffset? = try _itemsValueOffset?.storeForwardPointer(with: builder)
         let _metaOffset: BufferOffset? = try _metaValueOffset?.storeBidirectionalPointer(with: builder)
         let _statusOffset: BufferOffset? = try self.status?.store(with: builder)
         let _idOffset: BufferOffset? = try _idValueOffset?.storeForwardPointer(with: builder)
@@ -539,7 +558,9 @@ extension DocumentRegularGraph.Document: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        _ = try self.items.storePacked(with: builder).store(index: 3, with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder).store(index: 3, with: builder)
+        }
         _ = try self.meta?.storePacked(with: builder).store(index: 2, with: builder)
         _ = try self.status?.storePacked(with: builder).store(index: 1, with: builder)
         _ = try self.id?.storePacked(with: builder).store(index: 0, with: builder)
@@ -593,6 +614,7 @@ extension DocumentRegularGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreDocument(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
@@ -601,6 +623,12 @@ extension DocumentRegularGraph.Arena {
         let idx = arenaOfDocumentMeta.count
         cache[start] = idx
         arenaOfDocumentMeta.append(DocumentRegularGraph.DocumentMetaValues())
+        _dagrPending.append { [unowned self] cache in try self._fillDocumentMeta(from: data, at: start, idx: idx, cache: &cache) }
+        return DocumentRegularGraph.DocumentMeta(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillDocumentMeta(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = DocumentRegularGraph.DocumentMetaValues()
         let vtable = try restoreRTypeVTable(from: data, start: start)
         if 0 < vtable.count, let _off0 = vtable[0] {
@@ -611,11 +639,11 @@ extension DocumentRegularGraph.Arena {
             values.version = try Int32.restore(from: data, at: start + Int(_off1))
         }
         arenaOfDocumentMeta[idx] = values
-        return DocumentRegularGraph.DocumentMeta(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreDocumentMetaPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentRegularGraph.DocumentMeta<DocumentRegularGraph.Arena<Brand>> {
         if let idx = cache[start] { return DocumentRegularGraph.DocumentMeta(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfDocumentMeta.count
         cache[start] = idx
         arenaOfDocumentMeta.append(DocumentRegularGraph.DocumentMetaValues())
@@ -628,7 +656,7 @@ extension DocumentRegularGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_region, _sb_region) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_region
-                values.region = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_region))]); _cursor += Int(_sv_region)
+                values.region = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_region))]); _cursor += Int(_sv_region)
             }
         }
         if _cursor < _end {
@@ -651,6 +679,12 @@ extension DocumentRegularGraph.Arena {
         let idx = arenaOfDocumentItem.count
         cache[start] = idx
         arenaOfDocumentItem.append(DocumentRegularGraph.DocumentItemValues())
+        _dagrPending.append { [unowned self] cache in try self._fillDocumentItem(from: data, at: start, idx: idx, cache: &cache) }
+        return DocumentRegularGraph.DocumentItem(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillDocumentItem(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = DocumentRegularGraph.DocumentItemValues()
         let vtable = try restoreRTypeVTable(from: data, start: start)
         if 0 < vtable.count, let _off0 = vtable[0] {
@@ -664,11 +698,11 @@ extension DocumentRegularGraph.Arena {
             values.price_minor = try Int64.restore(from: data, at: start + Int(_off2))
         }
         arenaOfDocumentItem[idx] = values
-        return DocumentRegularGraph.DocumentItem(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreDocumentItemPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentRegularGraph.DocumentItem<DocumentRegularGraph.Arena<Brand>> {
         if let idx = cache[start] { return DocumentRegularGraph.DocumentItem(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfDocumentItem.count
         cache[start] = idx
         arenaOfDocumentItem.append(DocumentRegularGraph.DocumentItemValues())
@@ -681,7 +715,7 @@ extension DocumentRegularGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_sku, _sb_sku) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_sku
-                values.sku = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_sku))]); _cursor += Int(_sv_sku)
+                values.sku = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_sku))]); _cursor += Int(_sv_sku)
             }
         }
         if _cursor < _end {
@@ -715,7 +749,14 @@ extension DocumentRegularGraph.Arena {
         let idx = arenaOfDocument.count
         cache[start] = idx
         arenaOfDocument.append(DocumentRegularGraph.DocumentValues())
+        _dagrPending.append { [unowned self] cache in try self._fillDocument(from: data, at: start, idx: idx, cache: &cache) }
+        return DocumentRegularGraph.Document(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillDocument(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = DocumentRegularGraph.DocumentValues()
+        values._hasItems = false
         let vtable = try restoreRTypeVTable(from: data, start: start)
         if 0 < vtable.count, let _off0 = vtable[0] {
             let (_fwd0, _fwdb0) = try readV62(from: data, at: start + Int(_off0))
@@ -742,18 +783,19 @@ extension DocumentRegularGraph.Arena {
                     _arr3.append(try _restoreDocumentItem(from: data, at: _base3 + Int(_ro3) - 1, cache: &cache).__packed)
                 }
             }
-            values.items = _arr3
+            values._hasItems = true; values.items = _arr3
         }
         arenaOfDocument[idx] = values
-        return DocumentRegularGraph.Document(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreDocumentPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentRegularGraph.Document<DocumentRegularGraph.Arena<Brand>> {
         if let idx = cache[start] { return DocumentRegularGraph.Document(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfDocument.count
         cache[start] = idx
         arenaOfDocument.append(DocumentRegularGraph.DocumentValues())
         var values = DocumentRegularGraph.DocumentValues()
+        values._hasItems = false
         let (_bl, _blB) = try restoreLEB(from: data, at: start)
         var _cursor = start + _blB
         let _end = _cursor + Int(_bl)
@@ -762,7 +804,7 @@ extension DocumentRegularGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_id, _sb_id) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_id
-                values.id = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_id))]); _cursor += Int(_sv_id)
+                values.id = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_id))]); _cursor += Int(_sv_id)
             }
         }
         if _cursor < _end {
@@ -800,7 +842,7 @@ extension DocumentRegularGraph.Arena {
                     _arr_items.append(_nd_items.__packed)
                     _pos_items += _nbb_items + Int(_nb_items)
                 }
-                values.items = _arr_items
+                values._hasItems = true; values.items = _arr_items
                 _cursor = _s_items + Int(_abl_items)
             }
         }

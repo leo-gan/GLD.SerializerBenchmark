@@ -8,7 +8,9 @@ var __export = (target, all) => {
 // src/generated/dagr/MessageGraph.ts
 var MessageGraph_exports = {};
 __export(MessageGraph_exports, {
-  MessageAccessor: () => MessageAccessor
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH,
+  MessageAccessor: () => MessageAccessor,
+  dagrTooDeep: () => dagrTooDeep
 });
 
 // src/generated/dagr/dagr_reader.ts
@@ -20,16 +22,25 @@ var DagrError = class extends Error {
 };
 var Buf = class {
   u8;
-  dv;
+  _dv = null;
   constructor(bytes) {
     this.u8 = bytes;
-    this.dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  /** A DataView of the same region (#1 footgun, plan §8.1: honoring byteOffset /
+   *  byteLength), built on first use: the reads below take bytes from `u8`. */
+  get dv() {
+    return this._dv ??= new DataView(this.u8.buffer, this.u8.byteOffset, this.u8.byteLength);
   }
 };
+var _leb = [0, 0];
 function readLEB(buf, at) {
   if (at < 0) throw new DagrError("outsideOfBuffer");
   const u8 = buf.u8;
-  if (at < u8.length && u8[at] < 128) return [u8[at], 1];
+  if (at < u8.length && u8[at] < 128) {
+    _leb[0] = u8[at];
+    _leb[1] = 1;
+    return _leb;
+  }
   let pos = at;
   let result = 0;
   let shift = 0;
@@ -41,7 +52,9 @@ function readLEB(buf, at) {
     pos += 1;
     if (b >> 7 === 0) break;
   }
-  return [result, pos - at];
+  _leb[0] = result;
+  _leb[1] = pos - at;
+  return _leb;
 }
 function zigzagDecode(n) {
   return Math.floor(n / 2) ^ -(n & 1);
@@ -80,11 +93,11 @@ function readV62(buf, at) {
     case 0:
       return [buf.u8[at] >>> 2, 1];
     case 1:
-      return [buf.dv.getUint16(at, true) >>> 2, 2];
+      return [readU16(buf, at) >>> 2, 2];
     case 2:
-      return [Math.floor(buf.dv.getUint32(at, true) / 4), 4];
+      return [Math.floor(readU32(buf, at) / 4), 4];
     default:
-      return [Number(buf.dv.getBigUint64(at, true) >> 2n), 8];
+      return [Number(readU64(buf, at) >> 2n), 8];
   }
 }
 function readZigZagV62(buf, at) {
@@ -96,39 +109,74 @@ function restoreRTypeVTable(buf, start) {
   const adj = (offsetValue & 1) === 0 ? b1 : 0;
   const vtStart = start + zigzagDecode(offsetValue) + adj;
   const [vtSize, b2] = readLEB(buf, vtStart);
-  const count = vtSize >> 1;
-  const wide = (vtSize & 1) !== 0;
+  const wide = vtSize % 2 === 1;
   let cursor = vtStart + b2;
+  const count = wireCount(buf, cursor, Math.floor(vtSize / 2), wide ? 16 : 8);
   const result = [];
   for (let i = 0; i < count; i++) {
-    const v = wide ? buf.dv.getUint16(cursor, true) : buf.u8[cursor];
+    const v = wide ? readU16(buf, cursor) : buf.u8[cursor];
     result.push(v === 0 ? null : v - 1 + b1);
     cursor += wide ? 2 : 1;
   }
   return result;
 }
 function bounds(buf, at, width) {
-  if (at < 0 || at + width > buf.u8.length) throw new DagrError("outsideOfBuffer");
+  if (!(at >= 0 && at + width <= buf.u8.length)) throw new DagrError("outsideOfBuffer");
+}
+function wireCount(buf, at, count, bitsPerElem) {
+  if (!(count >= 0 && count * bitsPerElem <= (buf.u8.length - at) * 8)) throw new DagrError("outsideOfBuffer");
+  return count;
+}
+var _s8u = new Uint8Array(8);
+var _s8v = new DataView(_s8u.buffer);
+function _s8(buf, at, n = 8) {
+  const u = buf.u8;
+  for (let i = 0; i < n; i++) _s8u[i] = u[at + i];
+  return _s8v;
 }
 function readU8(buf, at) {
   bounds(buf, at, 1);
-  return buf.dv.getUint8(at);
+  return buf.u8[at];
+}
+function readU16(buf, at) {
+  bounds(buf, at, 2);
+  const u = buf.u8;
+  return u[at] | u[at + 1] << 8;
+}
+function readU32(buf, at) {
+  bounds(buf, at, 4);
+  const u = buf.u8;
+  return (u[at] | u[at + 1] << 8 | u[at + 2] << 16 | u[at + 3] << 24) >>> 0;
+}
+function readU64(buf, at) {
+  bounds(buf, at, 8);
+  return _s8(buf, at).getBigUint64(0, true);
+}
+function readI8(buf, at) {
+  bounds(buf, at, 1);
+  return buf.u8[at] << 24 >> 24;
+}
+function readI16(buf, at) {
+  bounds(buf, at, 2);
+  const u = buf.u8;
+  return (u[at] | u[at + 1] << 8) << 16 >> 16;
 }
 function readI32(buf, at) {
   bounds(buf, at, 4);
-  return buf.dv.getInt32(at, true);
+  const u = buf.u8;
+  return u[at] | u[at + 1] << 8 | u[at + 2] << 16 | u[at + 3] << 24;
 }
 function readI64(buf, at) {
   bounds(buf, at, 8);
-  return buf.dv.getBigInt64(at, true);
+  return _s8(buf, at).getBigInt64(0, true);
 }
 function readF32(buf, at) {
   bounds(buf, at, 4);
-  return buf.dv.getFloat32(at, true);
+  return _s8(buf, at, 4).getFloat32(0, true);
 }
 function readF64(buf, at) {
   bounds(buf, at, 8);
-  return buf.dv.getFloat64(at, true);
+  return _s8(buf, at).getFloat64(0, true);
 }
 var _scratch = new DataView(new ArrayBuffer(8));
 function f32FromBits(bits) {
@@ -186,26 +234,28 @@ function decodePackedFloat64(buf, at) {
       return [zigzagDecodeNum(zz), 1 + b];
     }
     case 6:
-      return [f16BitsToF32(buf.dv.getUint16(at + 1, true)), 3];
+      return [f16BitsToF32(readU16(buf, at + 1)), 3];
     case 7:
-      return [buf.dv.getFloat32(at + 1, true), 5];
+      return [readF32(buf, at + 1), 5];
     // f32 widened to f64
     case 8:
-      return [buf.dv.getFloat64(at + 1, true), 9];
+      return [readF64(buf, at + 1), 9];
     default:
       return [0, 1];
   }
 }
 function readFixedArrayAt(buf, at, read, width) {
-  const [count, cB] = readLEB(buf, at);
+  const [c, cB] = readLEB(buf, at);
   const base = at + cB;
+  const count = wireCount(buf, base, c, 8 * width);
   const out = [];
   for (let i = 0; i < count; i++) out.push(read(buf, base + i * width));
   return [out, cB + count * width];
 }
 function readPackedNodeArrayAt(buf, countPos, makeChild, opt) {
-  const [count, cB] = readLEB(buf, countPos);
+  const [c, cB] = readLEB(buf, countPos);
   const nilStart = countPos + cB;
+  const count = wireCount(buf, nilStart, c, opt ? 1 : 8);
   const bsNil = opt ? count + 7 >> 3 : 0;
   let p = nilStart + bsNil;
   const out = [];
@@ -222,8 +272,9 @@ function readPackedNodeArrayAt(buf, countPos, makeChild, opt) {
 }
 var _bitScratch = new DataView(new ArrayBuffer(8));
 function readPackedComplexArrayAt(buf, countPos, readElem) {
-  const [count, cB] = readLEB(buf, countPos);
+  const [c, cB] = readLEB(buf, countPos);
   let p = countPos + cB;
+  const count = wireCount(buf, p, c, 8);
   const out = [];
   for (let i = 0; i < count; i++) {
     const [v, b] = readElem(buf, p);
@@ -234,9 +285,9 @@ function readPackedComplexArrayAt(buf, countPos, readElem) {
 }
 function readPackedFloatArrayAt(buf, countPos, dec, rawWidth) {
   const [c, cB] = readLEB(buf, countPos);
-  const count = Math.floor(c / 4);
-  const mode = c % 4;
   let p = countPos + cB;
+  const count = wireCount(buf, p, Math.floor(c / 4), 8);
+  const mode = c % 4;
   const out = [];
   if (mode === 1) {
     const rd = rawWidth === 8 ? readF64 : readF32;
@@ -254,22 +305,22 @@ function readPackedFloatArrayAt(buf, countPos, dec, rawWidth) {
   return [out, p - countPos];
 }
 function _relOffsetU(buf, at, es) {
-  if (es === 1) return buf.u8[at];
-  if (es === 2) return buf.dv.getUint16(at, true);
-  if (es === 4) return buf.dv.getUint32(at, true);
-  return Number(buf.dv.getBigUint64(at, true));
+  if (es === 1) return readU8(buf, at);
+  if (es === 2) return readU16(buf, at);
+  if (es === 4) return readU32(buf, at);
+  return Number(readU64(buf, at));
 }
 function _relOffsetS(buf, at, es) {
-  if (es === 1) return buf.dv.getInt8(at);
-  if (es === 2) return buf.dv.getInt16(at, true);
-  if (es === 4) return buf.dv.getInt32(at, true);
-  return Number(buf.dv.getBigInt64(at, true));
+  if (es === 1) return readI8(buf, at);
+  if (es === 2) return readI16(buf, at);
+  if (es === 4) return readI32(buf, at);
+  return Number(readI64(buf, at));
 }
 function readPtrTableArrayAt(buf, at, readElem, signed = false) {
   const [hdr, hB] = readLEB(buf, at);
-  const count = Math.floor(hdr / 4);
   const es = [1, 2, 4, 8][hdr % 4];
   const tableBase = at + hB;
+  const count = wireCount(buf, tableBase, Math.floor(hdr / 4), 8 * es);
   const base = tableBase + count * es;
   const rel = signed ? _relOffsetS : _relOffsetU;
   const out = [];
@@ -279,7 +330,27 @@ function readPtrTableArrayAt(buf, at, readElem, signed = false) {
   }
   return out;
 }
-var _utf8Decoder = new TextDecoder();
+function ptrTableCount(buf, at) {
+  const [hdr, hB] = readLEB(buf, at);
+  return wireCount(buf, at + hB, Math.floor(hdr / 4), 8 * [1, 2, 4, 8][hdr % 4]);
+}
+function ptrTableElemPos(buf, at, i, signed = false) {
+  const [hdr, hB] = readLEB(buf, at);
+  const es = [1, 2, 4, 8][hdr % 4];
+  const tableBase = at + hB;
+  const count = wireCount(buf, tableBase, Math.floor(hdr / 4), 8 * es);
+  if (!(Number.isInteger(i) && i >= 0 && i < count)) return -1;
+  const ro = (signed ? _relOffsetS : _relOffsetU)(buf, tableBase + i * es, es);
+  return ro === 0 ? -1 : tableBase + count * es + ro - 1;
+}
+var _utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+function decodeUtf8(bytes) {
+  try {
+    return _utf8Decoder.decode(bytes);
+  } catch {
+    throw new DagrError("invalidUtf8");
+  }
+}
 function readUtf8At(buf, at) {
   const [len, lenB] = readLEB(buf, at);
   const start = at + lenB;
@@ -296,7 +367,7 @@ function readUtf8At(buf, at) {
     }
     if (i === end) return [s, lenB + len];
   }
-  return [_utf8Decoder.decode(u8.subarray(start, start + len)), lenB + len];
+  return [decodeUtf8(u8.subarray(start, start + len)), lenB + len];
 }
 function rootOffset(buf) {
   const [framing, hdrBytes] = readLEB(buf, 0);
@@ -315,6 +386,10 @@ var MessageAccessor = class _MessageAccessor {
   // f_int32
   _v2 = null;
   // f_int64
+  _p2 = -1;
+  _dc2 = false;
+  _r2 = false;
+  // f_int64 (deferred: position, decoded, raw)
   _v3 = null;
   // f_float64
   _v4 = null;
@@ -338,7 +413,14 @@ var MessageAccessor = class _MessageAccessor {
     let cursor = start + blB;
     const end = cursor + bl;
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 0) {
         cursor += tagB;
         if ((tag & 1) === 1) {
@@ -352,7 +434,14 @@ var MessageAccessor = class _MessageAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 1) {
         cursor += tagB;
         if ((tag & 1) === 1) {
@@ -366,21 +455,30 @@ var MessageAccessor = class _MessageAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 2) {
         cursor += tagB;
-        if ((tag & 1) === 1) {
-          this._v2 = readI64(buf, cursor);
-          cursor += 8;
-        } else {
-          const [_lv, _lb] = readLEBBig(buf, cursor);
-          this._v2 = zigzagDecodeBig(_lv);
-          cursor += _lb;
-        }
+        this._p2 = cursor;
+        this._r2 = (tag & 1) === 1;
+        cursor += this._r2 ? 8 : readLEB(buf, cursor)[1];
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 3) {
         cursor += tagB;
         if ((tag & 1) === 1) {
@@ -394,7 +492,14 @@ var MessageAccessor = class _MessageAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 4) {
         cursor += tagB;
         this._p4 = cursor;
@@ -403,7 +508,14 @@ var MessageAccessor = class _MessageAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 5) {
         cursor += tagB;
         if ((tag & 1) === 1) {
@@ -417,7 +529,14 @@ var MessageAccessor = class _MessageAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 6) {
         cursor += tagB;
         if ((tag & 1) === 1) {
@@ -431,7 +550,14 @@ var MessageAccessor = class _MessageAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 7) {
         cursor += tagB;
         this._p7 = cursor;
@@ -445,6 +571,16 @@ var MessageAccessor = class _MessageAccessor {
     return this._v1;
   }
   get f_int64() {
+    if (this._p2 < 0) return null;
+    if (!this._dc2) {
+      this._dc2 = true;
+      if (this._r2) {
+        this._v2 = readI64(this.buf, this._p2);
+      } else {
+        const [_lv] = readLEBBig(this.buf, this._p2);
+        this._v2 = zigzagDecodeBig(_lv);
+      }
+    }
     return this._v2;
   }
   get f_float64() {
@@ -477,6 +613,10 @@ var MessageAccessor = class _MessageAccessor {
     return new _MessageAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH = 128;
+function dagrTooDeep() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/MessageGraph_direct.ts
 var MessageGraph_direct_exports = {};
@@ -1625,7 +1765,9 @@ function toBytes(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/MessageRegularGraph.ts
 var MessageRegularGraph_exports = {};
 __export(MessageRegularGraph_exports, {
-  MessageAccessor: () => MessageAccessor2
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH2,
+  MessageAccessor: () => MessageAccessor2,
+  dagrTooDeep: () => dagrTooDeep2
 });
 var MessageAccessor2 = class _MessageAccessor {
   buf;
@@ -1701,6 +1843,10 @@ var MessageAccessor2 = class _MessageAccessor {
     return new _MessageAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH2 = 128;
+function dagrTooDeep2() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/MessageRegularGraph_arena.ts
 var MessageRegularGraph_arena_exports = {};
@@ -1710,6 +1856,18 @@ __export(MessageRegularGraph_arena_exports, {
   restore: () => restore,
   restoreWithMap: () => restoreWithMap
 });
+var _depth = 0;
+var _pending = [];
+var _slotRef = false;
+function _drainPending() {
+  while (_pending.length > 0) {
+    const f = _pending.pop();
+    const d = _depth;
+    _depth = 0;
+    f();
+    _depth = d;
+  }
+}
 function _pack(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -1900,6 +2058,15 @@ function _fromMessage(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newMessage();
   seen.set(acc._start, _n);
+  _pending.push(() => {
+    _fillMessage(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillMessage(acc, a, seen, _n, byRef) {
+  if (++_depth > DAGR_MAX_DEPTH2) dagrTooDeep2();
+  const _prevRef = _slotRef;
+  _slotRef = byRef;
   _n.f_bool = acc.f_bool;
   _n.f_int32 = acc.f_int32;
   _n.f_int64 = acc.f_int64;
@@ -1908,17 +2075,26 @@ function _fromMessage(accU, a, seen) {
   _n.f_bool_2 = acc.f_bool_2;
   _n.f_int32_2 = acc.f_int32_2;
   _n.f_string_2 = acc.f_string_2;
-  return _n;
+  _depth--;
+  _slotRef = _prevRef;
 }
 function restore(bytes) {
   const a = new Arena();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromMessage(MessageAccessor2.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending();
   return a;
 }
 function restoreWithMap(bytes) {
   const a = new Arena();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromMessage(MessageAccessor2.lazyRoot(bytes), a, byOffset);
+  _drainPending();
   return { arena: a, byOffset };
 }
 
@@ -1959,7 +2135,9 @@ function toBytes2(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/MessageFrozenGraph.ts
 var MessageFrozenGraph_exports = {};
 __export(MessageFrozenGraph_exports, {
-  MessageAccessor: () => MessageAccessor3
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH3,
+  MessageAccessor: () => MessageAccessor3,
+  dagrTooDeep: () => dagrTooDeep3
 });
 var MessageAccessor3 = class _MessageAccessor {
   buf;
@@ -2075,6 +2253,10 @@ var MessageAccessor3 = class _MessageAccessor {
     return new _MessageAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH3 = 128;
+function dagrTooDeep3() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/MessageFrozenGraph_arena.ts
 var MessageFrozenGraph_arena_exports = {};
@@ -2084,6 +2266,18 @@ __export(MessageFrozenGraph_arena_exports, {
   restore: () => restore2,
   restoreWithMap: () => restoreWithMap2
 });
+var _depth2 = 0;
+var _pending2 = [];
+var _slotRef2 = false;
+function _drainPending2() {
+  while (_pending2.length > 0) {
+    const f = _pending2.pop();
+    const d = _depth2;
+    _depth2 = 0;
+    f();
+    _depth2 = d;
+  }
+}
 function _pack2(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -2274,6 +2468,15 @@ function _fromMessage2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newMessage();
   seen.set(acc._start, _n);
+  _pending2.push(() => {
+    _fillMessage2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillMessage2(acc, a, seen, _n, byRef) {
+  if (++_depth2 > DAGR_MAX_DEPTH3) dagrTooDeep3();
+  const _prevRef = _slotRef2;
+  _slotRef2 = byRef;
   _n.f_bool = acc.f_bool;
   _n.f_int32 = acc.f_int32;
   _n.f_int64 = acc.f_int64;
@@ -2282,17 +2485,26 @@ function _fromMessage2(accU, a, seen) {
   _n.f_bool_2 = acc.f_bool_2;
   _n.f_int32_2 = acc.f_int32_2;
   _n.f_string_2 = acc.f_string_2;
-  return _n;
+  _depth2--;
+  _slotRef2 = _prevRef;
 }
 function restore2(bytes) {
   const a = new Arena2();
+  _depth2 = 0;
+  _pending2 = [];
+  _slotRef2 = false;
   a.root = _fromMessage2(MessageAccessor3.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending2();
   return a;
 }
 function restoreWithMap2(bytes) {
   const a = new Arena2();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth2 = 0;
+  _pending2 = [];
+  _slotRef2 = false;
   a.root = _fromMessage2(MessageAccessor3.lazyRoot(bytes), a, byOffset);
+  _drainPending2();
   return { arena: a, byOffset };
 }
 
@@ -2343,7 +2555,9 @@ function toBytes3(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/MessageFrozenPackedGraph.ts
 var MessageFrozenPackedGraph_exports = {};
 __export(MessageFrozenPackedGraph_exports, {
-  MessageAccessor: () => MessageAccessor4
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH4,
+  MessageAccessor: () => MessageAccessor4,
+  dagrTooDeep: () => dagrTooDeep4
 });
 var MessageAccessor4 = class _MessageAccessor {
   buf;
@@ -2476,6 +2690,10 @@ var MessageAccessor4 = class _MessageAccessor {
     return new _MessageAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH4 = 128;
+function dagrTooDeep4() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/MessageFrozenPackedGraph_direct.ts
 var MessageFrozenPackedGraph_direct_exports = {};
@@ -2563,9 +2781,11 @@ function toBytes4(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/DocumentGraph.ts
 var DocumentGraph_exports = {};
 __export(DocumentGraph_exports, {
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH5,
   DocumentAccessor: () => DocumentAccessor,
   DocumentItemAccessor: () => DocumentItemAccessor,
-  DocumentMetaAccessor: () => DocumentMetaAccessor
+  DocumentMetaAccessor: () => DocumentMetaAccessor,
+  dagrTooDeep: () => dagrTooDeep5
 });
 var DocumentMetaAccessor = class _DocumentMetaAccessor {
   buf;
@@ -2585,7 +2805,14 @@ var DocumentMetaAccessor = class _DocumentMetaAccessor {
     let cursor = start + blB;
     const end = cursor + bl;
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 0) {
         cursor += tagB;
         this._p0 = cursor;
@@ -2594,7 +2821,14 @@ var DocumentMetaAccessor = class _DocumentMetaAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 1) {
         cursor += tagB;
         if ((tag & 1) === 1) {
@@ -2635,6 +2869,10 @@ var DocumentItemAccessor = class _DocumentItemAccessor {
   // qty
   _v2 = null;
   // price_minor
+  _p2 = -1;
+  _dc2 = false;
+  _r2 = false;
+  // price_minor (deferred: position, decoded, raw)
   constructor(buf, start) {
     this.buf = buf;
     this._start = start;
@@ -2642,7 +2880,14 @@ var DocumentItemAccessor = class _DocumentItemAccessor {
     let cursor = start + blB;
     const end = cursor + bl;
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 0) {
         cursor += tagB;
         this._p0 = cursor;
@@ -2651,7 +2896,14 @@ var DocumentItemAccessor = class _DocumentItemAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 1) {
         cursor += tagB;
         if ((tag & 1) === 1) {
@@ -2665,15 +2917,18 @@ var DocumentItemAccessor = class _DocumentItemAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 2) {
         cursor += tagB;
-        if ((tag & 1) === 1) {
-          this._v2 = readI64(buf, cursor);
-        } else {
-          const [_lv] = readLEBBig(buf, cursor);
-          this._v2 = zigzagDecodeBig(_lv);
-        }
+        this._p2 = cursor;
+        this._r2 = (tag & 1) === 1;
       }
     }
   }
@@ -2689,6 +2944,16 @@ var DocumentItemAccessor = class _DocumentItemAccessor {
     return this._v1;
   }
   get price_minor() {
+    if (this._p2 < 0) return null;
+    if (!this._dc2) {
+      this._dc2 = true;
+      if (this._r2) {
+        this._v2 = readI64(this.buf, this._p2);
+      } else {
+        const [_lv] = readLEBBig(this.buf, this._p2);
+        this._v2 = zigzagDecodeBig(_lv);
+      }
+    }
     return this._v2;
   }
   static lazyRoot(bytes) {
@@ -2724,7 +2989,14 @@ var DocumentAccessor = class _DocumentAccessor {
     let cursor = start + blB;
     const end = cursor + bl;
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 0) {
         cursor += tagB;
         this._p0 = cursor;
@@ -2733,7 +3005,14 @@ var DocumentAccessor = class _DocumentAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 1) {
         cursor += tagB;
         if ((tag & 1) === 1) {
@@ -2747,7 +3026,14 @@ var DocumentAccessor = class _DocumentAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 2) {
         cursor += tagB;
         this._p2 = cursor;
@@ -2756,7 +3042,14 @@ var DocumentAccessor = class _DocumentAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 3) {
         cursor += tagB;
         this._p3 = cursor;
@@ -2796,6 +3089,10 @@ var DocumentAccessor = class _DocumentAccessor {
     return new _DocumentAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH5 = 128;
+function dagrTooDeep5() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/DocumentGraph_direct.ts
 var DocumentGraph_direct_exports = {};
@@ -2903,9 +3200,11 @@ function toBytes5(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/DocumentRegularGraph.ts
 var DocumentRegularGraph_exports = {};
 __export(DocumentRegularGraph_exports, {
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH6,
   DocumentAccessor: () => DocumentAccessor2,
   DocumentItemAccessor: () => DocumentItemAccessor2,
-  DocumentMetaAccessor: () => DocumentMetaAccessor2
+  DocumentMetaAccessor: () => DocumentMetaAccessor2,
+  dagrTooDeep: () => dagrTooDeep6
 });
 var DocumentMetaAccessor2 = class _DocumentMetaAccessor {
   buf;
@@ -3015,11 +3314,30 @@ var DocumentAccessor2 = class _DocumentAccessor {
     const [fwd, fwdB] = readV62(this.buf, this._p3);
     return readPtrTableArrayAt(this.buf, this._p3 + fwdB + fwd, (b, p) => new DocumentItemAccessor2(b, p), true);
   }
+  get itemsCount() {
+    if (this._p3 === null) {
+      return 0;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p3);
+    return ptrTableCount(this.buf, this._p3 + fwdB + fwd);
+  }
+  itemsAt(i) {
+    if (this._p3 === null) {
+      return null;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p3);
+    const p = ptrTableElemPos(this.buf, this._p3 + fwdB + fwd, i, true);
+    return p < 0 ? null : new DocumentItemAccessor2(this.buf, p);
+  }
   static lazyRoot(bytes) {
     const buf = new Buf(bytes);
     return new _DocumentAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH6 = 128;
+function dagrTooDeep6() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/DocumentRegularGraph_arena.ts
 var DocumentRegularGraph_arena_exports = {};
@@ -3031,6 +3349,18 @@ __export(DocumentRegularGraph_arena_exports, {
   restore: () => restore3,
   restoreWithMap: () => restoreWithMap3
 });
+var _depth3 = 0;
+var _pending3 = [];
+var _slotRef3 = false;
+function _drainPending3() {
+  while (_pending3.length > 0) {
+    const f = _pending3.pop();
+    const d = _depth3;
+    _depth3 = 0;
+    f();
+    _depth3 = d;
+  }
+}
 function _pack3(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -3331,9 +3661,19 @@ function _fromDocumentMeta(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newDocumentMeta();
   seen.set(acc._start, _n);
+  _pending3.push(() => {
+    _fillDocumentMeta(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillDocumentMeta(acc, a, seen, _n, byRef) {
+  if (++_depth3 > DAGR_MAX_DEPTH6) dagrTooDeep6();
+  const _prevRef = _slotRef3;
+  _slotRef3 = byRef;
   _n.region = acc.region;
   _n.version = acc.version;
-  return _n;
+  _depth3--;
+  _slotRef3 = _prevRef;
 }
 function _fromDocumentItem(accU, a, seen) {
   const acc = accU;
@@ -3341,10 +3681,20 @@ function _fromDocumentItem(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newDocumentItem();
   seen.set(acc._start, _n);
+  _pending3.push(() => {
+    _fillDocumentItem(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillDocumentItem(acc, a, seen, _n, byRef) {
+  if (++_depth3 > DAGR_MAX_DEPTH6) dagrTooDeep6();
+  const _prevRef = _slotRef3;
+  _slotRef3 = byRef;
   _n.sku = acc.sku;
   _n.qty = acc.qty;
   _n.price_minor = acc.price_minor;
-  return _n;
+  _depth3--;
+  _slotRef3 = _prevRef;
 }
 function _fromDocument(accU, a, seen) {
   const acc = accU;
@@ -3352,21 +3702,39 @@ function _fromDocument(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newDocument();
   seen.set(acc._start, _n);
+  _pending3.push(() => {
+    _fillDocument(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillDocument(acc, a, seen, _n, byRef) {
+  if (++_depth3 > DAGR_MAX_DEPTH6) dagrTooDeep6();
+  const _prevRef = _slotRef3;
+  _slotRef3 = byRef;
   _n.id = acc.id;
   _n.status = acc.status;
   _n.meta = acc.meta === null ? null : _fromDocumentMeta(acc.meta, a, seen);
   _n.items = ((_v, _s) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromDocumentItem(_e, a, _s)))(acc.items, seen);
-  return _n;
+  _depth3--;
+  _slotRef3 = _prevRef;
 }
 function restore3(bytes) {
   const a = new Arena3();
+  _depth3 = 0;
+  _pending3 = [];
+  _slotRef3 = false;
   a.root = _fromDocument(DocumentAccessor2.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending3();
   return a;
 }
 function restoreWithMap3(bytes) {
   const a = new Arena3();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth3 = 0;
+  _pending3 = [];
+  _slotRef3 = false;
   a.root = _fromDocument(DocumentAccessor2.lazyRoot(bytes), a, byOffset);
+  _drainPending3();
   return { arena: a, byOffset };
 }
 
@@ -3425,9 +3793,11 @@ function toBytes6(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/DocumentFrozenGraph.ts
 var DocumentFrozenGraph_exports = {};
 __export(DocumentFrozenGraph_exports, {
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH7,
   DocumentAccessor: () => DocumentAccessor3,
   DocumentItemAccessor: () => DocumentItemAccessor3,
-  DocumentMetaAccessor: () => DocumentMetaAccessor3
+  DocumentMetaAccessor: () => DocumentMetaAccessor3,
+  dagrTooDeep: () => dagrTooDeep7
 });
 var DocumentMetaAccessor3 = class _DocumentMetaAccessor {
   buf;
@@ -3582,11 +3952,30 @@ var DocumentAccessor3 = class _DocumentAccessor {
     const [fwd, fwdB] = readV62(this.buf, this._p3);
     return readPtrTableArrayAt(this.buf, this._p3 + fwdB + fwd, (b, p) => new DocumentItemAccessor3(b, p), true);
   }
+  get itemsCount() {
+    if (this._p3 === null) {
+      return 0;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p3);
+    return ptrTableCount(this.buf, this._p3 + fwdB + fwd);
+  }
+  itemsAt(i) {
+    if (this._p3 === null) {
+      return null;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p3);
+    const p = ptrTableElemPos(this.buf, this._p3 + fwdB + fwd, i, true);
+    return p < 0 ? null : new DocumentItemAccessor3(this.buf, p);
+  }
   static lazyRoot(bytes) {
     const buf = new Buf(bytes);
     return new _DocumentAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH7 = 128;
+function dagrTooDeep7() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/DocumentFrozenGraph_arena.ts
 var DocumentFrozenGraph_arena_exports = {};
@@ -3598,6 +3987,18 @@ __export(DocumentFrozenGraph_arena_exports, {
   restore: () => restore4,
   restoreWithMap: () => restoreWithMap4
 });
+var _depth4 = 0;
+var _pending4 = [];
+var _slotRef4 = false;
+function _drainPending4() {
+  while (_pending4.length > 0) {
+    const f = _pending4.pop();
+    const d = _depth4;
+    _depth4 = 0;
+    f();
+    _depth4 = d;
+  }
+}
 function _pack4(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -3898,9 +4299,19 @@ function _fromDocumentMeta2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newDocumentMeta();
   seen.set(acc._start, _n);
+  _pending4.push(() => {
+    _fillDocumentMeta2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillDocumentMeta2(acc, a, seen, _n, byRef) {
+  if (++_depth4 > DAGR_MAX_DEPTH7) dagrTooDeep7();
+  const _prevRef = _slotRef4;
+  _slotRef4 = byRef;
   _n.region = acc.region;
   _n.version = acc.version;
-  return _n;
+  _depth4--;
+  _slotRef4 = _prevRef;
 }
 function _fromDocumentItem2(accU, a, seen) {
   const acc = accU;
@@ -3908,10 +4319,20 @@ function _fromDocumentItem2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newDocumentItem();
   seen.set(acc._start, _n);
+  _pending4.push(() => {
+    _fillDocumentItem2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillDocumentItem2(acc, a, seen, _n, byRef) {
+  if (++_depth4 > DAGR_MAX_DEPTH7) dagrTooDeep7();
+  const _prevRef = _slotRef4;
+  _slotRef4 = byRef;
   _n.sku = acc.sku;
   _n.qty = acc.qty;
   _n.price_minor = acc.price_minor;
-  return _n;
+  _depth4--;
+  _slotRef4 = _prevRef;
 }
 function _fromDocument2(accU, a, seen) {
   const acc = accU;
@@ -3919,21 +4340,39 @@ function _fromDocument2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newDocument();
   seen.set(acc._start, _n);
+  _pending4.push(() => {
+    _fillDocument2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillDocument2(acc, a, seen, _n, byRef) {
+  if (++_depth4 > DAGR_MAX_DEPTH7) dagrTooDeep7();
+  const _prevRef = _slotRef4;
+  _slotRef4 = byRef;
   _n.id = acc.id;
   _n.status = acc.status;
   _n.meta = acc.meta === null ? null : _fromDocumentMeta2(acc.meta, a, seen);
   _n.items = ((_v, _s) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromDocumentItem2(_e, a, _s)))(acc.items, seen);
-  return _n;
+  _depth4--;
+  _slotRef4 = _prevRef;
 }
 function restore4(bytes) {
   const a = new Arena4();
+  _depth4 = 0;
+  _pending4 = [];
+  _slotRef4 = false;
   a.root = _fromDocument2(DocumentAccessor3.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending4();
   return a;
 }
 function restoreWithMap4(bytes) {
   const a = new Arena4();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth4 = 0;
+  _pending4 = [];
+  _slotRef4 = false;
   a.root = _fromDocument2(DocumentAccessor3.lazyRoot(bytes), a, byOffset);
+  _drainPending4();
   return { arena: a, byOffset };
 }
 
@@ -4007,9 +4446,11 @@ function toBytes7(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/DocumentFrozenPackedGraph.ts
 var DocumentFrozenPackedGraph_exports = {};
 __export(DocumentFrozenPackedGraph_exports, {
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH8,
   DocumentAccessor: () => DocumentAccessor4,
   DocumentItemAccessor: () => DocumentItemAccessor4,
-  DocumentMetaAccessor: () => DocumentMetaAccessor4
+  DocumentMetaAccessor: () => DocumentMetaAccessor4,
+  dagrTooDeep: () => dagrTooDeep8
 });
 var DocumentMetaAccessor4 = class _DocumentMetaAccessor {
   buf;
@@ -4213,6 +4654,10 @@ var DocumentAccessor4 = class _DocumentAccessor {
     return new _DocumentAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH8 = 128;
+function dagrTooDeep8() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/DocumentFrozenPackedGraph_direct.ts
 var DocumentFrozenPackedGraph_direct_exports = {};
@@ -4344,7 +4789,9 @@ function toBytes8(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/TelemetryGraph.ts
 var TelemetryGraph_exports = {};
 __export(TelemetryGraph_exports, {
-  TelemetryAccessor: () => TelemetryAccessor
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH9,
+  TelemetryAccessor: () => TelemetryAccessor,
+  dagrTooDeep: () => dagrTooDeep9
 });
 var TelemetryAccessor = class _TelemetryAccessor {
   buf;
@@ -4357,6 +4804,10 @@ var TelemetryAccessor = class _TelemetryAccessor {
   // source (deferred: buffer position + decoded flag)
   _v1 = null;
   // ts
+  _p1 = -1;
+  _dc1 = false;
+  _r1 = false;
+  // ts (deferred: position, decoded, raw)
   _v2 = null;
   // tags
   _p2 = -1;
@@ -4374,7 +4825,14 @@ var TelemetryAccessor = class _TelemetryAccessor {
     let cursor = start + blB;
     const end = cursor + bl;
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 0) {
         cursor += tagB;
         this._p0 = cursor;
@@ -4383,21 +4841,30 @@ var TelemetryAccessor = class _TelemetryAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 1) {
         cursor += tagB;
-        if ((tag & 1) === 1) {
-          this._v1 = readI64(buf, cursor);
-          cursor += 8;
-        } else {
-          const [_lv, _lb] = readLEBBig(buf, cursor);
-          this._v1 = zigzagDecodeBig(_lv);
-          cursor += _lb;
-        }
+        this._p1 = cursor;
+        this._r1 = (tag & 1) === 1;
+        cursor += this._r1 ? 8 : readLEB(buf, cursor)[1];
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 2) {
         cursor += tagB;
         this._p2 = cursor;
@@ -4406,7 +4873,14 @@ var TelemetryAccessor = class _TelemetryAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 3) {
         cursor += tagB;
         this._p3 = cursor;
@@ -4422,6 +4896,16 @@ var TelemetryAccessor = class _TelemetryAccessor {
     return this._v0;
   }
   get ts() {
+    if (this._p1 < 0) return null;
+    if (!this._dc1) {
+      this._dc1 = true;
+      if (this._r1) {
+        this._v1 = readI64(this.buf, this._p1);
+      } else {
+        const [_lv] = readLEBBig(this.buf, this._p1);
+        this._v1 = zigzagDecodeBig(_lv);
+      }
+    }
     return this._v1;
   }
   get tags() {
@@ -4447,6 +4931,10 @@ var TelemetryAccessor = class _TelemetryAccessor {
     return new _TelemetryAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH9 = 128;
+function dagrTooDeep9() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/TelemetryGraph_direct.ts
 var TelemetryGraph_direct_exports = {};
@@ -4498,7 +4986,9 @@ function toBytes9(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/TelemetryRegularGraph.ts
 var TelemetryRegularGraph_exports = {};
 __export(TelemetryRegularGraph_exports, {
-  TelemetryAccessor: () => TelemetryAccessor2
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH10,
+  TelemetryAccessor: () => TelemetryAccessor2,
+  dagrTooDeep: () => dagrTooDeep10
 });
 var TelemetryAccessor2 = class _TelemetryAccessor {
   buf;
@@ -4546,6 +5036,10 @@ var TelemetryAccessor2 = class _TelemetryAccessor {
     return new _TelemetryAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH10 = 128;
+function dagrTooDeep10() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/TelemetryRegularGraph_arena.ts
 var TelemetryRegularGraph_arena_exports = {};
@@ -4555,6 +5049,18 @@ __export(TelemetryRegularGraph_arena_exports, {
   restore: () => restore5,
   restoreWithMap: () => restoreWithMap5
 });
+var _depth5 = 0;
+var _pending5 = [];
+var _slotRef5 = false;
+function _drainPending5() {
+  while (_pending5.length > 0) {
+    const f = _pending5.pop();
+    const d = _depth5;
+    _depth5 = 0;
+    f();
+    _depth5 = d;
+  }
+}
 function _pack5(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -4713,21 +5219,39 @@ function _fromTelemetry(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newTelemetry();
   seen.set(acc._start, _n);
+  _pending5.push(() => {
+    _fillTelemetry(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillTelemetry(acc, a, seen, _n, byRef) {
+  if (++_depth5 > DAGR_MAX_DEPTH10) dagrTooDeep10();
+  const _prevRef = _slotRef5;
+  _slotRef5 = byRef;
   _n.source = acc.source;
   _n.ts = acc.ts;
   _n.tags = acc.tags;
   _n.values = acc.values;
-  return _n;
+  _depth5--;
+  _slotRef5 = _prevRef;
 }
 function restore5(bytes) {
   const a = new Arena5();
+  _depth5 = 0;
+  _pending5 = [];
+  _slotRef5 = false;
   a.root = _fromTelemetry(TelemetryAccessor2.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending5();
   return a;
 }
 function restoreWithMap5(bytes) {
   const a = new Arena5();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth5 = 0;
+  _pending5 = [];
+  _slotRef5 = false;
   a.root = _fromTelemetry(TelemetryAccessor2.lazyRoot(bytes), a, byOffset);
+  _drainPending5();
   return { arena: a, byOffset };
 }
 
@@ -4765,7 +5289,9 @@ function toBytes10(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/TelemetryFrozenGraph.ts
 var TelemetryFrozenGraph_exports = {};
 __export(TelemetryFrozenGraph_exports, {
-  TelemetryAccessor: () => TelemetryAccessor3
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH11,
+  TelemetryAccessor: () => TelemetryAccessor3,
+  dagrTooDeep: () => dagrTooDeep11
 });
 var TelemetryAccessor3 = class _TelemetryAccessor {
   buf;
@@ -4833,6 +5359,10 @@ var TelemetryAccessor3 = class _TelemetryAccessor {
     return new _TelemetryAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH11 = 128;
+function dagrTooDeep11() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/TelemetryFrozenGraph_arena.ts
 var TelemetryFrozenGraph_arena_exports = {};
@@ -4842,6 +5372,18 @@ __export(TelemetryFrozenGraph_arena_exports, {
   restore: () => restore6,
   restoreWithMap: () => restoreWithMap6
 });
+var _depth6 = 0;
+var _pending6 = [];
+var _slotRef6 = false;
+function _drainPending6() {
+  while (_pending6.length > 0) {
+    const f = _pending6.pop();
+    const d = _depth6;
+    _depth6 = 0;
+    f();
+    _depth6 = d;
+  }
+}
 function _pack6(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -5000,21 +5542,39 @@ function _fromTelemetry2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newTelemetry();
   seen.set(acc._start, _n);
+  _pending6.push(() => {
+    _fillTelemetry2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillTelemetry2(acc, a, seen, _n, byRef) {
+  if (++_depth6 > DAGR_MAX_DEPTH11) dagrTooDeep11();
+  const _prevRef = _slotRef6;
+  _slotRef6 = byRef;
   _n.source = acc.source;
   _n.ts = acc.ts;
   _n.tags = acc.tags;
   _n.values = acc.values;
-  return _n;
+  _depth6--;
+  _slotRef6 = _prevRef;
 }
 function restore6(bytes) {
   const a = new Arena6();
+  _depth6 = 0;
+  _pending6 = [];
+  _slotRef6 = false;
   a.root = _fromTelemetry2(TelemetryAccessor3.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending6();
   return a;
 }
 function restoreWithMap6(bytes) {
   const a = new Arena6();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth6 = 0;
+  _pending6 = [];
+  _slotRef6 = false;
   a.root = _fromTelemetry2(TelemetryAccessor3.lazyRoot(bytes), a, byOffset);
+  _drainPending6();
   return { arena: a, byOffset };
 }
 
@@ -5058,7 +5618,9 @@ function toBytes11(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/TelemetryFrozenPackedGraph.ts
 var TelemetryFrozenPackedGraph_exports = {};
 __export(TelemetryFrozenPackedGraph_exports, {
-  TelemetryAccessor: () => TelemetryAccessor4
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH12,
+  TelemetryAccessor: () => TelemetryAccessor4,
+  dagrTooDeep: () => dagrTooDeep12
 });
 var TelemetryAccessor4 = class _TelemetryAccessor {
   buf;
@@ -5148,6 +5710,10 @@ var TelemetryAccessor4 = class _TelemetryAccessor {
     return new _TelemetryAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH12 = 128;
+function dagrTooDeep12() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/TelemetryFrozenPackedGraph_direct.ts
 var TelemetryFrozenPackedGraph_direct_exports = {};
@@ -5208,7 +5774,9 @@ function toBytes12(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/StringsGraph.ts
 var StringsGraph_exports = {};
 __export(StringsGraph_exports, {
-  StringsAccessor: () => StringsAccessor
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH13,
+  StringsAccessor: () => StringsAccessor,
+  dagrTooDeep: () => dagrTooDeep13
 });
 var StringsAccessor = class _StringsAccessor {
   buf;
@@ -5226,7 +5794,14 @@ var StringsAccessor = class _StringsAccessor {
     let cursor = start + blB;
     const end = cursor + bl;
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 0) {
         cursor += tagB;
         this._p0 = cursor;
@@ -5247,6 +5822,10 @@ var StringsAccessor = class _StringsAccessor {
     return new _StringsAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH13 = 128;
+function dagrTooDeep13() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/StringsGraph_direct.ts
 var StringsGraph_direct_exports = {};
@@ -5278,7 +5857,9 @@ function toBytes13(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/StringsRegularGraph.ts
 var StringsRegularGraph_exports = {};
 __export(StringsRegularGraph_exports, {
-  StringsAccessor: () => StringsAccessor2
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH14,
+  StringsAccessor: () => StringsAccessor2,
+  dagrTooDeep: () => dagrTooDeep14
 });
 var StringsAccessor2 = class _StringsAccessor {
   buf;
@@ -5302,6 +5883,10 @@ var StringsAccessor2 = class _StringsAccessor {
     return new _StringsAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH14 = 128;
+function dagrTooDeep14() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/StringsRegularGraph_arena.ts
 var StringsRegularGraph_arena_exports = {};
@@ -5311,6 +5896,18 @@ __export(StringsRegularGraph_arena_exports, {
   restore: () => restore7,
   restoreWithMap: () => restoreWithMap7
 });
+var _depth7 = 0;
+var _pending7 = [];
+var _slotRef7 = false;
+function _drainPending7() {
+  while (_pending7.length > 0) {
+    const f = _pending7.pop();
+    const d = _depth7;
+    _depth7 = 0;
+    f();
+    _depth7 = d;
+  }
+}
 function _pack7(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -5445,18 +6042,36 @@ function _fromStrings(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newStrings();
   seen.set(acc._start, _n);
-  _n.items = acc.items;
+  _pending7.push(() => {
+    _fillStrings(acc, a, seen, _n, true);
+  });
   return _n;
+}
+function _fillStrings(acc, a, seen, _n, byRef) {
+  if (++_depth7 > DAGR_MAX_DEPTH14) dagrTooDeep14();
+  const _prevRef = _slotRef7;
+  _slotRef7 = byRef;
+  _n.items = acc.items;
+  _depth7--;
+  _slotRef7 = _prevRef;
 }
 function restore7(bytes) {
   const a = new Arena7();
+  _depth7 = 0;
+  _pending7 = [];
+  _slotRef7 = false;
   a.root = _fromStrings(StringsAccessor2.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending7();
   return a;
 }
 function restoreWithMap7(bytes) {
   const a = new Arena7();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth7 = 0;
+  _pending7 = [];
+  _slotRef7 = false;
   a.root = _fromStrings(StringsAccessor2.lazyRoot(bytes), a, byOffset);
+  _drainPending7();
   return { arena: a, byOffset };
 }
 
@@ -5489,7 +6104,9 @@ function toBytes14(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/StringsFrozenGraph.ts
 var StringsFrozenGraph_exports = {};
 __export(StringsFrozenGraph_exports, {
-  StringsAccessor: () => StringsAccessor3
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH15,
+  StringsAccessor: () => StringsAccessor3,
+  dagrTooDeep: () => dagrTooDeep15
 });
 var StringsAccessor3 = class _StringsAccessor {
   buf;
@@ -5518,6 +6135,10 @@ var StringsAccessor3 = class _StringsAccessor {
     return new _StringsAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH15 = 128;
+function dagrTooDeep15() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/StringsFrozenGraph_arena.ts
 var StringsFrozenGraph_arena_exports = {};
@@ -5527,6 +6148,18 @@ __export(StringsFrozenGraph_arena_exports, {
   restore: () => restore8,
   restoreWithMap: () => restoreWithMap8
 });
+var _depth8 = 0;
+var _pending8 = [];
+var _slotRef8 = false;
+function _drainPending8() {
+  while (_pending8.length > 0) {
+    const f = _pending8.pop();
+    const d = _depth8;
+    _depth8 = 0;
+    f();
+    _depth8 = d;
+  }
+}
 function _pack8(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -5661,18 +6294,36 @@ function _fromStrings2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newStrings();
   seen.set(acc._start, _n);
-  _n.items = acc.items;
+  _pending8.push(() => {
+    _fillStrings2(acc, a, seen, _n, true);
+  });
   return _n;
+}
+function _fillStrings2(acc, a, seen, _n, byRef) {
+  if (++_depth8 > DAGR_MAX_DEPTH15) dagrTooDeep15();
+  const _prevRef = _slotRef8;
+  _slotRef8 = byRef;
+  _n.items = acc.items;
+  _depth8--;
+  _slotRef8 = _prevRef;
 }
 function restore8(bytes) {
   const a = new Arena8();
+  _depth8 = 0;
+  _pending8 = [];
+  _slotRef8 = false;
   a.root = _fromStrings2(StringsAccessor3.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending8();
   return a;
 }
 function restoreWithMap8(bytes) {
   const a = new Arena8();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth8 = 0;
+  _pending8 = [];
+  _slotRef8 = false;
   a.root = _fromStrings2(StringsAccessor3.lazyRoot(bytes), a, byOffset);
+  _drainPending8();
   return { arena: a, byOffset };
 }
 
@@ -5708,7 +6359,9 @@ function toBytes15(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/StringsFrozenPackedGraph.ts
 var StringsFrozenPackedGraph_exports = {};
 __export(StringsFrozenPackedGraph_exports, {
-  StringsAccessor: () => StringsAccessor4
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH16,
+  StringsAccessor: () => StringsAccessor4,
+  dagrTooDeep: () => dagrTooDeep16
 });
 var StringsAccessor4 = class _StringsAccessor {
   buf;
@@ -5744,6 +6397,10 @@ var StringsAccessor4 = class _StringsAccessor {
     return new _StringsAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH16 = 128;
+function dagrTooDeep16() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/StringsFrozenPackedGraph_direct.ts
 var StringsFrozenPackedGraph_direct_exports = {};
@@ -5777,8 +6434,10 @@ function toBytes16(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/EventGraph.ts
 var EventGraph_exports = {};
 __export(EventGraph_exports, {
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH17,
   EventAccessor: () => EventAccessor,
-  EventAttrAccessor: () => EventAttrAccessor
+  EventAttrAccessor: () => EventAttrAccessor,
+  dagrTooDeep: () => dagrTooDeep17
 });
 var EventAttrAccessor = class _EventAttrAccessor {
   buf;
@@ -5801,7 +6460,14 @@ var EventAttrAccessor = class _EventAttrAccessor {
     let cursor = start + blB;
     const end = cursor + bl;
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 0) {
         cursor += tagB;
         this._p0 = cursor;
@@ -5810,7 +6476,14 @@ var EventAttrAccessor = class _EventAttrAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 1) {
         cursor += tagB;
         this._p1 = cursor;
@@ -5854,6 +6527,10 @@ var EventAccessor = class _EventAccessor {
   // event_type (deferred: buffer position + decoded flag)
   _v2 = null;
   // occurred_at
+  _p2 = -1;
+  _dc2 = false;
+  _r2 = false;
+  // occurred_at (deferred: position, decoded, raw)
   _v3 = null;
   // producer
   _p3 = -1;
@@ -5871,7 +6548,14 @@ var EventAccessor = class _EventAccessor {
     let cursor = start + blB;
     const end = cursor + bl;
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 0) {
         cursor += tagB;
         this._p0 = cursor;
@@ -5880,7 +6564,14 @@ var EventAccessor = class _EventAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 1) {
         cursor += tagB;
         this._p1 = cursor;
@@ -5889,21 +6580,30 @@ var EventAccessor = class _EventAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 2) {
         cursor += tagB;
-        if ((tag & 1) === 1) {
-          this._v2 = readI64(buf, cursor);
-          cursor += 8;
-        } else {
-          const [_lv, _lb] = readLEBBig(buf, cursor);
-          this._v2 = zigzagDecodeBig(_lv);
-          cursor += _lb;
-        }
+        this._p2 = cursor;
+        this._r2 = (tag & 1) === 1;
+        cursor += this._r2 ? 8 : readLEB(buf, cursor)[1];
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 3) {
         cursor += tagB;
         this._p3 = cursor;
@@ -5912,7 +6612,14 @@ var EventAccessor = class _EventAccessor {
       }
     }
     if (cursor < end) {
-      const [tag, tagB] = readLEB(buf, cursor);
+      const _t = buf.u8[cursor];
+      let tag, tagB;
+      if (_t !== void 0 && _t < 128) {
+        tag = _t;
+        tagB = 1;
+      } else {
+        [tag, tagB] = readLEB(buf, cursor);
+      }
       if (tag >> 1 === 4) {
         cursor += tagB;
         this._p4 = cursor;
@@ -5936,6 +6643,16 @@ var EventAccessor = class _EventAccessor {
     return this._v1;
   }
   get occurred_at() {
+    if (this._p2 < 0) return null;
+    if (!this._dc2) {
+      this._dc2 = true;
+      if (this._r2) {
+        this._v2 = readI64(this.buf, this._p2);
+      } else {
+        const [_lv] = readLEBBig(this.buf, this._p2);
+        this._v2 = zigzagDecodeBig(_lv);
+      }
+    }
     return this._v2;
   }
   get producer() {
@@ -5960,6 +6677,10 @@ var EventAccessor = class _EventAccessor {
     return new _EventAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH17 = 128;
+function dagrTooDeep17() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/EventGraph_direct.ts
 var EventGraph_direct_exports = {};
@@ -6029,8 +6750,10 @@ function toBytes17(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/EventRegularGraph.ts
 var EventRegularGraph_exports = {};
 __export(EventRegularGraph_exports, {
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH18,
   EventAccessor: () => EventAccessor2,
-  EventAttrAccessor: () => EventAttrAccessor2
+  EventAttrAccessor: () => EventAttrAccessor2,
+  dagrTooDeep: () => dagrTooDeep18
 });
 var EventAttrAccessor2 = class _EventAttrAccessor {
   buf;
@@ -6115,11 +6838,30 @@ var EventAccessor2 = class _EventAccessor {
     const [fwd, fwdB] = readV62(this.buf, this._p4);
     return readPtrTableArrayAt(this.buf, this._p4 + fwdB + fwd, (b, p) => new EventAttrAccessor2(b, p), true);
   }
+  get attrsCount() {
+    if (this._p4 === null) {
+      return 0;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p4);
+    return ptrTableCount(this.buf, this._p4 + fwdB + fwd);
+  }
+  attrsAt(i) {
+    if (this._p4 === null) {
+      return null;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p4);
+    const p = ptrTableElemPos(this.buf, this._p4 + fwdB + fwd, i, true);
+    return p < 0 ? null : new EventAttrAccessor2(this.buf, p);
+  }
   static lazyRoot(bytes) {
     const buf = new Buf(bytes);
     return new _EventAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH18 = 128;
+function dagrTooDeep18() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/EventRegularGraph_arena.ts
 var EventRegularGraph_arena_exports = {};
@@ -6130,6 +6872,18 @@ __export(EventRegularGraph_arena_exports, {
   restore: () => restore9,
   restoreWithMap: () => restoreWithMap9
 });
+var _depth9 = 0;
+var _pending9 = [];
+var _slotRef9 = false;
+function _drainPending9() {
+  while (_pending9.length > 0) {
+    const f = _pending9.pop();
+    const d = _depth9;
+    _depth9 = 0;
+    f();
+    _depth9 = d;
+  }
+}
 function _pack9(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -6363,9 +7117,19 @@ function _fromEventAttr(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newEventAttr();
   seen.set(acc._start, _n);
+  _pending9.push(() => {
+    _fillEventAttr(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillEventAttr(acc, a, seen, _n, byRef) {
+  if (++_depth9 > DAGR_MAX_DEPTH18) dagrTooDeep18();
+  const _prevRef = _slotRef9;
+  _slotRef9 = byRef;
   _n.key = acc.key;
   _n.value = acc.value;
-  return _n;
+  _depth9--;
+  _slotRef9 = _prevRef;
 }
 function _fromEvent(accU, a, seen) {
   const acc = accU;
@@ -6373,22 +7137,40 @@ function _fromEvent(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newEvent();
   seen.set(acc._start, _n);
+  _pending9.push(() => {
+    _fillEvent(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillEvent(acc, a, seen, _n, byRef) {
+  if (++_depth9 > DAGR_MAX_DEPTH18) dagrTooDeep18();
+  const _prevRef = _slotRef9;
+  _slotRef9 = byRef;
   _n.event_id = acc.event_id;
   _n.event_type = acc.event_type;
   _n.occurred_at = acc.occurred_at;
   _n.producer = acc.producer;
   _n.attrs = ((_v, _s) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromEventAttr(_e, a, _s)))(acc.attrs, seen);
-  return _n;
+  _depth9--;
+  _slotRef9 = _prevRef;
 }
 function restore9(bytes) {
   const a = new Arena9();
+  _depth9 = 0;
+  _pending9 = [];
+  _slotRef9 = false;
   a.root = _fromEvent(EventAccessor2.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending9();
   return a;
 }
 function restoreWithMap9(bytes) {
   const a = new Arena9();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth9 = 0;
+  _pending9 = [];
+  _slotRef9 = false;
   a.root = _fromEvent(EventAccessor2.lazyRoot(bytes), a, byOffset);
+  _drainPending9();
   return { arena: a, byOffset };
 }
 
@@ -6439,8 +7221,10 @@ function toBytes18(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/EventFrozenGraph.ts
 var EventFrozenGraph_exports = {};
 __export(EventFrozenGraph_exports, {
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH19,
   EventAccessor: () => EventAccessor3,
-  EventAttrAccessor: () => EventAttrAccessor3
+  EventAttrAccessor: () => EventAttrAccessor3,
+  dagrTooDeep: () => dagrTooDeep19
 });
 var EventAttrAccessor3 = class _EventAttrAccessor {
   buf;
@@ -6560,11 +7344,30 @@ var EventAccessor3 = class _EventAccessor {
     const [fwd, fwdB] = readV62(this.buf, this._p4);
     return readPtrTableArrayAt(this.buf, this._p4 + fwdB + fwd, (b, p) => new EventAttrAccessor3(b, p), true);
   }
+  get attrsCount() {
+    if (this._p4 === null) {
+      return 0;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p4);
+    return ptrTableCount(this.buf, this._p4 + fwdB + fwd);
+  }
+  attrsAt(i) {
+    if (this._p4 === null) {
+      return null;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p4);
+    const p = ptrTableElemPos(this.buf, this._p4 + fwdB + fwd, i, true);
+    return p < 0 ? null : new EventAttrAccessor3(this.buf, p);
+  }
   static lazyRoot(bytes) {
     const buf = new Buf(bytes);
     return new _EventAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH19 = 128;
+function dagrTooDeep19() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/EventFrozenGraph_arena.ts
 var EventFrozenGraph_arena_exports = {};
@@ -6575,6 +7378,18 @@ __export(EventFrozenGraph_arena_exports, {
   restore: () => restore10,
   restoreWithMap: () => restoreWithMap10
 });
+var _depth10 = 0;
+var _pending10 = [];
+var _slotRef10 = false;
+function _drainPending10() {
+  while (_pending10.length > 0) {
+    const f = _pending10.pop();
+    const d = _depth10;
+    _depth10 = 0;
+    f();
+    _depth10 = d;
+  }
+}
 function _pack10(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -6808,9 +7623,19 @@ function _fromEventAttr2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newEventAttr();
   seen.set(acc._start, _n);
+  _pending10.push(() => {
+    _fillEventAttr2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillEventAttr2(acc, a, seen, _n, byRef) {
+  if (++_depth10 > DAGR_MAX_DEPTH19) dagrTooDeep19();
+  const _prevRef = _slotRef10;
+  _slotRef10 = byRef;
   _n.key = acc.key;
   _n.value = acc.value;
-  return _n;
+  _depth10--;
+  _slotRef10 = _prevRef;
 }
 function _fromEvent2(accU, a, seen) {
   const acc = accU;
@@ -6818,22 +7643,40 @@ function _fromEvent2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newEvent();
   seen.set(acc._start, _n);
+  _pending10.push(() => {
+    _fillEvent2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillEvent2(acc, a, seen, _n, byRef) {
+  if (++_depth10 > DAGR_MAX_DEPTH19) dagrTooDeep19();
+  const _prevRef = _slotRef10;
+  _slotRef10 = byRef;
   _n.event_id = acc.event_id;
   _n.event_type = acc.event_type;
   _n.occurred_at = acc.occurred_at;
   _n.producer = acc.producer;
   _n.attrs = ((_v, _s) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromEventAttr2(_e, a, _s)))(acc.attrs, seen);
-  return _n;
+  _depth10--;
+  _slotRef10 = _prevRef;
 }
 function restore10(bytes) {
   const a = new Arena10();
+  _depth10 = 0;
+  _pending10 = [];
+  _slotRef10 = false;
   a.root = _fromEvent2(EventAccessor3.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending10();
   return a;
 }
 function restoreWithMap10(bytes) {
   const a = new Arena10();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth10 = 0;
+  _pending10 = [];
+  _slotRef10 = false;
   a.root = _fromEvent2(EventAccessor3.lazyRoot(bytes), a, byOffset);
+  _drainPending10();
   return { arena: a, byOffset };
 }
 
@@ -6895,8 +7738,10 @@ function toBytes19(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 // src/generated/dagr/EventFrozenPackedGraph.ts
 var EventFrozenPackedGraph_exports = {};
 __export(EventFrozenPackedGraph_exports, {
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH20,
   EventAccessor: () => EventAccessor4,
-  EventAttrAccessor: () => EventAttrAccessor4
+  EventAttrAccessor: () => EventAttrAccessor4,
+  dagrTooDeep: () => dagrTooDeep20
 });
 var EventAttrAccessor4 = class _EventAttrAccessor {
   buf;
@@ -7054,6 +7899,10 @@ var EventAccessor4 = class _EventAccessor {
     return new _EventAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH20 = 128;
+function dagrTooDeep20() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/EventFrozenPackedGraph_direct.ts
 var EventFrozenPackedGraph_direct_exports = {};
@@ -7135,9 +7984,11 @@ function toBytes20(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 var GraphRegularGraph_exports = {};
 __export(GraphRegularGraph_exports, {
   BookAccessor: () => BookAccessor,
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH21,
   OrderAccessor: () => OrderAccessor,
   PersonAccessor: () => PersonAccessor,
-  RegionAccessor: () => RegionAccessor
+  RegionAccessor: () => RegionAccessor,
+  dagrTooDeep: () => dagrTooDeep21
 });
 var RegionAccessor = class _RegionAccessor {
   buf;
@@ -7267,16 +8118,50 @@ var BookAccessor = class _BookAccessor {
     const [fwd, fwdB] = readV62(this.buf, this._p0);
     return readPtrTableArrayAt(this.buf, this._p0 + fwdB + fwd, (b, p) => new OrderAccessor(b, p), true);
   }
+  get ordersCount() {
+    if (this._p0 === null) {
+      return 0;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p0);
+    return ptrTableCount(this.buf, this._p0 + fwdB + fwd);
+  }
+  ordersAt(i) {
+    if (this._p0 === null) {
+      return null;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p0);
+    const p = ptrTableElemPos(this.buf, this._p0 + fwdB + fwd, i, true);
+    return p < 0 ? null : new OrderAccessor(this.buf, p);
+  }
   get people() {
     if (this._p1 === null) return null;
     const [fwd, fwdB] = readV62(this.buf, this._p1);
     return readPtrTableArrayAt(this.buf, this._p1 + fwdB + fwd, (b, p) => new PersonAccessor(b, p), true);
+  }
+  get peopleCount() {
+    if (this._p1 === null) {
+      return 0;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p1);
+    return ptrTableCount(this.buf, this._p1 + fwdB + fwd);
+  }
+  peopleAt(i) {
+    if (this._p1 === null) {
+      return null;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p1);
+    const p = ptrTableElemPos(this.buf, this._p1 + fwdB + fwd, i, true);
+    return p < 0 ? null : new PersonAccessor(this.buf, p);
   }
   static lazyRoot(bytes) {
     const buf = new Buf(bytes);
     return new _BookAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH21 = 128;
+function dagrTooDeep21() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/GraphRegularGraph_arena.ts
 var GraphRegularGraph_arena_exports = {};
@@ -7289,6 +8174,18 @@ __export(GraphRegularGraph_arena_exports, {
   restore: () => restore11,
   restoreWithMap: () => restoreWithMap11
 });
+var _depth11 = 0;
+var _pending11 = [];
+var _slotRef11 = false;
+function _drainPending11() {
+  while (_pending11.length > 0) {
+    const f = _pending11.pop();
+    const d = _depth11;
+    _depth11 = 0;
+    f();
+    _depth11 = d;
+  }
+}
 function _pack11(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -7650,10 +8547,20 @@ function _fromRegion(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newRegion();
   seen.set(acc._start, _n);
+  _pending11.push(() => {
+    _fillRegion(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillRegion(acc, a, seen, _n, byRef) {
+  if (++_depth11 > DAGR_MAX_DEPTH21) dagrTooDeep21();
+  const _prevRef = _slotRef11;
+  _slotRef11 = byRef;
   _n.code = acc.code;
   _n.note = acc.note;
   _n.version = acc.version;
-  return _n;
+  _depth11--;
+  _slotRef11 = _prevRef;
 }
 function _fromOrder(accU, a, seen) {
   const acc = accU;
@@ -7661,10 +8568,20 @@ function _fromOrder(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newOrder();
   seen.set(acc._start, _n);
+  _pending11.push(() => {
+    _fillOrder(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillOrder(acc, a, seen, _n, byRef) {
+  if (++_depth11 > DAGR_MAX_DEPTH21) dagrTooDeep21();
+  const _prevRef = _slotRef11;
+  _slotRef11 = byRef;
   _n.sku = acc.sku;
   _n.qty = acc.qty;
   _n.region = acc.region === null ? null : _fromRegion(acc.region, a, seen);
-  return _n;
+  _depth11--;
+  _slotRef11 = _prevRef;
 }
 function _fromPerson(accU, a, seen) {
   const acc = accU;
@@ -7672,9 +8589,19 @@ function _fromPerson(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newPerson();
   seen.set(acc._start, _n);
+  _pending11.push(() => {
+    _fillPerson(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillPerson(acc, a, seen, _n, byRef) {
+  if (++_depth11 > DAGR_MAX_DEPTH21) dagrTooDeep21();
+  const _prevRef = _slotRef11;
+  _slotRef11 = byRef;
   _n.name = acc.name;
   _n.next = acc.next === null ? null : _fromPerson(acc.next, a, seen);
-  return _n;
+  _depth11--;
+  _slotRef11 = _prevRef;
 }
 function _fromBook(accU, a, seen) {
   const acc = accU;
@@ -7682,19 +8609,37 @@ function _fromBook(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newBook();
   seen.set(acc._start, _n);
+  _pending11.push(() => {
+    _fillBook(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillBook(acc, a, seen, _n, byRef) {
+  if (++_depth11 > DAGR_MAX_DEPTH21) dagrTooDeep21();
+  const _prevRef = _slotRef11;
+  _slotRef11 = byRef;
   _n.orders = ((_v, _s) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromOrder(_e, a, _s)))(acc.orders, seen);
   _n.people = ((_v, _s) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromPerson(_e, a, _s)))(acc.people, seen);
-  return _n;
+  _depth11--;
+  _slotRef11 = _prevRef;
 }
 function restore11(bytes) {
   const a = new Arena11();
+  _depth11 = 0;
+  _pending11 = [];
+  _slotRef11 = false;
   a.root = _fromBook(BookAccessor.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending11();
   return a;
 }
 function restoreWithMap11(bytes) {
   const a = new Arena11();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth11 = 0;
+  _pending11 = [];
+  _slotRef11 = false;
   a.root = _fromBook(BookAccessor.lazyRoot(bytes), a, byOffset);
+  _drainPending11();
   return { arena: a, byOffset };
 }
 
@@ -7765,9 +8710,11 @@ function toBytes21(root, maxSize = 2 * 1024 * 1024, alignmentOffset = 0) {
 var GraphFrozenGraph_exports = {};
 __export(GraphFrozenGraph_exports, {
   BookAccessor: () => BookAccessor2,
+  DAGR_MAX_DEPTH: () => DAGR_MAX_DEPTH22,
   OrderAccessor: () => OrderAccessor2,
   PersonAccessor: () => PersonAccessor2,
-  RegionAccessor: () => RegionAccessor2
+  RegionAccessor: () => RegionAccessor2,
+  dagrTooDeep: () => dagrTooDeep22
 });
 var RegionAccessor2 = class _RegionAccessor {
   buf;
@@ -7947,16 +8894,50 @@ var BookAccessor2 = class _BookAccessor {
     const [fwd, fwdB] = readV62(this.buf, this._p0);
     return readPtrTableArrayAt(this.buf, this._p0 + fwdB + fwd, (b, p) => new OrderAccessor2(b, p), true);
   }
+  get ordersCount() {
+    if (this._p0 === null) {
+      return 0;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p0);
+    return ptrTableCount(this.buf, this._p0 + fwdB + fwd);
+  }
+  ordersAt(i) {
+    if (this._p0 === null) {
+      return null;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p0);
+    const p = ptrTableElemPos(this.buf, this._p0 + fwdB + fwd, i, true);
+    return p < 0 ? null : new OrderAccessor2(this.buf, p);
+  }
   get people() {
     if (this._p1 === null) return null;
     const [fwd, fwdB] = readV62(this.buf, this._p1);
     return readPtrTableArrayAt(this.buf, this._p1 + fwdB + fwd, (b, p) => new PersonAccessor2(b, p), true);
+  }
+  get peopleCount() {
+    if (this._p1 === null) {
+      return 0;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p1);
+    return ptrTableCount(this.buf, this._p1 + fwdB + fwd);
+  }
+  peopleAt(i) {
+    if (this._p1 === null) {
+      return null;
+    }
+    const [fwd, fwdB] = readV62(this.buf, this._p1);
+    const p = ptrTableElemPos(this.buf, this._p1 + fwdB + fwd, i, true);
+    return p < 0 ? null : new PersonAccessor2(this.buf, p);
   }
   static lazyRoot(bytes) {
     const buf = new Buf(bytes);
     return new _BookAccessor(buf, rootOffset(buf));
   }
 };
+var DAGR_MAX_DEPTH22 = 128;
+function dagrTooDeep22() {
+  throw new DagrError("tooDeep");
+}
 
 // src/generated/dagr/GraphFrozenGraph_arena.ts
 var GraphFrozenGraph_arena_exports = {};
@@ -7969,6 +8950,18 @@ __export(GraphFrozenGraph_arena_exports, {
   restore: () => restore12,
   restoreWithMap: () => restoreWithMap12
 });
+var _depth12 = 0;
+var _pending12 = [];
+var _slotRef12 = false;
+function _drainPending12() {
+  while (_pending12.length > 0) {
+    const f = _pending12.pop();
+    const d = _depth12;
+    _depth12 = 0;
+    f();
+    _depth12 = d;
+  }
+}
 function _pack12(gen, idx) {
   return BigInt(gen) << 40n | BigInt(idx);
 }
@@ -8330,10 +9323,20 @@ function _fromRegion2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newRegion();
   seen.set(acc._start, _n);
+  _pending12.push(() => {
+    _fillRegion2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillRegion2(acc, a, seen, _n, byRef) {
+  if (++_depth12 > DAGR_MAX_DEPTH22) dagrTooDeep22();
+  const _prevRef = _slotRef12;
+  _slotRef12 = byRef;
   _n.code = acc.code;
   _n.note = acc.note;
   _n.version = acc.version;
-  return _n;
+  _depth12--;
+  _slotRef12 = _prevRef;
 }
 function _fromOrder2(accU, a, seen) {
   const acc = accU;
@@ -8341,10 +9344,20 @@ function _fromOrder2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newOrder();
   seen.set(acc._start, _n);
+  _pending12.push(() => {
+    _fillOrder2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillOrder2(acc, a, seen, _n, byRef) {
+  if (++_depth12 > DAGR_MAX_DEPTH22) dagrTooDeep22();
+  const _prevRef = _slotRef12;
+  _slotRef12 = byRef;
   _n.sku = acc.sku;
   _n.qty = acc.qty;
   _n.region = acc.region === null ? null : _fromRegion2(acc.region, a, seen);
-  return _n;
+  _depth12--;
+  _slotRef12 = _prevRef;
 }
 function _fromPerson2(accU, a, seen) {
   const acc = accU;
@@ -8352,9 +9365,19 @@ function _fromPerson2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newPerson();
   seen.set(acc._start, _n);
+  _pending12.push(() => {
+    _fillPerson2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillPerson2(acc, a, seen, _n, byRef) {
+  if (++_depth12 > DAGR_MAX_DEPTH22) dagrTooDeep22();
+  const _prevRef = _slotRef12;
+  _slotRef12 = byRef;
   _n.name = acc.name;
   _n.next = acc.next === null ? null : _fromPerson2(acc.next, a, seen);
-  return _n;
+  _depth12--;
+  _slotRef12 = _prevRef;
 }
 function _fromBook2(accU, a, seen) {
   const acc = accU;
@@ -8362,19 +9385,37 @@ function _fromBook2(accU, a, seen) {
   if (_hit) return _hit;
   const _n = a.newBook();
   seen.set(acc._start, _n);
+  _pending12.push(() => {
+    _fillBook2(acc, a, seen, _n, true);
+  });
+  return _n;
+}
+function _fillBook2(acc, a, seen, _n, byRef) {
+  if (++_depth12 > DAGR_MAX_DEPTH22) dagrTooDeep22();
+  const _prevRef = _slotRef12;
+  _slotRef12 = byRef;
   _n.orders = ((_v, _s) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromOrder2(_e, a, _s)))(acc.orders, seen);
   _n.people = ((_v, _s) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromPerson2(_e, a, _s)))(acc.people, seen);
-  return _n;
+  _depth12--;
+  _slotRef12 = _prevRef;
 }
 function restore12(bytes) {
   const a = new Arena12();
+  _depth12 = 0;
+  _pending12 = [];
+  _slotRef12 = false;
   a.root = _fromBook2(BookAccessor2.lazyRoot(bytes), a, /* @__PURE__ */ new Map());
+  _drainPending12();
   return a;
 }
 function restoreWithMap12(bytes) {
   const a = new Arena12();
   const byOffset = /* @__PURE__ */ new Map();
+  _depth12 = 0;
+  _pending12 = [];
+  _slotRef12 = false;
   a.root = _fromBook2(BookAccessor2.lazyRoot(bytes), a, byOffset);
+  _drainPending12();
   return { arena: a, byOffset };
 }
 

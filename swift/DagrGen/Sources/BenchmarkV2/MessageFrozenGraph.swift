@@ -75,6 +75,18 @@ public enum MessageFrozenGraph {
         public var arenaOfMessage: [MessageValues] = []
         public init() {}
 
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
+
         private var _root: UInt64? = nil
         public var root: Message<Arena<Brand>>? {
             get { _root.map { Message(__packed: $0, __graph: self) } }
@@ -318,6 +330,7 @@ extension MessageFrozenGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreMessage(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
@@ -326,6 +339,12 @@ extension MessageFrozenGraph.Arena {
         let idx = arenaOfMessage.count
         cache[start] = idx
         arenaOfMessage.append(MessageFrozenGraph.MessageValues())
+        _dagrPending.append { [unowned self] cache in try self._fillMessage(from: data, at: start, idx: idx, cache: &cache) }
+        return MessageFrozenGraph.Message(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _fillMessage(from data: Foundation.Data, at start: Int, idx: Int, cache: inout [Int: Int]) throws {
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         var values = MessageFrozenGraph.MessageValues()
         let _obs0 = start + 0 < data.count ? data[start + 0] : UInt8(0)
         var _cur = start + 1
@@ -366,11 +385,11 @@ extension MessageFrozenGraph.Arena {
             values.f_string_2 = try String.restore(from: data, at: _cur + Int(_fwd_f_string_2))
         }
         arenaOfMessage[idx] = values
-        return MessageFrozenGraph.Message(__packed: UInt64(idx), __graph: self)
     }
 
     private func _restoreMessageFrozenPacked(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> MessageFrozenGraph.Message<MessageFrozenGraph.Arena<Brand>> {
         if let idx = cache[start] { return MessageFrozenGraph.Message(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfMessage.count
         cache[start] = idx
         arenaOfMessage.append(MessageFrozenGraph.MessageValues())
@@ -411,7 +430,7 @@ extension MessageFrozenGraph.Arena {
         }
         if _obs0 & 16 != 0 {
             let (_sv_f_string, _sb_f_string) = try restoreLEB(from: data, at: _cur); _cur += _sb_f_string
-            values.f_string = _dagrUTF8(data[_cur..<(_cur + Int(_sv_f_string))])
+            values.f_string = try _dagrStrictUTF8(data[_cur..<(_cur + Int(_sv_f_string))])
             _cur += Int(_sv_f_string)
         }
         if _obs0 & 32 != 0 {
@@ -428,7 +447,7 @@ extension MessageFrozenGraph.Arena {
         }
         if _obs0 & 128 != 0 {
             let (_sv_f_string_2, _sb_f_string_2) = try restoreLEB(from: data, at: _cur); _cur += _sb_f_string_2
-            values.f_string_2 = _dagrUTF8(data[_cur..<(_cur + Int(_sv_f_string_2))])
+            values.f_string_2 = try _dagrStrictUTF8(data[_cur..<(_cur + Int(_sv_f_string_2))])
             _cur += Int(_sv_f_string_2)
         }
         arenaOfMessage[idx] = values

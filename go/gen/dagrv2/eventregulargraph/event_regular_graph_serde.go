@@ -18,15 +18,22 @@ func storeEventAttr(n EventAttr, b *dagr.Builder) dagr.NodeStoreRef {
 	if has0 {
 		c0 = b.StoreUtf8(x0, true)
 	}
+	buf, i := b.Take()
+	if i < 16 {
+		buf, i = dagr.GrowBack(buf, i, 16)
+	}
 	off1 := -1
 	if has1 {
-		off1 = b.StoreForwardPointer(c1)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c1))
+		off1 = len(buf) - i
 	}
 	off0 := -1
 	if has0 {
-		off0 = b.StoreForwardPointer(c0)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c0))
+		off0 = len(buf) - i
 	}
-	o := b.StoreVTable([]int{off0, off1})
+	b.Put(buf, i)
+	o := b.StoreVTableOf(0, []int{off0, off1})
 	b.FinishStoring(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }
@@ -36,9 +43,13 @@ func storeEvent(n Event, b *dagr.Builder) dagr.NodeStoreRef {
 		return r
 	}
 	var c4 int
-	x4, has4 := n.Attrs()
+	x4, has4 := n.liveAttrs()
 	if has4 {
-		c4 = dagr.StoreNodeRefArrayPlain(b, x4, func(b *dagr.Builder, v EventAttr) dagr.NodeStoreRef { return storeEventAttr(v, b) })
+		m4 := b.RefsBegin()
+		for k := len(x4) - 1; k >= 0; k-- {
+			b.RefsPush(storeEventAttr(EventAttr{a: n.a, h: x4[k] - 1}, b))
+		}
+		c4 = b.RefsEnd(m4)
 	}
 	var c3 int
 	x3, has3 := n.Producer()
@@ -55,27 +66,38 @@ func storeEvent(n Event, b *dagr.Builder) dagr.NodeStoreRef {
 	if has0 {
 		c0 = b.StoreUtf8(x0, true)
 	}
+	buf, i := b.Take()
+	if i < 40 {
+		buf, i = dagr.GrowBack(buf, i, 40)
+	}
 	off4 := -1
 	if has4 {
-		off4 = b.StoreForwardPointer(c4)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c4))
+		off4 = len(buf) - i
 	}
 	off3 := -1
 	if has3 {
-		off3 = b.StoreForwardPointer(c3)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c3))
+		off3 = len(buf) - i
 	}
 	off2 := -1
 	if x2, ok := n.OccurredAt(); ok {
-		off2 = b.StoreI64(x2)
+		i -= 8
+		dagr.PutI64(buf, i, x2)
+		off2 = len(buf) - i
 	}
 	off1 := -1
 	if has1 {
-		off1 = b.StoreForwardPointer(c1)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c1))
+		off1 = len(buf) - i
 	}
 	off0 := -1
 	if has0 {
-		off0 = b.StoreForwardPointer(c0)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c0))
+		off0 = len(buf) - i
 	}
-	o := b.StoreVTable([]int{off0, off1, off2, off3, off4})
+	b.Put(buf, i)
+	o := b.StoreVTableOf(1, []int{off0, off1, off2, off3, off4})
 	b.FinishStoring(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }

@@ -386,17 +386,28 @@ class ChangedRawFlag(CompatibilityError):
     spec/39 int arrays and int/float scalars): there the flip only changes which
     of two self-describing encodings the writer emits, every reader in every
     target dispatches on the wire bits, and re-encoded bytes differ without any
-    buffer becoming unreadable ("spec/39-raw-fixed-width-fields.md" §2.4)."""
-    def __init__(self, node_name: str, field_name: str, added: bool):
+    buffer becoming unreadable ("spec/39-raw-fixed-width-fields.md" §2.4).
+
+    `value_preserved`: the leaf holds a TREE (`Field.raw_embeds_tree`, "spec/18"
+    §1.3), so both framings carry the same value and old buffers migrate by
+    re-framing alone; otherwise the leaf holds a graph and the value itself changes
+    (sharing and cycles come or go)."""
+    def __init__(self, node_name: str, field_name: str, added: bool,
+                 value_preserved: bool = False):
         action = "gained" if added else "lost"
+        what = ("the value is unchanged (the target is packed, so the leaf holds the same "
+                "tree): re-framing old buffers migrates them" if value_preserved else
+                "the target holds a graph (sharing and cycles inside the leaf; the inline "
+                "form duplicates or refuses them): the value itself changes")
         super().__init__(
             f"Node '{node_name}': field '{field_name}' {action} the `raw` modifier on a "
             f"node-ref — the embedding framing changes (inlined-packed <-> embedded blob), "
-            f"breaking readers in both directions"
+            f"breaking readers in both directions; {what}"
         )
         self.node_name = node_name
         self.field_name = field_name
         self.added = added
+        self.value_preserved = value_preserved
 
 class ChangedRequiredFieldDefault(CompatibilityError):
     """A required field's default value changed.  Because a required field is
@@ -1282,6 +1293,16 @@ class Field:
             return False
         return isinstance(lookup.get(self.type.inner), Node)
 
+    def raw_embeds_tree(self, lookup: dict) -> bool:
+        """A `raw` node-ref whose leaf holds a TREE ('spec/18' §1.3): the target node is
+        packed, so everything below it is stored packed too (packed propagates downward,
+        'spec/07' §1) — no sharing, no cycles — and every `raw` ref below it embeds a
+        tree again. The leaf's value is then exactly the inline packed child's; only the
+        framing differs. Otherwise the leaf holds a GRAPH: a regular / frozen root keeps
+        sharing and cycles that the inline form would duplicate or refuse."""
+        return self.is_raw_embedded_ref(lookup) and _raw_leaf_holds_tree(
+            self.type.inner, lookup, frozenset())
+
     def __repr__(self) -> str:
         parts = [repr(self.name), repr(self.type)]
         if self.options != _no_opts:    parts.append(repr(self.options))
@@ -1291,6 +1312,43 @@ class Field:
         if self.capacity is not None:   parts.append(f"capacity={self.capacity!r}")
         if self.timestamp is not None:  parts.append(f"timestamp={self.timestamp!r}")
         return f"Field({', '.join(parts)})"
+
+
+def _raw_leaf_holds_tree(target: str, lookup: dict, assumed: frozenset) -> bool:
+    """`Field.raw_embeds_tree` for a leaf rooted at `target`. A type met again through a
+    nested `raw` ref is assumed a tree (each instance is a finite leaf)."""
+    root = lookup.get(target)
+    if not isinstance(root, Node) or not root.packed:
+        return False
+    if target in assumed:
+        return True
+    assumed = assumed | {target}
+
+    def node_refs(t, unions: frozenset = frozenset()) -> list:
+        if t.kind == "ref":
+            o = lookup.get(t.inner)
+            if isinstance(o, Node):
+                return [t.inner]
+            if isinstance(o, UnionType) and o.name not in unions:
+                return [n for _lbl, vt in o.types for n in node_refs(vt, unions | {o.name})]
+            return []
+        if t.kind in ("array", "arrayWithOptionals"):
+            return node_refs(t.inner, unions)
+        return []
+
+    reach, work = {target}, [target]
+    while work:
+        node = lookup.get(work.pop())
+        for f in node.indexed_fields().values():
+            if f.is_raw_embedded_ref(lookup):
+                if not _raw_leaf_holds_tree(f.type.inner, lookup, assumed):
+                    return False
+                continue
+            for nm in node_refs(f.type):
+                if nm not in reach:
+                    reach.add(nm)
+                    work.append(nm)
+    return True
 
 
 # ── Node ──────────────────────────────────────────────────────────────────────
@@ -1604,8 +1662,11 @@ class Node:
             # re-encoded bytes but never readability (spec/39 §2.4).
             if (raw in cur_field.options) != (raw in prev_field.options):
                 if cur_field.type.kind == "ref" or prev_field.type.kind == "ref":
+                    added = raw in cur_field.options
+                    side, lk = (cur_field, self_lookup) if added else (prev_field, other_lookup)
                     raise ChangedRawFlag(
-                        self.name, cur_field.name, added=raw in cur_field.options
+                        self.name, cur_field.name, added=added,
+                        value_preserved=side.raw_embeds_tree(lk),
                     )
 
             # Required fields synthesize their default on absence and are elided
@@ -2296,7 +2357,8 @@ def _check_reserved_names(node_types: list, header=None, go_types=None, cpp: boo
     imported graph's (`flatten_graph_imports`); it defaults to `node_types`.
     """
     from dagr.reserved_names import (reserved_name_collisions, rust_variant_collisions,
-                                     go_name_collisions, cpp_name_collisions)
+                                     go_name_collisions, cpp_name_collisions, java_name_collisions,
+                                     typescript_name_collisions)
     type_names = [nt.name for nt in node_types]
     field_names = []
     for nt in node_types:
@@ -2310,6 +2372,9 @@ def _check_reserved_names(node_types: list, header=None, go_types=None, cpp: boo
     if cpp:     # the graph surfaces (arena, lazy reader, direct builder) — not a SharedBuffer's overlay
         msgs += cpp_name_collisions(node_types if go_types is None else go_types,
                                     header if isinstance(header, Node) else None)
+        msgs += java_name_collisions(node_types if go_types is None else go_types,
+                                     header if isinstance(header, Node) else None)
+        msgs += typescript_name_collisions(node_types if go_types is None else go_types)
     if msgs:
         raise ReservedNameCollision(msgs)
 

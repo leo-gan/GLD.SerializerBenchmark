@@ -51,12 +51,14 @@ def _store_event[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: EventRegu
     if _r.is_pending or _r.off != -1:
         return _r
     var _c4 = -1
-    var _bi4 = h._index()
-    var _refs4 = b.take_refs()
-    for _k4 in range(len(a._arr_event[_bi4].attrs) - 1, -1, -1):
-        _refs4.append(_store_event_attr(b, a, EventAttr[o](h._a, a._arr_event[_bi4].attrs[_k4])))
-    _c4 = b.store_node_ref_array(_refs4)
-    b.return_refs(_refs4^)
+    var _p4 = h.has_attrs()
+    if _p4:
+        var _bi4 = h._index()
+        var _refs4 = b.take_refs()
+        for _k4 in range(len(a._arr_event[_bi4].attrs) - 1, -1, -1):
+            _refs4.append(_store_event_attr(b, a, EventAttr[o](h._a, a._arr_event[_bi4].attrs[_k4])))
+        _c4 = b.store_node_ref_array(_refs4)
+        b.return_refs(_refs4^)
     var _c3 = -1
     var _p3 = Bool(a._arr_event[h._index()].producer)
     if _p3:
@@ -69,7 +71,9 @@ def _store_event[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: EventRegu
     var _p0 = Bool(a._arr_event[h._index()].event_id)
     if _p0:
         _c0 = b.store_utf8(a._arr_event[h._index()].event_id.value(), True)
-    var _off4 = b.store_forward_pointer(_c4)
+    var _off4 = -1
+    if _p4:
+        _off4 = b.store_forward_pointer(_c4)
     var _off3 = -1
     if _p3:
         _off3 = b.store_forward_pointer(_c3)

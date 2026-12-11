@@ -11,7 +11,7 @@ func storeTelemetry(n Telemetry, b *dagr.Builder) dagr.NodeStoreRef {
 	var c3 int
 	x3, has3 := n.Values()
 	if has3 {
-		c3 = dagr.StoreFixedArray(b, x3, dagr.StF64)
+		c3 = dagr.StoreFixedLE(b, x3)
 	}
 	var c2 int
 	x2, has2 := n.Tags()
@@ -23,23 +23,33 @@ func storeTelemetry(n Telemetry, b *dagr.Builder) dagr.NodeStoreRef {
 	if has0 {
 		c0 = b.StoreUtf8(x0, true)
 	}
+	buf, i := b.Take()
+	if i < 32 {
+		buf, i = dagr.GrowBack(buf, i, 32)
+	}
 	off3 := -1
 	if has3 {
-		off3 = b.StoreForwardPointer(c3)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c3))
+		off3 = len(buf) - i
 	}
 	off2 := -1
 	if has2 {
-		off2 = b.StoreForwardPointer(c2)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c2))
+		off2 = len(buf) - i
 	}
 	off1 := -1
 	if x1, ok := n.Ts(); ok {
-		off1 = b.StoreI64(x1)
+		i -= 8
+		dagr.PutI64(buf, i, x1)
+		off1 = len(buf) - i
 	}
 	off0 := -1
 	if has0 {
-		off0 = b.StoreForwardPointer(c0)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c0))
+		off0 = len(buf) - i
 	}
-	o := b.StoreVTable([]int{off0, off1, off2, off3})
+	b.Put(buf, i)
+	o := b.StoreVTableOf(0, []int{off0, off1, off2, off3})
 	b.FinishStoring(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }

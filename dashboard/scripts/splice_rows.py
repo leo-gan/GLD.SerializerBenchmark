@@ -34,7 +34,7 @@ DAGR_SERIALIZERS = (
     "dagr-regular",
 )
 KILN_SERIALIZERS = ("gld-kiln", "gld-kiln-asm")
-DAGR_VERSION = "2026.10.1"
+DAGR_VERSION = "2026.12.0"
 ALLOWED_STREAM_MODES = {"", "native", "adapted", "text_on_stream", "text"}
 
 KILN_WIRE_SIZE = {

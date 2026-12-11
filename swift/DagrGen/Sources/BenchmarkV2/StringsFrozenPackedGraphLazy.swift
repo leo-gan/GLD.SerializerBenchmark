@@ -12,10 +12,13 @@ extension StringsFrozenPackedGraph {
             _nodeStart = start
             let (_, _blB) = try restoreLEB(from: data, at: start)
             var _cur = start + _blB
+            let _obs0: UInt8 = _dagrByte(data, _cur + 0)
             _cur += 1
-            let (_abl0, _ablB0) = try restoreLEB(from: data, at: _cur)
-            _r0 = (_cur + _ablB0) ..< (_cur + _ablB0 + Int(_abl0))
-            _cur += _ablB0 + Int(_abl0)
+            if _obs0 & 1 != 0 {
+                let (_abl0, _ablB0) = try restoreLEB(from: data, at: _cur)
+                _r0 = (_cur + _ablB0) ..< (_cur + _ablB0 + _dagrPos(_abl0))
+                _cur += _ablB0 + _dagrPos(_abl0)
+            }
         }
 
         public var items: PackedUtf8ArrayAccessor {
@@ -31,7 +34,7 @@ extension StringsFrozenPackedGraph {
     public static func lazyRoot(from data: Foundation.Data, at start: Int) throws -> StringsAccessor {
         let (framing, hdrBytes) = try restoreLEB(from: data, at: start)
         guard (framing & 1) == 0 else { throw ArenaRestoreError.missingHeader }
-        return try StringsAccessor(data: data, at: start + hdrBytes + Int(framing >> 2))
+        return try StringsAccessor(data: data, at: start + hdrBytes + _dagrPos(framing >> 2))
     }
 
 

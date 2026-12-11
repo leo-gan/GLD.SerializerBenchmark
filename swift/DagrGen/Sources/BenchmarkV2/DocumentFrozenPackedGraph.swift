@@ -17,6 +17,7 @@ public enum DocumentFrozenPackedGraph {
         public var status: Int32? = nil
         public var meta: UInt64? = nil
         public var items: [UInt64] = []
+        public var _hasItems: Bool = true
     }
 
     public protocol DocumentMetaArena: AnyObject {
@@ -109,8 +110,12 @@ public enum DocumentFrozenPackedGraph {
             get {
                 return __graph.arenaOfDocument[__index].items.map { DocumentItem(__packed: $0, __graph: __graph) }
             }
-            nonmutating set { __graph.arenaOfDocument[__index].items = newValue.map { $0.__packed } }
+            nonmutating set { __graph.arenaOfDocument[__index]._hasItems = true; __graph.arenaOfDocument[__index].items = newValue.map { $0.__packed } }
         }
+        /// Whether `items` is present. An absent array reads as `[]`, like an empty one.
+        public var hasItems: Bool { __graph.arenaOfDocument[__index]._hasItems || !__graph.arenaOfDocument[__index].items.isEmpty }
+        /// Makes `items` absent (assigning an array, an empty one included, makes it present).
+        public func clearItems() { __graph.arenaOfDocument[__index].items = []; __graph.arenaOfDocument[__index]._hasItems = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -128,6 +133,18 @@ public enum DocumentFrozenPackedGraph {
         public static var documentTypeId: Int { 2 }
         public var arenaOfDocument: [DocumentValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Document<Arena<Brand>>? {
@@ -201,7 +218,9 @@ extension DocumentFrozenPackedGraph.Arena {
     func _adopt<S: DocumentFrozenPackedGraph.DocumentGraph>(_ src: DocumentFrozenPackedGraph.Document<S>, _ _seen: inout Set<UInt64>) throws -> DocumentFrozenPackedGraph.Document<DocumentFrozenPackedGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(2) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(2) << 48) | UInt64(src._index)) }
-        return newDocument(id: src.id, status: src.status, meta: try src.meta.map { try _adopt($0, &_seen) }, items: try src.items.map { try _adopt($0, &_seen) })
+        let _n = newDocument(id: src.id, status: src.status, meta: try src.meta.map { try _adopt($0, &_seen) }, items: try src.items.map { try _adopt($0, &_seen) })
+        if !src.hasItems { _n.clearItems() }
+        return _n
     }
 }
 
@@ -544,7 +563,9 @@ extension DocumentFrozenPackedGraph.Document: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        _ = try self.items.storePacked(with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder)
+        }
         _ = try self.meta?.storePacked(with: builder)
         let _statusPackedResult = try self.status?.storePacked(with: builder)
         _ = try self.id?.storePacked(with: builder)
@@ -555,7 +576,7 @@ extension DocumentFrozenPackedGraph.Document: ArenaGraphStorable {
         if self.id != nil { _nilByte |= 1 }
         if self.status != nil { _nilByte |= 2 }
         if self.meta != nil { _nilByte |= 4 }
-        if !self.items.isEmpty { _nilByte |= 8 }
+        if self.hasItems { _nilByte |= 8 }
         _ = try builder.store(number: _nilByte)
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
         return builder.finishPackedStoring(nodeId: cycleIdentifier)
@@ -607,11 +628,13 @@ extension DocumentFrozenPackedGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreDocument(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
     private func _restoreDocumentMeta(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentFrozenPackedGraph.DocumentMeta<DocumentFrozenPackedGraph.Arena<Brand>> {
         if let idx = cache[start] { return DocumentFrozenPackedGraph.DocumentMeta(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfDocumentMeta.count
         cache[start] = idx
         arenaOfDocumentMeta.append(DocumentFrozenPackedGraph.DocumentMetaValues())
@@ -624,7 +647,7 @@ extension DocumentFrozenPackedGraph.Arena {
         _cur += 1
         if _obs0 & 1 != 0 {
             let (_sv_region, _sb_region) = try restoreLEB(from: data, at: _cur); _cur += _sb_region
-            values.region = _dagrUTF8(data[_cur..<(_cur + Int(_sv_region))])
+            values.region = try _dagrStrictUTF8(data[_cur..<(_cur + Int(_sv_region))])
             _cur += Int(_sv_region)
         }
         if _obs0 & 2 != 0 {
@@ -639,8 +662,14 @@ extension DocumentFrozenPackedGraph.Arena {
         return DocumentFrozenPackedGraph.DocumentMeta(__packed: UInt64(idx), __graph: self)
     }
 
+    private func _restoreDocumentMetaRef(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentFrozenPackedGraph.DocumentMeta<DocumentFrozenPackedGraph.Arena<Brand>> {
+        let outer = _dagrDepth; _dagrDepth = 0; defer { _dagrDepth = outer }
+        return try _restoreDocumentMeta(from: data, at: start, cache: &cache)
+    }
+
     private func _restoreDocumentItem(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentFrozenPackedGraph.DocumentItem<DocumentFrozenPackedGraph.Arena<Brand>> {
         if let idx = cache[start] { return DocumentFrozenPackedGraph.DocumentItem(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfDocumentItem.count
         cache[start] = idx
         arenaOfDocumentItem.append(DocumentFrozenPackedGraph.DocumentItemValues())
@@ -653,7 +682,7 @@ extension DocumentFrozenPackedGraph.Arena {
         _cur += 1
         if _obs0 & 1 != 0 {
             let (_sv_sku, _sb_sku) = try restoreLEB(from: data, at: _cur); _cur += _sb_sku
-            values.sku = _dagrUTF8(data[_cur..<(_cur + Int(_sv_sku))])
+            values.sku = try _dagrStrictUTF8(data[_cur..<(_cur + Int(_sv_sku))])
             _cur += Int(_sv_sku)
         }
         if _obs0 & 2 != 0 {
@@ -676,12 +705,19 @@ extension DocumentFrozenPackedGraph.Arena {
         return DocumentFrozenPackedGraph.DocumentItem(__packed: UInt64(idx), __graph: self)
     }
 
+    private func _restoreDocumentItemRef(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentFrozenPackedGraph.DocumentItem<DocumentFrozenPackedGraph.Arena<Brand>> {
+        let outer = _dagrDepth; _dagrDepth = 0; defer { _dagrDepth = outer }
+        return try _restoreDocumentItem(from: data, at: start, cache: &cache)
+    }
+
     private func _restoreDocument(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentFrozenPackedGraph.Document<DocumentFrozenPackedGraph.Arena<Brand>> {
         if let idx = cache[start] { return DocumentFrozenPackedGraph.Document(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfDocument.count
         cache[start] = idx
         arenaOfDocument.append(DocumentFrozenPackedGraph.DocumentValues())
         var values = DocumentFrozenPackedGraph.DocumentValues()
+        values._hasItems = false
         let (_, _blB) = try restoreLEB(from: data, at: start)
         var _cur = start + _blB
         let _obs0 = _cur + 0 < data.count ? data[_cur + 0] : UInt8(0)
@@ -690,7 +726,7 @@ extension DocumentFrozenPackedGraph.Arena {
         _cur += 1
         if _obs0 & 1 != 0 {
             let (_sv_id, _sb_id) = try restoreLEB(from: data, at: _cur); _cur += _sb_id
-            values.id = _dagrUTF8(data[_cur..<(_cur + Int(_sv_id))])
+            values.id = try _dagrStrictUTF8(data[_cur..<(_cur + Int(_sv_id))])
             _cur += Int(_sv_id)
         }
         if _obs0 & 2 != 0 {
@@ -706,21 +742,28 @@ extension DocumentFrozenPackedGraph.Arena {
             values.meta = try _restoreDocumentMeta(from: data, at: _cur, cache: &cache).__packed
             _cur += _blB_meta + Int(_bl_meta)
         }
-        let (_bbl_items, _bblB_items) = try restoreLEB(from: data, at: _cur)
-        let _bend_items = _cur + _bblB_items + Int(_bbl_items)
-        _cur += _bblB_items
-        let (_cnt_items, _cntB_items) = try restoreLEB(from: data, at: _cur)
-        _cur += _cntB_items
-        var _arr_items = [UInt64]()
-        for _ in 0..<Int(_cnt_items) {
-            let (_el_bl_items, _el_blB_items) = try restoreLEB(from: data, at: _cur)
-            _arr_items.append(try _restoreDocumentItem(from: data, at: _cur, cache: &cache).__packed)
-            _cur += _el_blB_items + Int(_el_bl_items)
+        if _obs0 & 8 != 0 {
+            let (_bbl_items, _bblB_items) = try restoreLEB(from: data, at: _cur)
+            let _bend_items = _cur + _bblB_items + Int(_bbl_items)
+            _cur += _bblB_items
+            let (_cnt_items, _cntB_items) = try restoreLEB(from: data, at: _cur)
+            _cur += _cntB_items
+            var _arr_items = [UInt64]()
+            for _ in 0..<Int(_cnt_items) {
+                let (_el_bl_items, _el_blB_items) = try restoreLEB(from: data, at: _cur)
+                _arr_items.append(try _restoreDocumentItem(from: data, at: _cur, cache: &cache).__packed)
+                _cur += _el_blB_items + Int(_el_bl_items)
+            }
+            values._hasItems = true; values.items = _arr_items
+            _cur = _bend_items
         }
-        values.items = _arr_items
-        _cur = _bend_items
         arenaOfDocument[idx] = values
         return DocumentFrozenPackedGraph.Document(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _restoreDocumentRef(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentFrozenPackedGraph.Document<DocumentFrozenPackedGraph.Arena<Brand>> {
+        let outer = _dagrDepth; _dagrDepth = 0; defer { _dagrDepth = outer }
+        return try _restoreDocument(from: data, at: start, cache: &cache)
     }
 
 }
@@ -795,6 +838,7 @@ extension DocumentFrozenPackedGraph {
             public var status: Int32?
             public var meta: DocumentMeta?
             public var items: [DocumentItem]
+            public var hasItems: Bool = true
             public init(id: String? = nil, status: Int32? = nil, meta: DocumentMeta? = nil, items: [DocumentItem] = []) {
                 self.id = id
                 self.status = status
@@ -807,7 +851,9 @@ extension DocumentFrozenPackedGraph {
             }
             public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
                 let before = builder.cursor
-        _ = try self.items.storePacked(with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder)
+        }
         _ = try self.meta?.storePacked(with: builder)
         let _statusPackedResult = try self.status?.storePacked(with: builder)
         _ = try self.id?.storePacked(with: builder)
@@ -818,7 +864,7 @@ extension DocumentFrozenPackedGraph {
         if self.id != nil { _nilByte |= 1 }
         if self.status != nil { _nilByte |= 2 }
         if self.meta != nil { _nilByte |= 4 }
-        if !self.items.isEmpty { _nilByte |= 8 }
+        if self.hasItems { _nilByte |= 8 }
         _ = try builder.store(number: _nilByte)
                 _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
                 return .raw(0)

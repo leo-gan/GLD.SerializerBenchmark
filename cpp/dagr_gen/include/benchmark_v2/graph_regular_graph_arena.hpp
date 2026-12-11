@@ -981,8 +981,13 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_book();
     s.add(3, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(3, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_book(Arena& a, dagr::RestoreSeen& s, const BookAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::vector<std::uint64_t>> o;
       if (const auto got = acc.orders()) {
@@ -1005,7 +1010,6 @@ struct Serde {
       }
       (*dagr::slot(a.book_store_, dagr::handle_index(h))).people = std::move(o);
     }
-    return h;
   }
 
   static std::uint64_t restore_order(Arena& a, dagr::RestoreSeen& s, const OrderAccessor& acc) {
@@ -1013,13 +1017,18 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_order();
     s.add(1, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(1, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_order(Arena& a, dagr::RestoreSeen& s, const OrderAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::string> o;
       if (const auto got = acc.sku()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.order_store_, dagr::handle_index(h))).sku = std::move(o);
@@ -1042,7 +1051,6 @@ struct Serde {
       }
       (*dagr::slot(a.order_store_, dagr::handle_index(h))).region = std::move(o);
     }
-    return h;
   }
 
   static std::uint64_t restore_person(Arena& a, dagr::RestoreSeen& s, const PersonAccessor& acc) {
@@ -1050,13 +1058,18 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_person();
     s.add(2, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(2, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_person(Arena& a, dagr::RestoreSeen& s, const PersonAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::string> o;
       if (const auto got = acc.name()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.person_store_, dagr::handle_index(h))).name = std::move(o);
@@ -1070,7 +1083,6 @@ struct Serde {
       }
       (*dagr::slot(a.person_store_, dagr::handle_index(h))).next = std::move(o);
     }
-    return h;
   }
 
   static std::uint64_t restore_region(Arena& a, dagr::RestoreSeen& s, const RegionAccessor& acc) {
@@ -1078,13 +1090,18 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_region();
     s.add(0, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(0, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_region(Arena& a, dagr::RestoreSeen& s, const RegionAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::string> o;
       if (const auto got = acc.code()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.region_store_, dagr::handle_index(h))).code = std::move(o);
@@ -1093,7 +1110,7 @@ struct Serde {
       std::optional<std::string> o;
       if (const auto got = acc.note()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.region_store_, dagr::handle_index(h))).note = std::move(o);
@@ -1107,7 +1124,29 @@ struct Serde {
       }
       (*dagr::slot(a.region_store_, dagr::handle_index(h))).version = std::move(o);
     }
-    return h;
+  }
+
+  static void drain(Arena& a, dagr::RestoreSeen& s) {
+    dagr::RestoreSeen::Pending p{};
+    while (s.next(p)) {
+      const dagr::RestoreSeen::Restart fresh(s);
+      switch (p.type) {
+        case 3:
+          fill_book(a, s, BookAccessor(p.buf, p.pos), p.handle);
+          break;
+        case 1:
+          fill_order(a, s, OrderAccessor(p.buf, p.pos), p.handle);
+          break;
+        case 2:
+          fill_person(a, s, PersonAccessor(p.buf, p.pos), p.handle);
+          break;
+        case 0:
+          fill_region(a, s, RegionAccessor(p.buf, p.pos), p.handle);
+          break;
+        default:
+          break;
+      }
+    }
   }
 
 };
@@ -1140,6 +1179,7 @@ inline dagr::Status Arena::restore(dagr::Bytes buf, std::size_t max_depth) {
   if (!opened.ok()) return opened.status();
   dagr::RestoreSeen seen(max_depth);
   root_ = detail::Serde::restore_book(*this, seen, opened.value());
+  detail::Serde::drain(*this, seen);   // the nodes reached by reference (spec/49 R1)
   if (seen.status() != dagr::Status::ok) {
     *this = Arena();
     return seen.status();

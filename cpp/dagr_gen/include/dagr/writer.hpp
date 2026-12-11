@@ -95,6 +95,14 @@ class Builder {
     if (n > cap_ - cursor_) grow(n);
   }
 
+  /// `n` bytes below what is stored that may be written FORWARD without claiming them
+  /// (see `FixedBuilder::room`), growing for them; nullptr once anything has failed (no
+  /// room is left, and a failed builder does not grow).
+  std::uint8_t* room(std::size_t n) noexcept {
+    if (n > cap_ - cursor_ && !grow(n)) return nullptr;
+    return data_ + (cap_ - cursor_ - n);
+  }
+
   /// Appends `n` bytes AFTER what is stored — a doubly-linked sink's trailing span (spec
   /// 11 §11.5). What is stored moves down by `n`; fails like a claim.
   void append_tail(const std::uint8_t* tail, std::size_t n) noexcept {
@@ -207,19 +215,23 @@ class HeapDest {
   }
 
   Status write(Bytes bytes) noexcept {
-    if (bytes.size() > cap_ - size_) {
-      if (bytes.size() > static_cast<std::size_t>(-1) / 2 - size_) return Status::out_of_memory;
-      std::size_t cap = cap_ < 256 ? 256 : cap_ * 2;
-      while (cap - size_ < bytes.size()) cap *= 2;
-      std::uint8_t* data = static_cast<std::uint8_t*>(std::malloc(cap));
-      if (data == nullptr) return Status::out_of_memory;
-      if (size_ != 0) std::memcpy(data, data_, size_);
-      std::free(data_);
-      data_ = data;
-      cap_ = cap;
-    }
+    if (bytes.size() > cap_ - size_ && !grow(bytes.size())) return Status::out_of_memory;
     if (!bytes.empty()) std::memcpy(data_ + size_, bytes.data(), bytes.size());
     size_ += bytes.size();
+    return Status::ok;
+  }
+
+  /// Writing IN PLACE (`dagr::sink_room`): `n` bytes right after what is written, growing
+  /// for them, or nullptr. They count once `commit`ted.
+  std::uint8_t* room(std::size_t n) noexcept {
+    if (n > cap_ - size_ && !grow(n)) return nullptr;
+    return data_ + size_;
+  }
+
+  /// Takes the `len` bytes written in place at what `room` returned.
+  Status commit(std::size_t len) noexcept {
+    if (len > cap_ - size_) return Status::buffer_full;
+    size_ += len;
     return Status::ok;
   }
 
@@ -230,6 +242,23 @@ class HeapDest {
   void clear() noexcept { size_ = 0; }
 
  private:
+  /// Room for `n` more bytes; false when there is none to be had.
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  bool grow(std::size_t n) noexcept {
+    if (n > static_cast<std::size_t>(-1) / 2 - size_) return false;
+    std::size_t cap = cap_ < 256 ? 256 : cap_ * 2;
+    while (cap - size_ < n) cap *= 2;
+    std::uint8_t* data = static_cast<std::uint8_t*>(std::malloc(cap));
+    if (data == nullptr) return false;
+    if (size_ != 0) std::memcpy(data, data_, size_);
+    std::free(data_);
+    data_ = data;
+    cap_ = cap;
+    return true;
+  }
+
   std::uint8_t* data_ = nullptr;
   std::size_t cap_ = 0;
   std::size_t size_ = 0;

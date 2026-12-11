@@ -23,7 +23,7 @@ pub mod direct {
         pub event_type: Option<&'a str>,
         pub occurred_at: Option<i64>,
         pub producer: Option<&'a str>,
-        pub attrs: &'a [EventAttr<'a>],
+        pub attrs: Option<&'a [EventAttr<'a>]>,
     }
 
     impl<'a> EventAttr<'a> {
@@ -40,8 +40,7 @@ pub mod direct {
         pub fn store_packed<B: PackedSink + ?Sized>(&self, b: &mut B) -> Result<NodeStoreRef, DagrError> {
             let _before = b.cursor();
             {
-                let _attrs_arr = &self.attrs;
-                if !_attrs_arr.is_empty() {
+                if let Some(_attrs_arr) = self.attrs {
                 let _cnt_attrs = _attrs_arr.len();
                 let _bef_attrs = b.cursor();
                 for _e in _attrs_arr.iter().rev() { _e.store_packed(b)?; }

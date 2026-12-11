@@ -3,20 +3,68 @@
 
 from event_regular_graph_arena import EventRegularGraphArena, EventAttr, Event
 from event_regular_graph_reader import EventAttrAccessor, EventAccessor
-from dagr_reader import root_offset
+from dagr_reader import root_offset, check_text, checked_text
 from std.collections import Dict
+
+
+def _depth_enter(mut seen: _Seen) raises:
+    if seen.depth >= 128:
+        raise Error("DagrError: tooDeep")
+    seen.depth += 1
+
+
+def _depth_leave(mut seen: _Seen) raises:
+    seen.depth -= 1
+
+
+# spec/49 R1: a node reached by reference, registered and waiting for its fill.
+@fieldwise_init
+struct _Later(Copyable, Movable, ImplicitlyCopyable):
+    var kind: Int
+    var pos: Int
+    var packed: UInt64
+
+
+# The restore's state: the nodes already restored (by position), the fills waiting,
+# and the depth of the path being read (spec/48 counts inline nesting only, spec/49 R2).
+struct _Seen(Movable):
+    var map: Dict[Int, UInt64]
+    var pending: List[_Later]
+    var depth: Int
+
+    def __init__(out self):
+        self.map = Dict[Int, UInt64]()
+        self.pending = List[_Later]()
+        self.depth = 0
+
+    def __contains__(self, pos: Int) -> Bool:
+        return pos in self.map
+
+    def __getitem__(self, pos: Int) raises -> UInt64:
+        return self.map[pos]
+
+    def __setitem__(mut self, pos: Int, packed: UInt64):
+        self.map[pos] = packed
 
 
 def restore_event_graph[o: ImmOrigin](buf: Span[UInt8, o]) raises -> EventRegularGraphArena:
     var a = EventRegularGraphArena()
-    var seen = Dict[Int, UInt64]()
+    var seen = _Seen()
     var racc = EventAccessor[o](buf, root_offset(buf))
     var rh = _restore_event(a, racc, seen)
+    var _q = 0
+    while _q < len(seen.pending):
+        var _w = seen.pending[_q]
+        _q += 1
+        if _w.kind == 0:
+            _fill_event_attr(a, EventAttrAccessor[o](buf, _w.pos), _w.packed, seen)
+        elif _w.kind == 1:
+            _fill_event(a, EventAccessor[o](buf, _w.pos), _w.packed, seen)
     a.set_root(rh)
     return a^
 
 
-def _restore_event_attr[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventRegularGraphArena, acc: EventAttrAccessor[co], mut seen: Dict[Int, UInt64]) raises -> EventAttr[ao]:
+def _restore_event_attr[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventRegularGraphArena, acc: EventAttrAccessor[co], mut seen: _Seen) raises -> EventAttr[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return EventAttr[ao](Pointer(to=a), seen[_pos])
@@ -24,12 +72,23 @@ def _restore_event_attr[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: Ev
     var i = h._index()
     var _wa = Pointer[EventRegularGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
-    _wa[]._arr_event_attr[i].key = acc.key()
-    _wa[]._arr_event_attr[i].value = acc.value()
+    seen.pending.append(_Later(0, _pos, h._packed))
     return h
 
 
-def _restore_event[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventRegularGraphArena, acc: EventAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Event[ao]:
+def _fill_event_attr[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventRegularGraphArena, acc: EventAttrAccessor[co], packed: UInt64, mut seen: _Seen) raises:
+    _depth_enter(seen)
+    var h = EventAttr[ao](Pointer(to=a), packed)
+    var i = h._index()
+    var _wa = Pointer[EventRegularGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
+    _wa[]._arr_event_attr[i].key = acc.key()
+    check_text(_wa[]._arr_event_attr[i].key)
+    _wa[]._arr_event_attr[i].value = acc.value()
+    check_text(_wa[]._arr_event_attr[i].value)
+    _depth_leave(seen)
+
+
+def _restore_event[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventRegularGraphArena, acc: EventAccessor[co], mut seen: _Seen) raises -> Event[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Event[ao](Pointer(to=a), seen[_pos])
@@ -37,10 +96,22 @@ def _restore_event[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventRe
     var i = h._index()
     var _wa = Pointer[EventRegularGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
+    seen.pending.append(_Later(1, _pos, h._packed))
+    return h
+
+
+def _fill_event[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventRegularGraphArena, acc: EventAccessor[co], packed: UInt64, mut seen: _Seen) raises:
+    _depth_enter(seen)
+    var h = Event[ao](Pointer(to=a), packed)
+    var i = h._index()
+    var _wa = Pointer[EventRegularGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     _wa[]._arr_event[i].event_id = acc.event_id()
+    check_text(_wa[]._arr_event[i].event_id)
     _wa[]._arr_event[i].event_type = acc.event_type()
+    check_text(_wa[]._arr_event[i].event_type)
     _wa[]._arr_event[i].occurred_at = acc.occurred_at()
     _wa[]._arr_event[i].producer = acc.producer()
+    check_text(_wa[]._arr_event[i].producer)
     var _oa4 = acc.attrs()
     if _oa4:
         var _l4 = List[UInt64]()
@@ -48,8 +119,10 @@ def _restore_event[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventRe
         for _k4 in range(len(_oa4.value())):
             _l4.append(_restore_event_attr(a, _it4.next(), seen)._packed)
         _wa[]._arr_event[i].attrs = _l4^
+        _wa[]._arr_event[i]._has_attrs = True
     else:
         _wa[]._arr_event[i].attrs = List[UInt64]()
-    return h
+        _wa[]._arr_event[i]._has_attrs = False
+    _depth_leave(seen)
 
 

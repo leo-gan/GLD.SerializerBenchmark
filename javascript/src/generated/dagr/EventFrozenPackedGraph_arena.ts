@@ -2,7 +2,24 @@
 // Graph: EventFrozenPackedGraph
 import { EventAccessor } from "./EventFrozenPackedGraph";
 import type { EventAttrAccessor } from "./EventFrozenPackedGraph";
+import { DAGR_MAX_DEPTH, dagrTooDeep } from "./EventFrozenPackedGraph";
 
+
+let _depth = 0;
+
+let _pending: Array<() => void> = [];
+
+let _slotRef = false;
+
+function _drainPending(): void {
+  while (_pending.length > 0) {
+    const f = _pending.pop()!;
+    const d = _depth;
+    _depth = 0;
+    f();
+    _depth = d;
+  }
+}
 
 function _pack(gen: number, idx: number): bigint { return (BigInt(gen) << 40n) | BigInt(idx); }
 
@@ -206,39 +223,77 @@ export class Arena<B = unknown> {
 }
 
 function _fromEventAttr<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): EventAttr<B> {
+  if (!_slotRef) return _fromInEventAttr<B>(accU, a, seen);
+  const d = _depth;   // reached by reference: a subtree of its own (spec/49 R2)
+  _depth = 0;
+  _slotRef = false;
+  try {
+    return _fromInEventAttr<B>(accU, a, seen);
+  } finally {
+    _depth = d;
+    _slotRef = true;
+  }
+}
+
+function _fromInEventAttr<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): EventAttr<B> {
   const acc = accU as EventAttrAccessor;
   const _hit = seen.get(acc._start);
   if (_hit) return _hit as EventAttr<B>;
   const _n = a.newEventAttr();
   seen.set(acc._start, _n);
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
   _n.key = acc.key!;
   _n.value = acc.value!;
+  _depth--;
   return _n;
 }
 
 function _fromEvent<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): Event<B> {
+  if (!_slotRef) return _fromInEvent<B>(accU, a, seen);
+  const d = _depth;   // reached by reference: a subtree of its own (spec/49 R2)
+  _depth = 0;
+  _slotRef = false;
+  try {
+    return _fromInEvent<B>(accU, a, seen);
+  } finally {
+    _depth = d;
+    _slotRef = true;
+  }
+}
+
+function _fromInEvent<B>(accU: unknown, a: Arena<B>, seen: Map<number, unknown>): Event<B> {
   const acc = accU as EventAccessor;
   const _hit = seen.get(acc._start);
   if (_hit) return _hit as Event<B>;
   const _n = a.newEvent();
   seen.set(acc._start, _n);
+  if (++_depth > DAGR_MAX_DEPTH) dagrTooDeep();
   _n.event_id = acc.event_id!;
   _n.event_type = acc.event_type!;
   _n.occurred_at = acc.occurred_at!;
   _n.producer = acc.producer!;
   _n.attrs = ((_v, _s: Map<number, unknown>) => _v === null ? null : _v.map((_e) => _e === null ? null : _fromEventAttr<B>(_e, a, _s)))(acc.attrs, seen);
+  _depth--;
   return _n;
 }
 
 export function restore<B = unknown>(bytes: Uint8Array): Arena<B> {
   const a = new Arena<B>();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromEvent<B>(EventAccessor.lazyRoot(bytes), a, new Map<number, unknown>());
+  _drainPending();
   return a;
 }
 
 export function restoreWithMap<B = unknown>(bytes: Uint8Array): { arena: Arena<B>; byOffset: Map<number, unknown> } {
   const a = new Arena<B>();
   const byOffset = new Map<number, unknown>();
+  _depth = 0;
+  _pending = [];
+  _slotRef = false;
   a.root = _fromEvent<B>(EventAccessor.lazyRoot(bytes), a, byOffset);
+  _drainPending();
   return { arena: a, byOffset };
 }

@@ -84,7 +84,7 @@ def _store_document[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: Docume
     var _pr0 = Bool(a._arr_document[h._index()].id)
     var _pr1 = Bool(h.status())
     var _pr2 = Bool(h.meta())
-    var _pr3 = True
+    var _pr3 = h.has_items()
     var _c3 = -1
     if _pr3:
         var _bi3 = h._index()

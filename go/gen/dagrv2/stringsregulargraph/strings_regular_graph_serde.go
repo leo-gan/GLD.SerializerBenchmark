@@ -13,11 +13,17 @@ func storeStrings(n Strings, b *dagr.Builder) dagr.NodeStoreRef {
 	if has0 {
 		c0 = dagr.StorePtrTableArrayPlain(b, x0, func(b *dagr.Builder, v string) int { return b.StoreUtf8(v, true) })
 	}
+	buf, i := b.Take()
+	if i < 8 {
+		buf, i = dagr.GrowBack(buf, i, 8)
+	}
 	off0 := -1
 	if has0 {
-		off0 = b.StoreForwardPointer(c0)
+		i = dagr.PutV62At(buf, i, uint64(len(buf)-i-c0))
+		off0 = len(buf) - i
 	}
-	o := b.StoreVTable([]int{off0})
+	b.Put(buf, i)
+	o := b.StoreVTableOf(0, []int{off0})
 	b.FinishStoring(n.key(), o)
 	return dagr.NodeStoreRef{Off: o}
 }

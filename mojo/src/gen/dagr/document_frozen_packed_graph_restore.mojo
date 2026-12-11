@@ -3,55 +3,119 @@
 
 from document_frozen_packed_graph_arena import DocumentFrozenPackedGraphArena, DocumentMeta, DocumentItem, Document
 from document_frozen_packed_graph_reader import DocumentMetaAccessor, DocumentItemAccessor, DocumentAccessor
-from dagr_reader import root_offset
+from dagr_reader import root_offset, check_text, checked_text
 from std.collections import Dict
+
+
+def _depth_enter(mut seen: _Seen) raises:
+    if seen.depth >= 128:
+        raise Error("DagrError: tooDeep")
+    seen.depth += 1
+
+
+def _depth_leave(mut seen: _Seen) raises:
+    seen.depth -= 1
+
+
+# spec/49 R1: a node reached by reference, registered and waiting for its fill.
+@fieldwise_init
+struct _Later(Copyable, Movable, ImplicitlyCopyable):
+    var kind: Int
+    var pos: Int
+    var packed: UInt64
+
+
+# The restore's state: the nodes already restored (by position), the fills waiting,
+# and the depth of the path being read (spec/48 counts inline nesting only, spec/49 R2).
+struct _Seen(Movable):
+    var map: Dict[Int, UInt64]
+    var pending: List[_Later]
+    var depth: Int
+
+    def __init__(out self):
+        self.map = Dict[Int, UInt64]()
+        self.pending = List[_Later]()
+        self.depth = 0
+
+    def __contains__(self, pos: Int) -> Bool:
+        return pos in self.map
+
+    def __getitem__(self, pos: Int) raises -> UInt64:
+        return self.map[pos]
+
+    def __setitem__(mut self, pos: Int, packed: UInt64):
+        self.map[pos] = packed
 
 
 def restore_document_graph[o: ImmOrigin](buf: Span[UInt8, o]) raises -> DocumentFrozenPackedGraphArena:
     var a = DocumentFrozenPackedGraphArena()
-    var seen = Dict[Int, UInt64]()
+    var seen = _Seen()
     var racc = DocumentAccessor[o](buf, root_offset(buf))
     var rh = _restore_document(a, racc, seen)
     a.set_root(rh)
     return a^
 
 
-def _restore_document_meta[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: DocumentFrozenPackedGraphArena, acc: DocumentMetaAccessor[co], mut seen: Dict[Int, UInt64]) raises -> DocumentMeta[ao]:
+def _restore_document_meta[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: DocumentFrozenPackedGraphArena, acc: DocumentMetaAccessor[co], mut seen: _Seen) raises -> DocumentMeta[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return DocumentMeta[ao](Pointer(to=a), seen[_pos])
+    _depth_enter(seen)
     var h = a.new_document_meta()
     var i = h._index()
     var _wa = Pointer[DocumentFrozenPackedGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
     _wa[]._arr_document_meta[i].region = acc.region()
+    check_text(_wa[]._arr_document_meta[i].region)
     _wa[]._arr_document_meta[i].version = acc.version()
+    _depth_leave(seen)
     return h
 
 
-def _restore_document_item[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: DocumentFrozenPackedGraphArena, acc: DocumentItemAccessor[co], mut seen: Dict[Int, UInt64]) raises -> DocumentItem[ao]:
+def _restore_document_meta_ref[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: DocumentFrozenPackedGraphArena, acc: DocumentMetaAccessor[co], mut seen: _Seen) raises -> DocumentMeta[ao]:
+    var outer = seen.depth
+    seen.depth = 0
+    var h = _restore_document_meta(a, acc, seen)
+    seen.depth = outer
+    return h
+
+
+def _restore_document_item[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: DocumentFrozenPackedGraphArena, acc: DocumentItemAccessor[co], mut seen: _Seen) raises -> DocumentItem[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return DocumentItem[ao](Pointer(to=a), seen[_pos])
+    _depth_enter(seen)
     var h = a.new_document_item()
     var i = h._index()
     var _wa = Pointer[DocumentFrozenPackedGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
     _wa[]._arr_document_item[i].sku = acc.sku()
+    check_text(_wa[]._arr_document_item[i].sku)
     _wa[]._arr_document_item[i].qty = acc.qty()
     _wa[]._arr_document_item[i].price_minor = acc.price_minor()
+    _depth_leave(seen)
     return h
 
 
-def _restore_document[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: DocumentFrozenPackedGraphArena, acc: DocumentAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Document[ao]:
+def _restore_document_item_ref[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: DocumentFrozenPackedGraphArena, acc: DocumentItemAccessor[co], mut seen: _Seen) raises -> DocumentItem[ao]:
+    var outer = seen.depth
+    seen.depth = 0
+    var h = _restore_document_item(a, acc, seen)
+    seen.depth = outer
+    return h
+
+
+def _restore_document[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: DocumentFrozenPackedGraphArena, acc: DocumentAccessor[co], mut seen: _Seen) raises -> Document[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Document[ao](Pointer(to=a), seen[_pos])
+    _depth_enter(seen)
     var h = a.new_document()
     var i = h._index()
     var _wa = Pointer[DocumentFrozenPackedGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
     _wa[]._arr_document[i].id = acc.id()
+    check_text(_wa[]._arr_document[i].id)
     _wa[]._arr_document[i].status = acc.status()
     var _o2 = acc.meta()
     if _o2:
@@ -66,8 +130,19 @@ def _restore_document[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: Docu
         for _k3 in range(len(_oa3.value())):
             _l3.append(_restore_document_item(a, _it3.next(), seen)._packed)
         _wa[]._arr_document[i].items = _l3^
+        _wa[]._arr_document[i]._has_items = True
     else:
         _wa[]._arr_document[i].items = List[UInt64]()
+        _wa[]._arr_document[i]._has_items = False
+    _depth_leave(seen)
+    return h
+
+
+def _restore_document_ref[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: DocumentFrozenPackedGraphArena, acc: DocumentAccessor[co], mut seen: _Seen) raises -> Document[ao]:
+    var outer = seen.depth
+    seen.depth = 0
+    var h = _restore_document(a, acc, seen)
+    seen.depth = outer
     return h
 
 

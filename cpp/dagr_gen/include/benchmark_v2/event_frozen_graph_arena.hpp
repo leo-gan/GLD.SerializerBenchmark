@@ -623,13 +623,18 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_event();
     s.add(1, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(1, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_event(Arena& a, dagr::RestoreSeen& s, const EventAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::string> o;
       if (const auto got = acc.event_id()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.event_store_, dagr::handle_index(h))).event_id = std::move(o);
@@ -638,7 +643,7 @@ struct Serde {
       std::optional<std::string> o;
       if (const auto got = acc.event_type()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.event_store_, dagr::handle_index(h))).event_type = std::move(o);
@@ -656,7 +661,7 @@ struct Serde {
       std::optional<std::string> o;
       if (const auto got = acc.producer()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.event_store_, dagr::handle_index(h))).producer = std::move(o);
@@ -672,7 +677,6 @@ struct Serde {
       }
       (*dagr::slot(a.event_store_, dagr::handle_index(h))).attrs = std::move(o);
     }
-    return h;
   }
 
   static std::uint64_t restore_event_attr(Arena& a, dagr::RestoreSeen& s, const EventAttrAccessor& acc) {
@@ -680,13 +684,18 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_event_attr();
     s.add(0, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(0, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_event_attr(Arena& a, dagr::RestoreSeen& s, const EventAttrAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::string> o;
       if (const auto got = acc.key()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.event_attr_store_, dagr::handle_index(h))).key = std::move(o);
@@ -695,12 +704,28 @@ struct Serde {
       std::optional<std::string> o;
       if (const auto got = acc.value()) {
         std::string v{};
-        v = std::string((*got));
+        v = s.text((*got));
         o = std::move(v);
       }
       (*dagr::slot(a.event_attr_store_, dagr::handle_index(h))).value = std::move(o);
     }
-    return h;
+  }
+
+  static void drain(Arena& a, dagr::RestoreSeen& s) {
+    dagr::RestoreSeen::Pending p{};
+    while (s.next(p)) {
+      const dagr::RestoreSeen::Restart fresh(s);
+      switch (p.type) {
+        case 1:
+          fill_event(a, s, EventAccessor(p.buf, p.pos), p.handle);
+          break;
+        case 0:
+          fill_event_attr(a, s, EventAttrAccessor(p.buf, p.pos), p.handle);
+          break;
+        default:
+          break;
+      }
+    }
   }
 
 };
@@ -733,6 +758,7 @@ inline dagr::Status Arena::restore(dagr::Bytes buf, std::size_t max_depth) {
   if (!opened.ok()) return opened.status();
   dagr::RestoreSeen seen(max_depth);
   root_ = detail::Serde::restore_event(*this, seen, opened.value());
+  detail::Serde::drain(*this, seen);   // the nodes reached by reference (spec/49 R1)
   if (seen.status() != dagr::Status::ok) {
     *this = Arena();
     return seen.status();

@@ -108,6 +108,18 @@ RESERVED = {
         }),
         "type_prefixes": frozenset(),
     },
+    "java": {
+        # Java (spec/45 milestone 9): every generated type is DERIVED from a schema name and nested in
+        # the graph's holder class — `java_name_collisions` checks those against each other. A schema
+        # type spelled like a java.lang type generated code names unqualified is ESCAPED (`String_`,
+        # naming.SHADOWED), not rejected.
+        "types": frozenset(),
+        # Members of every arena handle that a field getter is not escaped past (the accessor's `pos` /
+        # `isEmpty` / `at` and Object's `equals` / `hashCode` / `toString` are: `pos_()`): the
+        # generational `isValid()` / `erase()` and the structural `describe()`.
+        "members": frozenset({"is_valid", "isValid", "erase", "describe"}),
+        "type_prefixes": frozenset(),
+    },
     # Further per-language sets go here as targets grow their feature coverage.
 }
 
@@ -303,6 +315,125 @@ def cpp_name_collisions(node_types, header=None):
     return msgs
 
 
+def java_name_collisions(node_types, header=None):
+    """Messages for schema names that land on ONE Java identifier where it matters.
+
+    Java maps names (`dagr/codegen/java/naming.py`): types keep their spelling (`String` and keywords
+    escaped with `_`), fields become lowerCamelCase getters (`title()`), enum cases UPPER_SNAKE
+    constants, union labels PascalCase records and lowerCamelCase getters. So `fooBar` and `foo_bar` are
+    one getter; and every node and union also DERIVES nested types (`{N}Accessor`, `{N}Handle`,
+    `{U}View`, …) in one holder class — a node `PointAccessor` beside a node `Point` is two classes of
+    one name. Rejected at validation time (spec/23 §6 — reject, never auto-rename), like C++'s.
+
+    Per node, the members of the arena handle (each getter, `has{F}`, `set{F}`, `clear{F}`, `{f}Bytes`
+    for utf8, and `RESERVED["java"]`) and the fields of the direct builder's value class (each field,
+    `has{F}`, `{f}Present`) are checked, each class on its own."""
+    from dagr.dsl import Enum, Node, UnionType
+    from dagr.codegen.java.naming import java_const, java_member, java_part, java_type
+    accessor = frozenset({"pos", "isEmpty", "at"})
+    view = frozenset({"tag", "hasVariant", "at", "of"})
+    msgs: list[str] = []
+    types: dict[str, str] = {}
+
+    def type_name(name: str, origin: str) -> None:
+        prev = types.get(name)
+        if prev is None:
+            types[name] = origin
+        elif prev != origin:
+            msgs.append(f"[java] {prev} and {origin} both emit the class {name!r} — rename one")
+
+    nodes = [nt for nt in node_types if isinstance(nt, Node)]
+    if header is not None:
+        nodes.append(header)
+    for nt in node_types:
+        ty = java_type(nt.name)
+        if isinstance(nt, Enum):
+            type_name(ty, f"enum {nt.name}")
+            seen: dict[str, str] = {}
+            for case in nt.cases.values():
+                c = java_const(case)
+                if c in seen and seen[c] != case:
+                    msgs.append(f"[java] enum {nt.name}: {seen[c]!r} and {case!r} both become {c!r} — rename one")
+                seen.setdefault(c, case)
+        elif isinstance(nt, UnionType):
+            for suffix in ("", "View", "ArrayElem", "Array", "PackedView", "PackedArray", "Tag", "Value", "Ref", "Refs"):
+                type_name(ty + suffix, f"union {nt.name}")
+            seen_rec: dict[str, str] = {}
+            seen_get: dict[str, str] = {}
+            for label, _ in nt.types:
+                for seen, x, what in ((seen_rec, java_part(label), "record"), (seen_get, java_member(label, view), "getter")):
+                    if x in seen and seen[x] != label:
+                        msgs.append(f"[java] union {nt.name}: {seen[x]!r} and {label!r} both become the {what} {x!r} — rename one")
+                    seen.setdefault(x, label)
+    for nt in nodes:
+        ty = java_type(nt.name)
+        suffixes = ("", "Accessor") if nt is header else ("", "Accessor", "PackedAccessor", "Array", "PackedArray",
+                                                          "Handle", "Handles", "Record")
+        for suffix in suffixes:
+            type_name(ty + suffix, f"{'header' if nt is header else 'node'} {nt.name}")
+    for nt in nodes:
+        handle: dict[str, str] = {}
+        value: dict[str, str] = {}
+
+        def member(table: dict, cls: str, name: str, origin: str) -> None:
+            prev = table.get(name)
+            if prev is None:
+                table[name] = origin
+            elif prev != origin:
+                msgs.append(f"[java] node {nt.name}: {prev} and {origin} both emit the {cls} member {name!r} — rename one")
+
+        for f in nt.fields:
+            origin = f"field {f.name!r}"
+            g = java_member(f.name, accessor)
+            if g in RESERVED["java"]["members"]:
+                msgs.append(f"[java] field {nt.name}.{f.name} becomes {g!r}(), a method every arena handle has — "
+                            f"rename the field")
+            member(handle, "handle", g, origin)
+            member(handle, "handle", "set" + java_part(f.name), f"{origin} (its setter)")
+            if not f.options.is_required:
+                member(handle, "handle", "has" + java_part(f.name), f"{origin} (its has)")
+                member(handle, "handle", "clear" + java_part(f.name), f"{origin} (its clear)")
+            if f.type.kind == "utf8":
+                member(handle, "handle", java_member(f"{f.name}_bytes", accessor), f"{origin} (its bytes view)")
+            v = java_member(f.name)
+            member(value, "value", v, origin)
+            if not f.options.is_required:
+                member(value, "value", "has" + java_part(f.name), f"{origin} (its has)")
+            if f.type.kind == "arrayWithOptionals":
+                member(value, "value", v + "Present", f"{origin} (its presence)")
+    return msgs
+
+
+def typescript_name_collisions(node_types):
+    """Messages for a field that spells a member the TypeScript lazy reader derives.
+
+    Beside the getter of a node array `f`, a regular or frozen node's accessor has `{f}Count`
+    and `{f}At(i)` (dagr/codegen/typescript/lazy.py, `_ref_array_indexed`). A field of the same
+    node with one of those names would be a second member of that name, which TypeScript
+    rejects, so it is rejected here (spec/23 §6: reject, never rename and never leave the
+    member out). The check does not look at the node's layout: a node that is packed today
+    has no such members, but its layout is a writer's choice that can change.
+
+    Keep it in step with the generator when it derives another member from a field name."""
+    from dagr.dsl import Node
+    by_name = {nt.name: nt for nt in node_types}
+    msgs: list[str] = []
+    for nt in node_types:
+        if not isinstance(nt, Node):
+            continue
+        fields = {f.name for f in nt.fields}
+        for f in nt.fields:
+            if f.type.kind not in ("array", "arrayWithOptionals") or f.type.inner.kind != "ref":
+                continue
+            if not isinstance(by_name.get(f.type.inner.inner), Node):
+                continue
+            for derived in (f"{f.name}Count", f"{f.name}At"):
+                if derived in fields:
+                    msgs.append(f"[typescript] field {nt.name}.{derived} is the name of the member "
+                                f"generated for the node array {nt.name}.{f.name} — rename one of them")
+    return msgs
+
+
 def go_name_collisions(node_types):
     """Messages for two schema names that land on ONE top-level Go identifier.
 
@@ -348,6 +479,9 @@ def go_name_collisions(node_types):
             for label, vt in nt.types:
                 L = go_label(label)
                 origin = f"union label {nt.name}.{label}"
+                if L in _GO_VIEW_METHODS:                    # the getter would redeclare one
+                    msgs.append(f"[go] union label {nt.name}.{label} exports as {L!r}, a method "
+                                f"of every union view — rename the label")
                 emit(ty + L, origin)                         # constructor
                 emit(f"{ty}Tag{L}", origin)                  # tag constant
                 if vt.kind in ("array", "arrayWithOptionals"):
@@ -368,7 +502,25 @@ def go_name_collisions(node_types):
             for f in nt.fields:
                 if f.type.kind in ("array", "arrayWithOptionals"):
                     emit(f"{ty}{go_exported(f.name)}Iter", f"field {nt.name}.{f.name}")
+                # A getter is the EXPORTED spelling, so `index_` / `Index` meet the handle's
+                # `Index()` as surely as `index` does. RESERVED["go"]["members"] matches
+                # only the raw spelling (reserved_name_collisions); this matches the
+                # spelling Go emits — the lexicon importer escaped `index` to `index_`,
+                # which validated and then failed `go vet` with a redeclared method.
+                g = go_exported(f.name)
+                if f.name not in RESERVED["go"]["members"] and g in _GO_HANDLE_METHODS():
+                    msgs.append(f"[go] field {nt.name}.{f.name} exports as {g!r}, a method every "
+                                f"generated handle has — rename the field")
     return msgs
+
+
+# Methods of every Go union view besides the variant getters (go/core.py).
+_GO_VIEW_METHODS = frozenset({"Tag", "BufferBytes", "ValuePos"})
+
+
+def _GO_HANDLE_METHODS() -> frozenset[str]:
+    from dagr.codegen.go.naming import go_exported
+    return frozenset(go_exported(m) for m in RESERVED["go"]["members"])
 
 
 #: The fixed names each target's SharedBuffer overlay declares next to the schema's types

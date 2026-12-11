@@ -16,8 +16,8 @@ struct DirectEvent(Copyable, Movable):
     var event_type: Optional[String]
     var occurred_at: Optional[Int64]
     var producer: Optional[String]
-    var attrs: List[DirectEventAttr]
-    def __init__(out self, var event_id: Optional[String], var event_type: Optional[String], var occurred_at: Optional[Int64], var producer: Optional[String], var attrs: List[DirectEventAttr]):
+    var attrs: Optional[List[DirectEventAttr]]
+    def __init__(out self, var event_id: Optional[String], var event_type: Optional[String], var occurred_at: Optional[Int64], var producer: Optional[String], var attrs: Optional[List[DirectEventAttr]]):
         self.event_id = event_id^
         self.event_type = event_type^
         self.occurred_at = occurred_at^
@@ -37,13 +37,14 @@ def _store_event_attr_d(mut b: Builder[_VT_MAX], n: DirectEventAttr) raises -> N
 
 def _store_event_d(mut b: Builder[_VT_MAX], n: DirectEvent) raises -> NodeStoreRef:
     var _before = b.cursor
-    ref _pa4 = n.attrs
-    var _pcb4 = b.cursor
-    for _k4 in range(len(_pa4) - 1, -1, -1):
-        _ = _store_event_attr_d(b, _pa4[_k4])
-    _ = b.store_leb(UInt64(len(_pa4)))
-    _ = b.store_leb(UInt64(b.cursor - _pcb4))
-    _ = b.store_leb(UInt64(9))
+    if n.attrs:
+        ref _pa4 = n.attrs.value()
+        var _pcb4 = b.cursor
+        for _k4 in range(len(_pa4) - 1, -1, -1):
+            _ = _store_event_attr_d(b, _pa4[_k4])
+        _ = b.store_leb(UInt64(len(_pa4)))
+        _ = b.store_leb(UInt64(b.cursor - _pcb4))
+        _ = b.store_leb(UInt64(9))
     if n.producer:
         _ = b.store_utf8(n.producer.value(), False)
         _ = b.store_leb(UInt64(7))

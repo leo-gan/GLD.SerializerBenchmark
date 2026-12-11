@@ -3,23 +3,27 @@
 package eventgraph
 
 import (
+	"iter"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"dagrv2/dagr"
 )
 
 type eventAttrValues struct {
-	key   dagr.Opt[string]
-	value dagr.Opt[string]
+	key   string
+	value string
+	has_  uint64
 }
 
 type eventValues struct {
-	eventID    dagr.Opt[string]
-	eventType  dagr.Opt[string]
-	occurredAt dagr.Opt[int64]
-	producer   dagr.Opt[string]
-	attrs      dagr.Opt[[]EventAttr]
+	eventID    string
+	eventType  string
+	occurredAt int64
+	producer   string
+	attrs      []uint64
+	has_       uint64
 }
 
 // Arena owns every node of one graph instance (struct-of-arrays storage; handles
@@ -31,12 +35,11 @@ type Arena struct {
 	id         uint32
 }
 
-var arenaIDs uint32
+var arenaIDs atomic.Uint32
 
 // NewArena creates an empty arena.
 func NewArena() *Arena {
-	arenaIDs++
-	return &Arena{id: arenaIDs}
+	return &Arena{id: arenaIDs.Add(1)}
 }
 
 func (a *Arena) Root() (Event, bool) {
@@ -51,6 +54,18 @@ func (a *Arena) SetRoot(h Event) { a.root = dagr.Some(h.h) }
 
 func (a *Arena) ClearRoot() { a.root = dagr.None[uint64]() }
 
+// refID is the id a record stores for a handle (handle + 1; the zero handle is 0 = none).
+// A record holds no arena pointer, so a handle from another arena cannot be stored.
+func (a *Arena) refID(o *Arena, h uint64) uint64 {
+	if o == nil {
+		return 0
+	}
+	if o != a {
+		panic("dagr: a handle from another arena")
+	}
+	return h + 1
+}
+
 func (a *Arena) allocEventAttr() (int, uint64) {
 	i := len(a.eventAttrs)
 	a.eventAttrs = append(a.eventAttrs, eventAttrValues{})
@@ -64,6 +79,19 @@ func (a *Arena) NewEventAttr() EventAttr {
 	return EventAttr{a: a, h: h}
 }
 
+// AllEventAttr yields every live EventAttr in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllEventAttr() iter.Seq[EventAttr] {
+	return func(yield func(EventAttr) bool) {
+		for i := range a.eventAttrs {
+			h := EventAttr{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
+}
+
 func (a *Arena) allocEvent() (int, uint64) {
 	i := len(a.events)
 	a.events = append(a.events, eventValues{})
@@ -75,6 +103,19 @@ func (a *Arena) NewEvent() Event {
 	idx, h := a.allocEvent()
 	_ = idx
 	return Event{a: a, h: h}
+}
+
+// AllEvent yields every live Event in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllEvent() iter.Seq[Event] {
+	return func(yield func(Event) bool) {
+		for i := range a.events {
+			h := Event{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
 }
 
 // EventAttr is a value handle into an Arena (spec 09: generation<<40 | index).
@@ -102,32 +143,48 @@ func (n EventAttr) IsValid() bool {
 }
 
 func (n EventAttr) Key() (string, bool) {
-	o := n.vals().key
-	return o.V, o.Ok
+	r := n.vals()
+	return r.key, r.has_&0x1 != 0
 }
 
 func (n EventAttr) KeyBytes() ([]byte, bool) {
-	o := n.vals().key
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.key), r.has_&0x1 != 0
 }
 
-func (n EventAttr) SetKey(v string) { n.vals().key = dagr.Some(v) }
+func (n EventAttr) SetKey(v string) {
+	r := n.vals()
+	r.key = v
+	r.has_ |= 0x1
+}
 
-func (n EventAttr) ClearKey() { n.vals().key = dagr.None[string]() }
+func (n EventAttr) ClearKey() {
+	r := n.vals()
+	r.key = ""
+	r.has_ &^= 0x1
+}
 
 func (n EventAttr) Value() (string, bool) {
-	o := n.vals().value
-	return o.V, o.Ok
+	r := n.vals()
+	return r.value, r.has_&0x2 != 0
 }
 
 func (n EventAttr) ValueBytes() ([]byte, bool) {
-	o := n.vals().value
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.value), r.has_&0x2 != 0
 }
 
-func (n EventAttr) SetValue(v string) { n.vals().value = dagr.Some(v) }
+func (n EventAttr) SetValue(v string) {
+	r := n.vals()
+	r.value = v
+	r.has_ |= 0x2
+}
 
-func (n EventAttr) ClearValue() { n.vals().value = dagr.None[string]() }
+func (n EventAttr) ClearValue() {
+	r := n.vals()
+	r.value = ""
+	r.has_ &^= 0x2
+}
 
 func (n EventAttr) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	k := dagr.NodeKey{Type: 0, Handle: n.h}
@@ -141,15 +198,15 @@ func (n EventAttr) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("key: ")
-	if n.vals().key.Ok {
-		sb.WriteString(strconv.Quote(n.vals().key.V))
+	if x, ok := n.Key(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("value: ")
-	if n.vals().value.Ok {
-		sb.WriteString(strconv.Quote(n.vals().value.V))
+	if x, ok := n.Value(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
@@ -190,78 +247,150 @@ func (n Event) key() dagr.NodeKey { return dagr.NodeKey{Type: 1, Handle: n.h} }
 func (n Event) IsValid() bool { return dagr.UnpackIdx(n.h) < len(n.a.events) }
 
 func (n Event) EventID() (string, bool) {
-	o := n.vals().eventID
-	return o.V, o.Ok
+	r := n.vals()
+	return r.eventID, r.has_&0x1 != 0
 }
 
 func (n Event) EventIDBytes() ([]byte, bool) {
-	o := n.vals().eventID
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.eventID), r.has_&0x1 != 0
 }
 
-func (n Event) SetEventID(v string) { n.vals().eventID = dagr.Some(v) }
+func (n Event) SetEventID(v string) {
+	r := n.vals()
+	r.eventID = v
+	r.has_ |= 0x1
+}
 
-func (n Event) ClearEventID() { n.vals().eventID = dagr.None[string]() }
+func (n Event) ClearEventID() {
+	r := n.vals()
+	r.eventID = ""
+	r.has_ &^= 0x1
+}
 
 func (n Event) EventType() (string, bool) {
-	o := n.vals().eventType
-	return o.V, o.Ok
+	r := n.vals()
+	return r.eventType, r.has_&0x2 != 0
 }
 
 func (n Event) EventTypeBytes() ([]byte, bool) {
-	o := n.vals().eventType
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.eventType), r.has_&0x2 != 0
 }
 
-func (n Event) SetEventType(v string) { n.vals().eventType = dagr.Some(v) }
+func (n Event) SetEventType(v string) {
+	r := n.vals()
+	r.eventType = v
+	r.has_ |= 0x2
+}
 
-func (n Event) ClearEventType() { n.vals().eventType = dagr.None[string]() }
+func (n Event) ClearEventType() {
+	r := n.vals()
+	r.eventType = ""
+	r.has_ &^= 0x2
+}
 
 func (n Event) OccurredAt() (int64, bool) {
-	o := n.vals().occurredAt
-	return o.V, o.Ok
+	r := n.vals()
+	return r.occurredAt, r.has_&0x4 != 0
 }
 
-func (n Event) SetOccurredAt(v int64) { n.vals().occurredAt = dagr.Some(v) }
+func (n Event) SetOccurredAt(v int64) {
+	r := n.vals()
+	r.occurredAt = v
+	r.has_ |= 0x4
+}
 
-func (n Event) ClearOccurredAt() { n.vals().occurredAt = dagr.None[int64]() }
+func (n Event) ClearOccurredAt() {
+	r := n.vals()
+	r.occurredAt = 0
+	r.has_ &^= 0x4
+}
 
 func (n Event) Producer() (string, bool) {
-	o := n.vals().producer
-	return o.V, o.Ok
+	r := n.vals()
+	return r.producer, r.has_&0x8 != 0
 }
 
 func (n Event) ProducerBytes() ([]byte, bool) {
-	o := n.vals().producer
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.producer), r.has_&0x8 != 0
 }
 
-func (n Event) SetProducer(v string) { n.vals().producer = dagr.Some(v) }
+func (n Event) SetProducer(v string) {
+	r := n.vals()
+	r.producer = v
+	r.has_ |= 0x8
+}
 
-func (n Event) ClearProducer() { n.vals().producer = dagr.None[string]() }
+func (n Event) ClearProducer() {
+	r := n.vals()
+	r.producer = ""
+	r.has_ &^= 0x8
+}
 
-func (n Event) Attrs() ([]EventAttr, bool) {
-	o := n.vals().attrs
-	if !o.Ok {
+func (n Event) liveAttrs() ([]uint64, bool) {
+	if !(n.vals().has_&0x10 != 0) {
 		return nil, false
 	}
-	s := o.V
+	s := n.vals().attrs
 	return s, true
 }
 
+func (n Event) Attrs() ([]EventAttr, bool) {
+	s, ok := n.liveAttrs()
+	if !ok {
+		return nil, false
+	}
+	out := make([]EventAttr, len(s))
+	for i, id := range s {
+		out[i] = EventAttr{a: n.a, h: id - 1}
+	}
+	return out, true
+}
+
 func (n Event) AttrsLen() (int, bool) {
-	s, ok := n.Attrs()
+	s, ok := n.liveAttrs()
 	return len(s), ok
 }
 
 func (n Event) AttrsAt(i int) EventAttr {
-	s, _ := n.Attrs()
-	return s[i]
+	s, _ := n.liveAttrs()
+	return EventAttr{a: n.a, h: s[i] - 1}
 }
 
-func (n Event) SetAttrs(v []EventAttr) { n.vals().attrs = dagr.Some(v) }
+// AttrsAll yields the live elements without building a slice.
+func (n Event) AttrsAll() iter.Seq[EventAttr] {
+	return func(yield func(EventAttr) bool) {
+		s, _ := n.liveAttrs()
+		for _, id := range s {
+			if !yield(EventAttr{a: n.a, h: id - 1}) {
+				return
+			}
+		}
+	}
+}
 
-func (n Event) ClearAttrs() { n.vals().attrs = dagr.None[[]EventAttr]() }
+func (n Event) SetAttrs(v []EventAttr) {
+	ids := make([]uint64, len(v))
+	for i, e := range v {
+		ids[i] = n.a.refID(e.a, e.h)
+	}
+	n.vals().attrs = ids
+	n.vals().has_ |= 0x10
+}
+
+func (n Event) ClearAttrs() {
+	n.vals().attrs = nil
+	n.vals().has_ &^= 0x10
+}
+
+func (n Event) AppendAttrs(v EventAttr) {
+	id := n.a.refID(v.a, v.h)
+	p := &n.vals().attrs
+	*p = append(*p, id)
+	n.vals().has_ |= 0x10
+}
 
 func (n Event) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	k := dagr.NodeKey{Type: 1, Handle: n.h}
@@ -275,37 +404,37 @@ func (n Event) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("event_id: ")
-	if n.vals().eventID.Ok {
-		sb.WriteString(strconv.Quote(n.vals().eventID.V))
+	if x, ok := n.EventID(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("event_type: ")
-	if n.vals().eventType.Ok {
-		sb.WriteString(strconv.Quote(n.vals().eventType.V))
+	if x, ok := n.EventType(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("occurred_at: ")
-	if n.vals().occurredAt.Ok {
-		sb.WriteString(strconv.FormatInt(int64(n.vals().occurredAt.V), 10))
+	if x, ok := n.OccurredAt(); ok {
+		sb.WriteString(strconv.FormatInt(int64(x), 10))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("producer: ")
-	if n.vals().producer.Ok {
-		sb.WriteString(strconv.Quote(n.vals().producer.V))
+	if x, ok := n.Producer(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("attrs: ")
-	if n.vals().attrs.Ok {
+	if x, ok := n.Attrs(); ok {
 		sb.WriteByte('[')
-		for i, e := range n.vals().attrs.V {
+		for i, e := range x {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
@@ -333,89 +462,147 @@ func (n Event) Hash() uint64 { return dagr.Fnv1a([]byte(n.String())) }
 // Equals is cross-arena structural equality (cycle- and sharing-aware).
 func (n Event) Equals(o Event) bool { return n.String() == o.String() }
 
-func restoreEventAttr(acc EventAttrAccessor, a *Arena, seen map[dagr.SeenKey]uint64) EventAttr {
+func restoreEventAttr(acc EventAttrAccessor, a *Arena, seen *dagr.Restore) EventAttr {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return EventAttr{a: a, h: h}
 	}
 	idx, h := a.allocEventAttr()
-	seen[sk] = h
+	seen.Seen[sk] = h
 	var tmpKey dagr.Opt[string]
 	{
 		if v, ok := acc.Key(); ok {
 			tmpKey = dagr.Some(v)
 		}
 	}
-	a.eventAttrs[idx].key = tmpKey
+	if tmpKey.Ok {
+		a.eventAttrs[idx].key = tmpKey.V
+		a.eventAttrs[idx].has_ |= 0x1
+	}
 	var tmpValue dagr.Opt[string]
 	{
 		if v, ok := acc.Value(); ok {
 			tmpValue = dagr.Some(v)
 		}
 	}
-	a.eventAttrs[idx].value = tmpValue
+	if tmpValue.Ok {
+		a.eventAttrs[idx].value = tmpValue.V
+		a.eventAttrs[idx].has_ |= 0x2
+	}
 	return EventAttr{a: a, h: h}
 }
 
-func restoreEvent(acc EventAccessor, a *Arena, seen map[dagr.SeenKey]uint64) Event {
+func restoreEvent(acc EventAccessor, a *Arena, seen *dagr.Restore) Event {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return Event{a: a, h: h}
 	}
 	idx, h := a.allocEvent()
-	seen[sk] = h
+	seen.Seen[sk] = h
 	var tmpEventID dagr.Opt[string]
 	{
 		if v, ok := acc.EventID(); ok {
 			tmpEventID = dagr.Some(v)
 		}
 	}
-	a.events[idx].eventID = tmpEventID
+	if tmpEventID.Ok {
+		a.events[idx].eventID = tmpEventID.V
+		a.events[idx].has_ |= 0x1
+	}
 	var tmpEventType dagr.Opt[string]
 	{
 		if v, ok := acc.EventType(); ok {
 			tmpEventType = dagr.Some(v)
 		}
 	}
-	a.events[idx].eventType = tmpEventType
+	if tmpEventType.Ok {
+		a.events[idx].eventType = tmpEventType.V
+		a.events[idx].has_ |= 0x2
+	}
 	var tmpOccurredAt dagr.Opt[int64]
 	{
 		if v, ok := acc.OccurredAt(); ok {
 			tmpOccurredAt = dagr.Some(v)
 		}
 	}
-	a.events[idx].occurredAt = tmpOccurredAt
+	if tmpOccurredAt.Ok {
+		a.events[idx].occurredAt = tmpOccurredAt.V
+		a.events[idx].has_ |= 0x4
+	}
 	var tmpProducer dagr.Opt[string]
 	{
 		if v, ok := acc.Producer(); ok {
 			tmpProducer = dagr.Some(v)
 		}
 	}
-	a.events[idx].producer = tmpProducer
-	var tmpAttrs dagr.Opt[[]EventAttr]
+	if tmpProducer.Ok {
+		a.events[idx].producer = tmpProducer.V
+		a.events[idx].has_ |= 0x8
+	}
+	var tmpAttrs dagr.Opt[[]uint64]
 	{
 		if cnt, ok := acc.AttrsLen(); ok {
-			s := make([]EventAttr, cnt)
+			s := make([]uint64, cnt)
 			it := acc.AttrsIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = restoreEventAttr(e, a, seen)
+				s[i] = restoreEventAttr(e, a, seen).h + 1
 			}
 			tmpAttrs = dagr.Some(s)
 		}
 	}
-	a.events[idx].attrs = tmpAttrs
+	if tmpAttrs.Ok {
+		a.events[idx].attrs = tmpAttrs.V
+		a.events[idx].has_ |= 0x10
+	}
 	return Event{a: a, h: h}
 }
 
 // RestoreEventGraph eagerly materializes a buffer into a fresh Arena (shared and cyclic
 // nodes materialize once).
-func RestoreEventGraph(buf []byte) (*Arena, error) {
+func RestoreEventGraph(buf []byte) (a *Arena, err error) {
 	acc, err := OpenEventGraph(buf)
 	if err != nil {
 		return nil, err
 	}
-	a := NewArena()
-	a.SetRoot(restoreEvent(acc, a, map[dagr.SeenKey]uint64{}))
+	defer func() {
+		if r := recover(); r != nil {
+			if r == dagr.ErrUnknownVariant {
+				a, err = nil, dagr.ErrUnknownVariant
+				return
+			}
+			panic(r)
+		}
+	}()
+	a = NewArena()
+	seen := dagr.NewRestore()
+	root := restoreEvent(acc, a, seen)
+	seen.Drain() // the nodes reached by reference (spec/49 R1)
+	a.SetRoot(root)
+	return a, nil
+}
+
+// RestoreEventGraphUnchecked is RestoreEventGraph over OpenEventGraphUnchecked: no validating walk, for
+// bytes already known to be well-formed (a buffer this process wrote — its own
+// snapshot — or one validated by an earlier Open). Malformed bytes may panic.
+func RestoreEventGraphUnchecked(buf []byte) (a *Arena, err error) {
+	acc, err := OpenEventGraphUnchecked(buf)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if r == dagr.ErrUnknownVariant {
+				a, err = nil, dagr.ErrUnknownVariant
+				return
+			}
+			panic(r)
+		}
+	}()
+	a = NewArena()
+	seen := dagr.NewRestore()
+	root := restoreEvent(acc, a, seen)
+	seen.Drain() // the nodes reached by reference (spec/49 R1)
+	a.SetRoot(root)
 	return a, nil
 }

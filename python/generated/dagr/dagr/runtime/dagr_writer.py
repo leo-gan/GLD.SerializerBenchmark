@@ -202,6 +202,67 @@ def node_offset(r):
     return r["off"]
 
 
+# ── Forward encodings (spec 11 §6.1) ──────────────────────────────────────────
+# The payloads `Builder.store_packed_float32` / `_float64` / `store_packed_f16_scalar` store,
+# as ``(raw, bytes in wire order)`` — what a sink record of bounded scalars written front to
+# back appends behind its field's tag. Twins of those stores: change one, change both (gate:
+# `SinkForwardTest` in `tests/runtime/test_sink_corpus.py`, forward == backward).
+
+def _special_float(v):
+    """The one-byte tag of ±0, NaN or ±infinity, else None."""
+    import math
+    if _is_pos_zero(v):
+        return 0x00
+    if _is_neg_zero(v):
+        return 0x01
+    if math.isnan(v):
+        return 0x04
+    if not math.isfinite(v):
+        return 0x03 if v < 0 else 0x02
+    return None
+
+
+def encode_packed_float32(v):
+    """A packed f32 SCALAR's payload, forward — as ``Builder.store_packed_float32(v, False)``."""
+    sp = _special_float(v)
+    if sp is not None:
+        return False, bytes((sp,))
+    if v == int(v) and abs(v) < (1 << 21):
+        zz = zigzag_encode(int(v))
+        if leb_length(zz) <= 3:
+            return False, b"\x05" + encode_leb(zz)
+    f16 = f32_to_f16_bits_exact(v)
+    if f16 is not None:
+        return False, b"\x06" + f16.to_bytes(2, "little")
+    return True, _struct.pack("<f", v)
+
+
+def encode_packed_float64(v):
+    """A packed f64 SCALAR's payload, forward — as ``Builder.store_packed_float64(v, False)``."""
+    sp = _special_float(v)
+    if sp is not None:
+        return False, bytes((sp,))
+    if v == int(v) and abs(v) < 2 ** 48:
+        zz = zigzag_encode(int(v))
+        if leb_length(zz) <= 7:
+            return False, b"\x05" + encode_leb(zz)
+    f32 = _fround(v)
+    if f32 == v:
+        f16 = f32_to_f16_bits_exact(f32)
+        if f16 is not None:
+            return False, b"\x06" + f16.to_bytes(2, "little")
+        return False, b"\x07" + _struct.pack("<f", f32)
+    return True, _struct.pack("<d", v)
+
+
+def encode_packed_half(v, is_bf16):
+    """A packed f16 / bf16 SCALAR's payload, forward — as ``Builder.store_packed_f16_scalar``."""
+    sp = _special_float(v)
+    if sp is not None:
+        return False, bytes((sp,))
+    return True, (f32_to_bf16_bits(v) if is_bf16 else f32_to_f16_bits(v)).to_bytes(2, "little")
+
+
 class Builder:
     """Backward-growing builder — a faithful port of `dagr_writer.ts`'s `Builder`."""
 

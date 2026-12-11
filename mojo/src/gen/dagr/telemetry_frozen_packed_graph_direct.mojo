@@ -7,9 +7,9 @@ comptime _VT_MAX = 1
 struct DirectTelemetry(Copyable, Movable):
     var source: Optional[String]
     var ts: Optional[Int64]
-    var tags: List[String]
-    var values: List[Float64]
-    def __init__(out self, var source: Optional[String], var ts: Optional[Int64], var tags: List[String], var values: List[Float64]):
+    var tags: Optional[List[String]]
+    var values: Optional[List[Float64]]
+    def __init__(out self, var source: Optional[String], var ts: Optional[Int64], var tags: Optional[List[String]], var values: Optional[List[Float64]]):
         self.source = source^
         self.ts = ts^
         self.tags = tags^
@@ -20,16 +20,18 @@ def _store_telemetry_d(mut b: Builder[_VT_MAX], n: DirectTelemetry) raises -> No
     var _rawbits: UInt64 = 0
     var _pr0 = Bool(n.source)
     var _pr1 = Bool(n.ts)
-    var _pr2 = True
-    var _pr3 = True
-    ref _pa3 = n.values
-    _ = b.store_packed_float64_array(_pa3, True)
-    ref _pa2 = n.tags
-    var _pcb2 = b.cursor
-    for _k2 in range(len(_pa2) - 1, -1, -1):
-        _ = b.store_utf8(_pa2[_k2], False)
-    _ = b.store_leb(UInt64(len(_pa2)))
-    _ = b.store_leb(UInt64(b.cursor - _pcb2))
+    var _pr2 = Bool(n.tags)
+    var _pr3 = Bool(n.values)
+    if _pr3:
+        ref _pa3 = n.values.value()
+        _ = b.store_packed_float64_array(_pa3, True)
+    if _pr2:
+        ref _pa2 = n.tags.value()
+        var _pcb2 = b.cursor
+        for _k2 in range(len(_pa2) - 1, -1, -1):
+            _ = b.store_utf8(_pa2[_k2], False)
+        _ = b.store_leb(UInt64(len(_pa2)))
+        _ = b.store_leb(UInt64(b.cursor - _pcb2))
     if _pr1:
         if leb_length(to_zigzag(Int(n.ts.value()))) < 8:
             _ = b.store_leb(to_zigzag(Int(n.ts.value())))

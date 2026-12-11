@@ -3,44 +3,100 @@
 
 from event_frozen_packed_graph_arena import EventFrozenPackedGraphArena, EventAttr, Event
 from event_frozen_packed_graph_reader import EventAttrAccessor, EventAccessor
-from dagr_reader import root_offset
+from dagr_reader import root_offset, check_text, checked_text
 from std.collections import Dict
+
+
+def _depth_enter(mut seen: _Seen) raises:
+    if seen.depth >= 128:
+        raise Error("DagrError: tooDeep")
+    seen.depth += 1
+
+
+def _depth_leave(mut seen: _Seen) raises:
+    seen.depth -= 1
+
+
+# spec/49 R1: a node reached by reference, registered and waiting for its fill.
+@fieldwise_init
+struct _Later(Copyable, Movable, ImplicitlyCopyable):
+    var kind: Int
+    var pos: Int
+    var packed: UInt64
+
+
+# The restore's state: the nodes already restored (by position), the fills waiting,
+# and the depth of the path being read (spec/48 counts inline nesting only, spec/49 R2).
+struct _Seen(Movable):
+    var map: Dict[Int, UInt64]
+    var pending: List[_Later]
+    var depth: Int
+
+    def __init__(out self):
+        self.map = Dict[Int, UInt64]()
+        self.pending = List[_Later]()
+        self.depth = 0
+
+    def __contains__(self, pos: Int) -> Bool:
+        return pos in self.map
+
+    def __getitem__(self, pos: Int) raises -> UInt64:
+        return self.map[pos]
+
+    def __setitem__(mut self, pos: Int, packed: UInt64):
+        self.map[pos] = packed
 
 
 def restore_event_graph[o: ImmOrigin](buf: Span[UInt8, o]) raises -> EventFrozenPackedGraphArena:
     var a = EventFrozenPackedGraphArena()
-    var seen = Dict[Int, UInt64]()
+    var seen = _Seen()
     var racc = EventAccessor[o](buf, root_offset(buf))
     var rh = _restore_event(a, racc, seen)
     a.set_root(rh)
     return a^
 
 
-def _restore_event_attr[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventFrozenPackedGraphArena, acc: EventAttrAccessor[co], mut seen: Dict[Int, UInt64]) raises -> EventAttr[ao]:
+def _restore_event_attr[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventFrozenPackedGraphArena, acc: EventAttrAccessor[co], mut seen: _Seen) raises -> EventAttr[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return EventAttr[ao](Pointer(to=a), seen[_pos])
+    _depth_enter(seen)
     var h = a.new_event_attr()
     var i = h._index()
     var _wa = Pointer[EventFrozenPackedGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
     _wa[]._arr_event_attr[i].key = acc.key()
+    check_text(_wa[]._arr_event_attr[i].key)
     _wa[]._arr_event_attr[i].value = acc.value()
+    check_text(_wa[]._arr_event_attr[i].value)
+    _depth_leave(seen)
     return h
 
 
-def _restore_event[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventFrozenPackedGraphArena, acc: EventAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Event[ao]:
+def _restore_event_attr_ref[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventFrozenPackedGraphArena, acc: EventAttrAccessor[co], mut seen: _Seen) raises -> EventAttr[ao]:
+    var outer = seen.depth
+    seen.depth = 0
+    var h = _restore_event_attr(a, acc, seen)
+    seen.depth = outer
+    return h
+
+
+def _restore_event[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventFrozenPackedGraphArena, acc: EventAccessor[co], mut seen: _Seen) raises -> Event[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Event[ao](Pointer(to=a), seen[_pos])
+    _depth_enter(seen)
     var h = a.new_event()
     var i = h._index()
     var _wa = Pointer[EventFrozenPackedGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
     _wa[]._arr_event[i].event_id = acc.event_id()
+    check_text(_wa[]._arr_event[i].event_id)
     _wa[]._arr_event[i].event_type = acc.event_type()
+    check_text(_wa[]._arr_event[i].event_type)
     _wa[]._arr_event[i].occurred_at = acc.occurred_at()
     _wa[]._arr_event[i].producer = acc.producer()
+    check_text(_wa[]._arr_event[i].producer)
     var _oa4 = acc.attrs()
     if _oa4:
         var _l4 = List[UInt64]()
@@ -48,8 +104,19 @@ def _restore_event[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventFr
         for _k4 in range(len(_oa4.value())):
             _l4.append(_restore_event_attr(a, _it4.next(), seen)._packed)
         _wa[]._arr_event[i].attrs = _l4^
+        _wa[]._arr_event[i]._has_attrs = True
     else:
         _wa[]._arr_event[i].attrs = List[UInt64]()
+        _wa[]._arr_event[i]._has_attrs = False
+    _depth_leave(seen)
+    return h
+
+
+def _restore_event_ref[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: EventFrozenPackedGraphArena, acc: EventAccessor[co], mut seen: _Seen) raises -> Event[ao]:
+    var outer = seen.depth
+    seen.depth = 0
+    var h = _restore_event(a, acc, seen)
+    seen.depth = outer
     return h
 
 

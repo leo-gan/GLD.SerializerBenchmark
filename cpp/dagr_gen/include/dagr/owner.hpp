@@ -60,13 +60,19 @@ inline std::uint32_t start_token(long pid) noexcept {
 }  // namespace detail
 
 /// This process's identity: pid in the low 32 bits, its start token in the high 32. Never
-/// zero (zero is "unowned"). Computed once.
+/// zero (zero is "unowned"). Cached KEYED ON THE PID: a fork()ed child — a prefork server's
+/// worker — gets its own identity, not its parent's (which would make a lock it dies holding
+/// look held by a live process forever). The cache is a relaxed atomic: two threads
+/// computing it at once is a benign repeat, not a data race.
 inline std::uint64_t owner_self() noexcept {
-  static const std::uint64_t self = [] {
-    const long pid = static_cast<long>(::getpid());
-    return static_cast<std::uint64_t>(static_cast<std::uint32_t>(pid)) |
+  static std::uint64_t cached = 0;
+  const long pid = static_cast<long>(::getpid());
+  std::uint64_t self = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+  if (self == 0 || static_cast<std::uint32_t>(self) != static_cast<std::uint32_t>(pid)) {
+    self = static_cast<std::uint64_t>(static_cast<std::uint32_t>(pid)) |
            (static_cast<std::uint64_t>(detail::start_token(pid)) << 32);
-  }();
+    __atomic_store_n(&cached, self, __ATOMIC_RELAXED);
+  }
   return self;
 }
 

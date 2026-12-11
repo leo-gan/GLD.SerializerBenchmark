@@ -223,7 +223,8 @@ type Message struct {
 	FString2 dagr.Opt[string]
 }
 
-func restoreMessage(acc MessageAccessor) Message {
+func restoreMessage(acc MessageAccessor, d int) Message {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec Message
 	{
 		if v, ok := acc.FBool(); ok {
@@ -247,7 +248,7 @@ func restoreMessage(acc MessageAccessor) Message {
 	}
 	{
 		if v, ok := acc.FString(); ok {
-			rec.FString = dagr.Some(v)
+			rec.FString = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -262,7 +263,7 @@ func restoreMessage(acc MessageAccessor) Message {
 	}
 	{
 		if v, ok := acc.FString2(); ok {
-			rec.FString2 = dagr.Some(v)
+			rec.FString2 = dagr.Some(dagr.Text(v))
 		}
 	}
 	return rec
@@ -270,7 +271,15 @@ func restoreMessage(acc MessageAccessor) Message {
 
 // RestoreMessage decodes one Message (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
-func RestoreMessage(acc MessageAccessor) Message { return restoreMessage(acc) }
+func RestoreMessage(acc MessageAccessor) Message {
+	return restoreMessage(acc, 0)
+}
+
+// RestoreMessageDepth is RestoreMessage for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreMessageDepth(acc MessageAccessor, d int) Message {
+	return restoreMessage(acc, d)
+}
 
 func storeMessage(n Message, b *dagr.Builder) dagr.NodeStoreRef {
 	before := b.Cursor()
@@ -419,8 +428,8 @@ func RestoreMessageFrozenPackedGraphValues(buf []byte) (v Message, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = Message{}, dagr.ErrMalformed
+			v, err = Message{}, dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	return restoreMessage(NewMessageAccessor(buf, pos)), nil
+	return restoreMessage(NewMessageAccessor(buf, pos), 0), nil
 }

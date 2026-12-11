@@ -25,7 +25,10 @@ func NewDocumentMetaAccessor(buf []byte, pos int) DocumentMetaAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -58,6 +61,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewDocumentMetaAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewDocumentMetaAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewDocumentMetaAccessorFromScan(buf []byte, pos int, p [2]int, raw uint64) DocumentMetaAccessor {
+	return DocumentMetaAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -104,11 +115,12 @@ type DocumentMeta struct {
 	Version dagr.Opt[int32]
 }
 
-func restoreDocumentMeta(acc DocumentMetaAccessor) DocumentMeta {
+func restoreDocumentMeta(acc DocumentMetaAccessor, d int) DocumentMeta {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec DocumentMeta
 	{
 		if v, ok := acc.Region(); ok {
-			rec.Region = dagr.Some(v)
+			rec.Region = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -119,10 +131,86 @@ func restoreDocumentMeta(acc DocumentMetaAccessor) DocumentMeta {
 	return rec
 }
 
+func decDocumentMeta(buf []byte, pos int, rec *DocumentMeta, d int) {
+	d = dagr.Deeper(d) // one level (spec/48)
+	acc := DocumentMetaAccessor{buf: buf, pos: pos}
+	for i := range acc.p {
+		acc.p[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor := es
+	last := -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last {
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			acc.p[0] = pl
+			if raw {
+				acc.raw |= 1 << 0
+			}
+			{
+				if v, ok := acc.Region(); ok {
+					rec.Region = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		case 1:
+			acc.p[1] = pl
+			if raw {
+				acc.raw |= 1 << 1
+			}
+			{
+				if v, ok := acc.Version(); ok {
+					rec.Version = dagr.Some(v)
+				}
+			}
+			if raw {
+				cursor = pl + 4
+			} else {
+				cursor = dagr.LebEnd(buf, pl)
+			}
+		default:
+			break scan
+		}
+	}
+	if acc.p[0] < 0 {
+		{
+			if v, ok := acc.Region(); ok {
+				rec.Region = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+	if acc.p[1] < 0 {
+		{
+			if v, ok := acc.Version(); ok {
+				rec.Version = dagr.Some(v)
+			}
+		}
+	}
+}
+
 // RestoreDocumentMeta decodes one DocumentMeta (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
 func RestoreDocumentMeta(acc DocumentMetaAccessor) DocumentMeta {
-	return restoreDocumentMeta(acc)
+	return restoreDocumentMeta(acc, 0)
+}
+
+// RestoreDocumentMetaDepth is RestoreDocumentMeta for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreDocumentMetaDepth(acc DocumentMetaAccessor, d int) DocumentMeta {
+	return restoreDocumentMeta(acc, d)
 }
 
 func storeDocumentMeta(n DocumentMeta, b *dagr.Builder) dagr.NodeStoreRef {
@@ -166,7 +254,10 @@ func NewDocumentItemAccessor(buf []byte, pos int) DocumentItemAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -209,6 +300,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewDocumentItemAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewDocumentItemAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewDocumentItemAccessorFromScan(buf []byte, pos int, p [3]int, raw uint64) DocumentItemAccessor {
+	return DocumentItemAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -269,11 +368,12 @@ type DocumentItem struct {
 	PriceMinor dagr.Opt[int64]
 }
 
-func restoreDocumentItem(acc DocumentItemAccessor) DocumentItem {
+func restoreDocumentItem(acc DocumentItemAccessor, d int) DocumentItem {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec DocumentItem
 	{
 		if v, ok := acc.Sku(); ok {
-			rec.Sku = dagr.Some(v)
+			rec.Sku = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -289,10 +389,108 @@ func restoreDocumentItem(acc DocumentItemAccessor) DocumentItem {
 	return rec
 }
 
+func decDocumentItem(buf []byte, pos int, rec *DocumentItem, d int) {
+	d = dagr.Deeper(d) // one level (spec/48)
+	acc := DocumentItemAccessor{buf: buf, pos: pos}
+	for i := range acc.p {
+		acc.p[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor := es
+	last := -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last {
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			acc.p[0] = pl
+			if raw {
+				acc.raw |= 1 << 0
+			}
+			{
+				if v, ok := acc.Sku(); ok {
+					rec.Sku = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		case 1:
+			acc.p[1] = pl
+			if raw {
+				acc.raw |= 1 << 1
+			}
+			{
+				if v, ok := acc.Qty(); ok {
+					rec.Qty = dagr.Some(v)
+				}
+			}
+			if raw {
+				cursor = pl + 4
+			} else {
+				cursor = dagr.LebEnd(buf, pl)
+			}
+		case 2:
+			acc.p[2] = pl
+			if raw {
+				acc.raw |= 1 << 2
+			}
+			{
+				if v, ok := acc.PriceMinor(); ok {
+					rec.PriceMinor = dagr.Some(v)
+				}
+			}
+			if raw {
+				cursor = pl + 8
+			} else {
+				cursor = dagr.LebEnd(buf, pl)
+			}
+		default:
+			break scan
+		}
+	}
+	if acc.p[0] < 0 {
+		{
+			if v, ok := acc.Sku(); ok {
+				rec.Sku = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+	if acc.p[1] < 0 {
+		{
+			if v, ok := acc.Qty(); ok {
+				rec.Qty = dagr.Some(v)
+			}
+		}
+	}
+	if acc.p[2] < 0 {
+		{
+			if v, ok := acc.PriceMinor(); ok {
+				rec.PriceMinor = dagr.Some(v)
+			}
+		}
+	}
+}
+
 // RestoreDocumentItem decodes one DocumentItem (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
 func RestoreDocumentItem(acc DocumentItemAccessor) DocumentItem {
-	return restoreDocumentItem(acc)
+	return restoreDocumentItem(acc, 0)
+}
+
+// RestoreDocumentItemDepth is RestoreDocumentItem for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreDocumentItemDepth(acc DocumentItemAccessor, d int) DocumentItem {
+	return restoreDocumentItem(acc, d)
 }
 
 func storeDocumentItem(n DocumentItem, b *dagr.Builder) dagr.NodeStoreRef {
@@ -345,7 +543,10 @@ func NewDocumentAccessor(buf []byte, pos int) DocumentAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -390,6 +591,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewDocumentAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewDocumentAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewDocumentAccessorFromScan(buf []byte, pos int, p [4]int, raw uint64) DocumentAccessor {
+	return DocumentAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -534,11 +743,12 @@ type Document struct {
 	Items  dagr.Opt[[]DocumentItem]
 }
 
-func restoreDocument(acc DocumentAccessor) Document {
+func restoreDocument(acc DocumentAccessor, d int) Document {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec Document
 	{
 		if v, ok := acc.ID(); ok {
-			rec.ID = dagr.Some(v)
+			rec.ID = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -548,16 +758,17 @@ func restoreDocument(acc DocumentAccessor) Document {
 	}
 	{
 		if v, ok := acc.Meta(); ok {
-			rec.Meta = dagr.Some(restoreDocumentMeta(v))
+			rec.Meta = dagr.Some(restoreDocumentMeta(v, d))
 		}
 	}
 	{
 		if cnt, ok := acc.ItemsLen(); ok {
+			dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
 			s := make([]DocumentItem, cnt)
 			it := acc.ItemsIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = restoreDocumentItem(e)
+				decDocumentItem(e.BufferBytes(), e.BufferPos(), &s[i], d)
 			}
 			rec.Items = dagr.Some(s)
 		}
@@ -565,10 +776,133 @@ func restoreDocument(acc DocumentAccessor) Document {
 	return rec
 }
 
+func decDocument(buf []byte, pos int, rec *Document, d int) {
+	d = dagr.Deeper(d) // one level (spec/48)
+	acc := DocumentAccessor{buf: buf, pos: pos}
+	for i := range acc.p {
+		acc.p[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor := es
+	last := -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last {
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			acc.p[0] = pl
+			if raw {
+				acc.raw |= 1 << 0
+			}
+			{
+				if v, ok := acc.ID(); ok {
+					rec.ID = dagr.Some(dagr.Text(v))
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		case 1:
+			acc.p[1] = pl
+			if raw {
+				acc.raw |= 1 << 1
+			}
+			{
+				if v, ok := acc.Status(); ok {
+					rec.Status = dagr.Some(v)
+				}
+			}
+			if raw {
+				cursor = pl + 4
+			} else {
+				cursor = dagr.LebEnd(buf, pl)
+			}
+		case 2:
+			acc.p[2] = pl
+			if raw {
+				acc.raw |= 1 << 2
+			}
+			rec.Meta.Ok = true
+			decDocumentMeta(buf, pl, &rec.Meta.V, d)
+			cursor = dagr.SkipBlob(buf, pl)
+		case 3:
+			acc.p[3] = pl
+			if raw {
+				acc.raw |= 1 << 3
+			}
+			{
+				if cnt, ok := acc.ItemsLen(); ok {
+					dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
+					s := make([]DocumentItem, cnt)
+					it := acc.ItemsIter()
+					for i := 0; i < cnt; i++ {
+						e, _ := it.Next()
+						decDocumentItem(e.BufferBytes(), e.BufferPos(), &s[i], d)
+					}
+					rec.Items = dagr.Some(s)
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		default:
+			break scan
+		}
+	}
+	if acc.p[0] < 0 {
+		{
+			if v, ok := acc.ID(); ok {
+				rec.ID = dagr.Some(dagr.Text(v))
+			}
+		}
+	}
+	if acc.p[1] < 0 {
+		{
+			if v, ok := acc.Status(); ok {
+				rec.Status = dagr.Some(v)
+			}
+		}
+	}
+	if acc.p[2] < 0 {
+		{
+			if v, ok := acc.Meta(); ok {
+				rec.Meta = dagr.Some(restoreDocumentMeta(v, d))
+			}
+		}
+	}
+	if acc.p[3] < 0 {
+		{
+			if cnt, ok := acc.ItemsLen(); ok {
+				dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
+				s := make([]DocumentItem, cnt)
+				it := acc.ItemsIter()
+				for i := 0; i < cnt; i++ {
+					e, _ := it.Next()
+					decDocumentItem(e.BufferBytes(), e.BufferPos(), &s[i], d)
+				}
+				rec.Items = dagr.Some(s)
+			}
+		}
+	}
+}
+
 // RestoreDocument decodes one Document (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
 func RestoreDocument(acc DocumentAccessor) Document {
-	return restoreDocument(acc)
+	return restoreDocument(acc, 0)
+}
+
+// RestoreDocumentDepth is RestoreDocument for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreDocumentDepth(acc DocumentAccessor, d int) Document {
+	return restoreDocument(acc, d)
 }
 
 func storeDocument(n Document, b *dagr.Builder) dagr.NodeStoreRef {
@@ -673,8 +1007,9 @@ func RestoreDocumentGraphValues(buf []byte) (v Document, err error) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = Document{}, dagr.ErrMalformed
+			v, err = Document{}, dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	return restoreDocument(NewDocumentAccessor(buf, pos)), nil
+	decDocument(buf, pos, &v, 0)
+	return v, nil
 }

@@ -315,11 +315,12 @@ type Telemetry struct {
 	Values dagr.Opt[[]float64]
 }
 
-func restoreTelemetry(acc TelemetryAccessor) Telemetry {
+func restoreTelemetry(acc TelemetryAccessor, d int) Telemetry {
+	d = dagr.Deeper(d) // one level (spec/48)
 	var rec Telemetry
 	{
 		if v, ok := acc.Source(); ok {
-			rec.Source = dagr.Some(v)
+			rec.Source = dagr.Some(dagr.Text(v))
 		}
 	}
 	{
@@ -329,17 +330,19 @@ func restoreTelemetry(acc TelemetryAccessor) Telemetry {
 	}
 	{
 		if cnt, ok := acc.TagsLen(); ok {
+			dagr.CheckCount(cnt, 1*len(acc.BufferBytes()))
 			s := make([]string, cnt)
 			it := acc.TagsIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = e
+				s[i] = dagr.Text(e)
 			}
 			rec.Tags = dagr.Some(s)
 		}
 	}
 	{
 		if cnt, ok := acc.ValuesLen(); ok {
+			dagr.CheckCount(cnt, 8*len(acc.BufferBytes()))
 			s := acc.ValuesAppendTo(make([]float64, 0, cnt))
 			rec.Values = dagr.Some(s)
 		}
@@ -350,7 +353,13 @@ func restoreTelemetry(acc TelemetryAccessor) Telemetry {
 // RestoreTelemetry decodes one Telemetry (and its subtree) into plain values — the entry
 // a DataSink uses for a record field that holds this graph's node (spec/11 §12).
 func RestoreTelemetry(acc TelemetryAccessor) Telemetry {
-	return restoreTelemetry(acc)
+	return restoreTelemetry(acc, 0)
+}
+
+// RestoreTelemetryDepth is RestoreTelemetry for a caller already d levels deep (spec/48): a
+// DataSink shim continues its record's depth instead of starting again.
+func RestoreTelemetryDepth(acc TelemetryAccessor, d int) Telemetry {
+	return restoreTelemetry(acc, d)
 }
 
 func storeTelemetry(n Telemetry, b *dagr.Builder) dagr.NodeStoreRef {
@@ -463,8 +472,8 @@ func RestoreTelemetryFrozenPackedGraphValues(buf []byte) (v Telemetry, err error
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = Telemetry{}, dagr.ErrMalformed
+			v, err = Telemetry{}, dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	return restoreTelemetry(NewTelemetryAccessor(buf, pos)), nil
+	return restoreTelemetry(NewTelemetryAccessor(buf, pos), 0), nil
 }

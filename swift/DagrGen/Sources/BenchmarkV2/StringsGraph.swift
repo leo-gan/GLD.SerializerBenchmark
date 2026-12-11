@@ -3,6 +3,7 @@ import Foundation
 public enum StringsGraph {
     public struct StringsValues {
         public var items: [String] = []
+        public var _hasItems: Bool = true
     }
 
     public protocol StringsArena: AnyObject {
@@ -24,8 +25,12 @@ public enum StringsGraph {
 
         public var items: [String] {
             get { __graph.arenaOfStrings[__index].items }
-            nonmutating set { __graph.arenaOfStrings[__index].items = newValue }
+            nonmutating set { __graph.arenaOfStrings[__index]._hasItems = true; __graph.arenaOfStrings[__index].items = newValue }
         }
+        /// Whether `items` is present. An absent array reads as `[]`, like an empty one.
+        public var hasItems: Bool { __graph.arenaOfStrings[__index]._hasItems || !__graph.arenaOfStrings[__index].items.isEmpty }
+        /// Makes `items` absent (assigning an array, an empty one included, makes it present).
+        public func clearItems() { __graph.arenaOfStrings[__index].items = []; __graph.arenaOfStrings[__index]._hasItems = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -39,6 +44,18 @@ public enum StringsGraph {
         public static var stringsTypeId: Int { 0 }
         public var arenaOfStrings: [StringsValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Strings<Arena<Brand>>? {
@@ -68,7 +85,9 @@ extension StringsGraph.Arena {
     func _adopt<S: StringsGraph.StringsGraph>(_ src: StringsGraph.Strings<S>, _ _seen: inout Set<UInt64>) throws -> StringsGraph.Strings<StringsGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(0) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(0) << 48) | UInt64(src._index)) }
-        return newStrings(items: src.items)
+        let _n = newStrings(items: src.items)
+        if !src.hasItems { _n.clearItems() }
+        return _n
     }
 }
 
@@ -162,7 +181,9 @@ extension StringsGraph.Strings: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        _ = try self.items.storePacked(with: builder).store(index: 0, with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder).store(index: 0, with: builder)
+        }
         _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
         return builder.finishPackedStoring(nodeId: cycleIdentifier)
     }
@@ -213,15 +234,18 @@ extension StringsGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreStrings(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
     private func _restoreStrings(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> StringsGraph.Strings<StringsGraph.Arena<Brand>> {
         if let idx = cache[start] { return StringsGraph.Strings(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfStrings.count
         cache[start] = idx
         arenaOfStrings.append(StringsGraph.StringsValues())
         var values = StringsGraph.StringsValues()
+        values._hasItems = false
         let (_bl, _blB) = try restoreLEB(from: data, at: start)
         var _cursor = start + _blB
         let _end = _cursor + Int(_bl)
@@ -236,15 +260,20 @@ extension StringsGraph.Arena {
                 var _pos_items = _s_items + _cntB_items
                 for _ in 0..<Int(_cnt_items) {
                     let (_sv, _sb) = try restoreLEB(from: data, at: _pos_items); _pos_items += _sb
-                    _arr_items.append(_dagrUTF8(data[_pos_items..<(_pos_items + Int(_sv))]))
+                    _arr_items.append(try _dagrStrictUTF8(data[_pos_items..<(_pos_items + Int(_sv))]))
                     _pos_items += Int(_sv)
                 }
-                values.items = _arr_items
+                values._hasItems = true; values.items = _arr_items
                 _cursor = _s_items + Int(_abl_items)
             }
         }
         arenaOfStrings[idx] = values
         return StringsGraph.Strings(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _restoreStringsRef(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> StringsGraph.Strings<StringsGraph.Arena<Brand>> {
+        let outer = _dagrDepth; _dagrDepth = 0; defer { _dagrDepth = outer }
+        return try _restoreStrings(from: data, at: start, cache: &cache)
     }
 
 }
@@ -257,6 +286,7 @@ extension StringsGraph {
     public enum Direct {
         public struct Strings: ArenaGraphStorable {
             public var items: [String]
+            public var hasItems: Bool = true
             public init(items: [String] = []) {
                 self.items = items
             }
@@ -266,7 +296,9 @@ extension StringsGraph {
             }
             public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
                 let before = builder.cursor
-        _ = try self.items.storePacked(with: builder).store(index: 0, with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder).store(index: 0, with: builder)
+        }
                 _ = try builder.storeAsLEB(value: builder.cursor.value - before.value)
                 return .raw(0)
             }

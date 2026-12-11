@@ -23,18 +23,20 @@ def _nid(tid: Int, idx: Int) -> UInt64:
 
 def _store_telemetry[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: TelemetryGraphArena, h: Telemetry[o]) raises -> NodeStoreRef:
     var _before = b.cursor
-    var _bi3 = h._index()
-    ref _pa3 = a._arr_telemetry[_bi3].values
-    _ = b.store_packed_float64_array(_pa3, True)
-    _ = b.store_leb(UInt64(7))
-    var _bi2 = h._index()
-    ref _pa2 = a._arr_telemetry[_bi2].tags
-    var _pcb2 = b.cursor
-    for _k2 in range(len(_pa2) - 1, -1, -1):
-        _ = b.store_utf8(_pa2[_k2], False)
-    _ = b.store_leb(UInt64(len(_pa2)))
-    _ = b.store_leb(UInt64(b.cursor - _pcb2))
-    _ = b.store_leb(UInt64(5))
+    if h.has_values():
+        var _bi3 = h._index()
+        ref _pa3 = a._arr_telemetry[_bi3].values
+        _ = b.store_packed_float64_array(_pa3, True)
+        _ = b.store_leb(UInt64(7))
+    if h.has_tags():
+        var _bi2 = h._index()
+        ref _pa2 = a._arr_telemetry[_bi2].tags
+        var _pcb2 = b.cursor
+        for _k2 in range(len(_pa2) - 1, -1, -1):
+            _ = b.store_utf8(_pa2[_k2], False)
+        _ = b.store_leb(UInt64(len(_pa2)))
+        _ = b.store_leb(UInt64(b.cursor - _pcb2))
+        _ = b.store_leb(UInt64(5))
     var _v1 = h.ts()
     if _v1:
         if leb_length(to_zigzag(Int(_v1.value()))) < 8:

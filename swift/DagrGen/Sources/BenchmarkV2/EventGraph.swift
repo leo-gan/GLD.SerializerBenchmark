@@ -12,6 +12,7 @@ public enum EventGraph {
         public var occurred_at: Int64? = nil
         public var producer: String? = nil
         public var attrs: [UInt64] = []
+        public var _hasAttrs: Bool = true
     }
 
     public protocol EventAttrArena: AnyObject {
@@ -76,8 +77,12 @@ public enum EventGraph {
             get {
                 return __graph.arenaOfEvent[__index].attrs.map { EventAttr(__packed: $0, __graph: __graph) }
             }
-            nonmutating set { __graph.arenaOfEvent[__index].attrs = newValue.map { $0.__packed } }
+            nonmutating set { __graph.arenaOfEvent[__index]._hasAttrs = true; __graph.arenaOfEvent[__index].attrs = newValue.map { $0.__packed } }
         }
+        /// Whether `attrs` is present. An absent array reads as `[]`, like an empty one.
+        public var hasAttrs: Bool { __graph.arenaOfEvent[__index]._hasAttrs || !__graph.arenaOfEvent[__index].attrs.isEmpty }
+        /// Makes `attrs` absent (assigning an array, an empty one included, makes it present).
+        public func clearAttrs() { __graph.arenaOfEvent[__index].attrs = []; __graph.arenaOfEvent[__index]._hasAttrs = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -93,6 +98,18 @@ public enum EventGraph {
         public static var eventTypeId: Int { 1 }
         public var arenaOfEvent: [EventValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Event<Arena<Brand>>? {
@@ -144,7 +161,9 @@ extension EventGraph.Arena {
     func _adopt<S: EventGraph.EventGraph>(_ src: EventGraph.Event<S>, _ _seen: inout Set<UInt64>) throws -> EventGraph.Event<EventGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(1) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(1) << 48) | UInt64(src._index)) }
-        return newEvent(event_id: src.event_id, event_type: src.event_type, occurred_at: src.occurred_at, producer: src.producer, attrs: try src.attrs.map { try _adopt($0, &_seen) })
+        let _n = newEvent(event_id: src.event_id, event_type: src.event_type, occurred_at: src.occurred_at, producer: src.producer, attrs: try src.attrs.map { try _adopt($0, &_seen) })
+        if !src.hasAttrs { _n.clearAttrs() }
+        return _n
     }
 }
 
@@ -359,7 +378,9 @@ extension EventGraph.Event: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        _ = try self.attrs.storePacked(with: builder).store(index: 4, with: builder)
+        if self.hasAttrs {
+            _ = try self.attrs.storePacked(with: builder).store(index: 4, with: builder)
+        }
         _ = try self.producer?.storePacked(with: builder).store(index: 3, with: builder)
         _ = try self.occurred_at?.storePacked(with: builder).store(index: 2, with: builder)
         _ = try self.event_type?.storePacked(with: builder).store(index: 1, with: builder)
@@ -414,11 +435,13 @@ extension EventGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreEvent(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
     private func _restoreEventAttr(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> EventGraph.EventAttr<EventGraph.Arena<Brand>> {
         if let idx = cache[start] { return EventGraph.EventAttr(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfEventAttr.count
         cache[start] = idx
         arenaOfEventAttr.append(EventGraph.EventAttrValues())
@@ -431,7 +454,7 @@ extension EventGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_key, _sb_key) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_key
-                values.key = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_key))]); _cursor += Int(_sv_key)
+                values.key = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_key))]); _cursor += Int(_sv_key)
             }
         }
         if _cursor < _end {
@@ -439,19 +462,26 @@ extension EventGraph.Arena {
             if Int(_tag) >> 1 == 1 {
                 _cursor += _tagB
                 let (_sv_value, _sb_value) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_value
-                values.value = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_value))]); _cursor += Int(_sv_value)
+                values.value = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_value))]); _cursor += Int(_sv_value)
             }
         }
         arenaOfEventAttr[idx] = values
         return EventGraph.EventAttr(__packed: UInt64(idx), __graph: self)
     }
 
+    private func _restoreEventAttrRef(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> EventGraph.EventAttr<EventGraph.Arena<Brand>> {
+        let outer = _dagrDepth; _dagrDepth = 0; defer { _dagrDepth = outer }
+        return try _restoreEventAttr(from: data, at: start, cache: &cache)
+    }
+
     private func _restoreEvent(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> EventGraph.Event<EventGraph.Arena<Brand>> {
         if let idx = cache[start] { return EventGraph.Event(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfEvent.count
         cache[start] = idx
         arenaOfEvent.append(EventGraph.EventValues())
         var values = EventGraph.EventValues()
+        values._hasAttrs = false
         let (_bl, _blB) = try restoreLEB(from: data, at: start)
         var _cursor = start + _blB
         let _end = _cursor + Int(_bl)
@@ -460,7 +490,7 @@ extension EventGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_event_id, _sb_event_id) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_event_id
-                values.event_id = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_event_id))]); _cursor += Int(_sv_event_id)
+                values.event_id = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_event_id))]); _cursor += Int(_sv_event_id)
             }
         }
         if _cursor < _end {
@@ -468,7 +498,7 @@ extension EventGraph.Arena {
             if Int(_tag) >> 1 == 1 {
                 _cursor += _tagB
                 let (_sv_event_type, _sb_event_type) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_event_type
-                values.event_type = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_event_type))]); _cursor += Int(_sv_event_type)
+                values.event_type = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_event_type))]); _cursor += Int(_sv_event_type)
             }
         }
         if _cursor < _end {
@@ -487,7 +517,7 @@ extension EventGraph.Arena {
             if Int(_tag) >> 1 == 3 {
                 _cursor += _tagB
                 let (_sv_producer, _sb_producer) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_producer
-                values.producer = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_producer))]); _cursor += Int(_sv_producer)
+                values.producer = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_producer))]); _cursor += Int(_sv_producer)
             }
         }
         if _cursor < _end {
@@ -505,12 +535,17 @@ extension EventGraph.Arena {
                     _arr_attrs.append(_nd_attrs.__packed)
                     _pos_attrs += _nbb_attrs + Int(_nb_attrs)
                 }
-                values.attrs = _arr_attrs
+                values._hasAttrs = true; values.attrs = _arr_attrs
                 _cursor = _s_attrs + Int(_abl_attrs)
             }
         }
         arenaOfEvent[idx] = values
         return EventGraph.Event(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _restoreEventRef(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> EventGraph.Event<EventGraph.Arena<Brand>> {
+        let outer = _dagrDepth; _dagrDepth = 0; defer { _dagrDepth = outer }
+        return try _restoreEvent(from: data, at: start, cache: &cache)
     }
 
 }
@@ -547,6 +582,7 @@ extension EventGraph {
             public var occurred_at: Int64?
             public var producer: String?
             public var attrs: [EventAttr]
+            public var hasAttrs: Bool = true
             public init(event_id: String? = nil, event_type: String? = nil, occurred_at: Int64? = nil, producer: String? = nil, attrs: [EventAttr] = []) {
                 self.event_id = event_id
                 self.event_type = event_type
@@ -560,7 +596,9 @@ extension EventGraph {
             }
             public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
                 let before = builder.cursor
-        _ = try self.attrs.storePacked(with: builder).store(index: 4, with: builder)
+        if self.hasAttrs {
+            _ = try self.attrs.storePacked(with: builder).store(index: 4, with: builder)
+        }
         _ = try self.producer?.storePacked(with: builder).store(index: 3, with: builder)
         _ = try self.occurred_at?.storePacked(with: builder).store(index: 2, with: builder)
         _ = try self.event_type?.storePacked(with: builder).store(index: 1, with: builder)

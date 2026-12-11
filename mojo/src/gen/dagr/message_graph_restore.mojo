@@ -3,23 +3,64 @@
 
 from message_graph_arena import MessageGraphArena, Message
 from message_graph_reader import MessageAccessor
-from dagr_reader import root_offset
+from dagr_reader import root_offset, check_text, checked_text
 from std.collections import Dict
+
+
+def _depth_enter(mut seen: _Seen) raises:
+    if seen.depth >= 128:
+        raise Error("DagrError: tooDeep")
+    seen.depth += 1
+
+
+def _depth_leave(mut seen: _Seen) raises:
+    seen.depth -= 1
+
+
+# spec/49 R1: a node reached by reference, registered and waiting for its fill.
+@fieldwise_init
+struct _Later(Copyable, Movable, ImplicitlyCopyable):
+    var kind: Int
+    var pos: Int
+    var packed: UInt64
+
+
+# The restore's state: the nodes already restored (by position), the fills waiting,
+# and the depth of the path being read (spec/48 counts inline nesting only, spec/49 R2).
+struct _Seen(Movable):
+    var map: Dict[Int, UInt64]
+    var pending: List[_Later]
+    var depth: Int
+
+    def __init__(out self):
+        self.map = Dict[Int, UInt64]()
+        self.pending = List[_Later]()
+        self.depth = 0
+
+    def __contains__(self, pos: Int) -> Bool:
+        return pos in self.map
+
+    def __getitem__(self, pos: Int) raises -> UInt64:
+        return self.map[pos]
+
+    def __setitem__(mut self, pos: Int, packed: UInt64):
+        self.map[pos] = packed
 
 
 def restore_message_graph[o: ImmOrigin](buf: Span[UInt8, o]) raises -> MessageGraphArena:
     var a = MessageGraphArena()
-    var seen = Dict[Int, UInt64]()
+    var seen = _Seen()
     var racc = MessageAccessor[o](buf, root_offset(buf))
     var rh = _restore_message(a, racc, seen)
     a.set_root(rh)
     return a^
 
 
-def _restore_message[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: MessageGraphArena, acc: MessageAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Message[ao]:
+def _restore_message[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: MessageGraphArena, acc: MessageAccessor[co], mut seen: _Seen) raises -> Message[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Message[ao](Pointer(to=a), seen[_pos])
+    _depth_enter(seen)
     var h = a.new_message()
     var i = h._index()
     var _wa = Pointer[MessageGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
@@ -29,9 +70,20 @@ def _restore_message[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: Messa
     _wa[]._arr_message[i].f_int64 = acc.f_int64()
     _wa[]._arr_message[i].f_float64 = acc.f_float64()
     _wa[]._arr_message[i].f_string = acc.f_string()
+    check_text(_wa[]._arr_message[i].f_string)
     _wa[]._arr_message[i].f_bool_2 = acc.f_bool_2()
     _wa[]._arr_message[i].f_int32_2 = acc.f_int32_2()
     _wa[]._arr_message[i].f_string_2 = acc.f_string_2()
+    check_text(_wa[]._arr_message[i].f_string_2)
+    _depth_leave(seen)
+    return h
+
+
+def _restore_message_ref[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: MessageGraphArena, acc: MessageAccessor[co], mut seen: _Seen) raises -> Message[ao]:
+    var outer = seen.depth
+    seen.depth = 0
+    var h = _restore_message(a, acc, seen)
+    seen.depth = outer
     return h
 
 

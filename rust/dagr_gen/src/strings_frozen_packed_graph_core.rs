@@ -13,17 +13,16 @@ pub mod direct {
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct Strings<'a> {
-        pub items: &'a [&'a str],
+        pub items: Option<&'a [&'a str]>,
     }
 
     impl<'a> Strings<'a> {
         pub fn store_packed<B: PackedSink + ?Sized>(&self, b: &mut B) -> Result<NodeStoreRef, DagrError> {
             let _before = b.cursor();
             let mut _obs0 = 0u8;
-            _obs0 |= u8::from(!self.items.is_empty()) << 0;
+            _obs0 |= u8::from(self.items.is_some()) << 0;
             {
-                let _items_arr = &self.items;
-                if !_items_arr.is_empty() {
+                if let Some(_items_arr) = self.items {
                 let _cnt_items = _items_arr.len();
                 let _bef_items = b.cursor();
                 for _e in _items_arr.iter().rev() { b.store_blob(_e.as_bytes())?; }

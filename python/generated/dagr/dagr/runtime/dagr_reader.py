@@ -24,6 +24,32 @@ class DagrError(Exception):
     """Wire-decode failure (out-of-bounds read, malformed varint, …)."""
 
 
+# ── Total reads over untrusted bytes (spec/38 §10.1.5) ──────────────────────
+# On a malformed buffer every read raises DagrError — never IndexError (a negative index
+# would not even raise: it reads from the END), struct.error, UnicodeDecodeError, nor a
+# list as long as a hostile count says.
+
+def need(mv, p, n):
+    """``n`` bytes from ``p`` lie inside ``mv`` — else ``DagrError``."""
+    if p < 0 or p + n > len(mv):
+        raise DagrError("outsideOfBuffer")
+
+
+def wire_count(mv, at, count, bits=1):
+    """A count read off the wire, checked before anything loops over it or sizes a list by
+    it: ``count`` elements of at least ``bits`` bits each must fit in the bytes from ``at``."""
+    if count < 0 or at < 0 or count * bits > 8 * (len(mv) - at):
+        raise DagrError("countExceedsBuffer")
+    return count
+
+
+def type_of(types, index):
+    """A union's variant ``index`` → ``(label, type)``; ``DagrError`` for one it lacks."""
+    if not 0 <= index < len(types):
+        raise DagrError("unknownVariant")
+    return types[index]
+
+
 # ── LEB128 / ZigZag ──────────────────────────────────────────────────────────
 
 def read_leb(mv, pos):
@@ -34,6 +60,8 @@ def read_leb(mv, pos):
     result = 0
     shift = 0
     n = len(mv)
+    if pos < 0:                         # a negative index would read from the END
+        raise DagrError("outsideOfBuffer")
     while True:
         if pos >= n:
             raise DagrError("outsideOfBuffer")
@@ -69,10 +97,10 @@ def read_v62(mv, pos):
     if code == 0:
         return mv[pos] >> 2, pos + 1
     if code == 1:
-        return struct.unpack_from("<H", mv, pos)[0] >> 2, pos + 2
+        return read_u16(mv, pos) >> 2, pos + 2
     if code == 2:
-        return struct.unpack_from("<I", mv, pos)[0] >> 2, pos + 4
-    return struct.unpack_from("<Q", mv, pos)[0] >> 2, pos + 8
+        return read_u32(mv, pos) >> 2, pos + 4
+    return read_u64(mv, pos) >> 2, pos + 8
 
 
 def read_zigzag_v62(mv, pos):
@@ -117,15 +145,15 @@ def restore_vtable(mv, start):
     adj = b1 if (off_val & 1) == 0 else 0
     vt_start = start + zigzag_decode(off_val) + adj
     vt_size, cursor = read_leb(mv, vt_start)
-    count = vt_size >> 1
     wide = (vt_size & 1) != 0
+    count = wire_count(mv, cursor, vt_size >> 1, 16 if wide else 8)
     fields = []
     for _ in range(count):
         if wide:
-            v = struct.unpack_from("<H", mv, cursor)[0]
+            v = read_u16(mv, cursor)
             cursor += 2
         else:
-            v = mv[cursor]
+            v = read_u8(mv, cursor)
             cursor += 1
         fields.append(None if v == 0 else start + (v - 1) + b1)
     return fields
@@ -137,57 +165,69 @@ def restore_vtable(mv, start):
 # mirror the UIntN/IntN `restore(from:at:)` extensions.
 
 def read_u8(mv, p):
+    need(mv, p, 1)
     return mv[p]
 
 
 def read_u16(mv, p):
+    need(mv, p, 2)
     return struct.unpack_from("<H", mv, p)[0]
 
 
 def read_u32(mv, p):
+    need(mv, p, 4)
     return struct.unpack_from("<I", mv, p)[0]
 
 
 def read_u64(mv, p):
+    need(mv, p, 8)
     return struct.unpack_from("<Q", mv, p)[0]
 
 
 def read_i8(mv, p):
+    need(mv, p, 1)
     return struct.unpack_from("<b", mv, p)[0]
 
 
 def read_i16(mv, p):
+    need(mv, p, 2)
     return struct.unpack_from("<h", mv, p)[0]
 
 
 def read_i32(mv, p):
+    need(mv, p, 4)
     return struct.unpack_from("<i", mv, p)[0]
 
 
 def read_i64(mv, p):
+    need(mv, p, 8)
     return struct.unpack_from("<q", mv, p)[0]
 
 
 def read_f32(mv, p):
+    need(mv, p, 4)
     return struct.unpack_from("<f", mv, p)[0]
 
 
 def read_f64(mv, p):
+    need(mv, p, 8)
     return struct.unpack_from("<d", mv, p)[0]
 
 
 def read_f16(mv, p):
     # Native IEEE half — a Python win (`<e` exists since 3.6).
+    need(mv, p, 2)
     return struct.unpack_from("<e", mv, p)[0]
 
 
 def read_bf16(mv, p):
     # bf16 is the high 16 bits of an f32: zero-extend and reinterpret.
-    bits = struct.unpack_from("<H", mv, p)[0]
+    bits = read_u16(mv, p)
     return struct.unpack("<f", struct.pack("<I", bits << 16))[0]
 
 
 def read_bool(mv, p):
+    need(mv, p, 1)
     return mv[p] != 0
 
 
@@ -255,10 +295,15 @@ def decode_packed_f16(mv, at):
 def read_utf8(mv, pos):
     """A length-prefixed UTF-8 string: ``[LEB len][bytes]`` → ``(str, new_pos)``."""
     n, p = read_leb(mv, pos)
-    return bytes(mv[p:p + n]).decode("utf-8"), p + n
+    need(mv, p, n)   # a slice past the end would silently come back SHORT
+    try:
+        return bytes(mv[p:p + n]).decode("utf-8"), p + n
+    except UnicodeDecodeError:
+        raise DagrError("invalidUtf8") from None
 
 
 def read_data(mv, pos):
     """A length-prefixed blob: ``[LEB len][bytes]`` → ``(bytes, new_pos)``."""
     n, p = read_leb(mv, pos)
+    need(mv, p, n)
     return bytes(mv[p:p + n]), p + n

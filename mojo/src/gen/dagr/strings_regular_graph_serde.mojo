@@ -27,13 +27,17 @@ def _store_strings[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: Strings
     if _r.is_pending or _r.off != -1:
         return _r
     var _c0 = -1
-    var _bi0 = h._index()
-    var _offs0 = b.take_ints()
-    for _k0 in range(len(a._arr_strings[_bi0].items) - 1, -1, -1):
-        _offs0.append(b.store_utf8(a._arr_strings[_bi0].items[_k0], True))
-    _c0 = b.store_ptr_table(_offs0)
-    b.return_ints(_offs0^)
-    var _off0 = b.store_forward_pointer(_c0)
+    var _p0 = h.has_items()
+    if _p0:
+        var _bi0 = h._index()
+        var _offs0 = b.take_ints()
+        for _k0 in range(len(a._arr_strings[_bi0].items) - 1, -1, -1):
+            _offs0.append(b.store_utf8(a._arr_strings[_bi0].items[_k0], True))
+        _c0 = b.store_ptr_table(_offs0)
+        b.return_ints(_offs0^)
+    var _off0 = -1
+    if _p0:
+        _off0 = b.store_forward_pointer(_c0)
     var _o = b.store_vtable(_off0)
     b.finish_storing_acyclic(_id, _o)
     return resolved_ref(_o)

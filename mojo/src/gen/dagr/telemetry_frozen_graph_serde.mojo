@@ -28,8 +28,8 @@ def _store_telemetry[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: Telem
         return _r
     var _pr0 = Bool(a._arr_telemetry[h._index()].source)
     var _pr1 = Bool(h.ts())
-    var _pr2 = True
-    var _pr3 = True
+    var _pr2 = h.has_tags()
+    var _pr3 = h.has_values()
     var _c3 = -1
     if _pr3:
         var _bi3 = h._index()

@@ -3,14 +3,17 @@
 package stringsregulargraph
 
 import (
+	"iter"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"dagrv2/dagr"
 )
 
 type stringsValues struct {
-	items dagr.Opt[[]string]
+	items []string
+	has_  uint64
 }
 
 // Arena owns every node of one graph instance (struct-of-arrays storage; handles
@@ -21,12 +24,11 @@ type Arena struct {
 	id       uint32
 }
 
-var arenaIDs uint32
+var arenaIDs atomic.Uint32
 
 // NewArena creates an empty arena.
 func NewArena() *Arena {
-	arenaIDs++
-	return &Arena{id: arenaIDs}
+	return &Arena{id: arenaIDs.Add(1)}
 }
 
 func (a *Arena) Root() (Strings, bool) {
@@ -41,6 +43,18 @@ func (a *Arena) SetRoot(h Strings) { a.root = dagr.Some(h.h) }
 
 func (a *Arena) ClearRoot() { a.root = dagr.None[uint64]() }
 
+// refID is the id a record stores for a handle (handle + 1; the zero handle is 0 = none).
+// A record holds no arena pointer, so a handle from another arena cannot be stored.
+func (a *Arena) refID(o *Arena, h uint64) uint64 {
+	if o == nil {
+		return 0
+	}
+	if o != a {
+		panic("dagr: a handle from another arena")
+	}
+	return h + 1
+}
+
 func (a *Arena) allocStrings() (int, uint64) {
 	i := len(a.stringss)
 	a.stringss = append(a.stringss, stringsValues{})
@@ -52,6 +66,19 @@ func (a *Arena) NewStrings() Strings {
 	idx, h := a.allocStrings()
 	_ = idx
 	return Strings{a: a, h: h}
+}
+
+// AllStrings yields every live Strings in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllStrings() iter.Seq[Strings] {
+	return func(yield func(Strings) bool) {
+		for i := range a.stringss {
+			h := Strings{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
 }
 
 // Strings is a value handle into an Arena (spec 09: generation<<40 | index).
@@ -79,11 +106,10 @@ func (n Strings) IsValid() bool {
 }
 
 func (n Strings) Items() ([]string, bool) {
-	o := n.vals().items
-	if !o.Ok {
+	if !(n.vals().has_&0x1 != 0) {
 		return nil, false
 	}
-	s := o.V
+	s := n.vals().items
 	return s, true
 }
 
@@ -97,9 +123,21 @@ func (n Strings) ItemsAt(i int) string {
 	return s[i]
 }
 
-func (n Strings) SetItems(v []string) { n.vals().items = dagr.Some(v) }
+func (n Strings) SetItems(v []string) {
+	n.vals().items = v
+	n.vals().has_ |= 0x1
+}
 
-func (n Strings) ClearItems() { n.vals().items = dagr.None[[]string]() }
+func (n Strings) ClearItems() {
+	n.vals().items = nil
+	n.vals().has_ &^= 0x1
+}
+
+func (n Strings) AppendItems(v string) {
+	p := &n.vals().items
+	*p = append(*p, v)
+	n.vals().has_ |= 0x1
+}
 
 func (n Strings) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	k := dagr.NodeKey{Type: 0, Handle: n.h}
@@ -113,9 +151,9 @@ func (n Strings) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("items: ")
-	if n.vals().items.Ok {
+	if x, ok := n.Items(); ok {
 		sb.WriteByte('[')
-		for i, e := range n.vals().items.V {
+		for i, e := range x {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
@@ -143,13 +181,18 @@ func (n Strings) Hash() uint64 { return dagr.Fnv1a([]byte(n.String())) }
 // Equals is cross-arena structural equality (cycle- and sharing-aware).
 func (n Strings) Equals(o Strings) bool { return n.String() == o.String() }
 
-func restoreStrings(acc StringsAccessor, a *Arena, seen map[dagr.SeenKey]uint64) Strings {
+func restoreStrings(acc StringsAccessor, a *Arena, seen *dagr.Restore) Strings {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return Strings{a: a, h: h}
 	}
 	idx, h := a.allocStrings()
-	seen[sk] = h
+	seen.Seen[sk] = h
+	seen.Later(func() { fillStrings(acc, a, seen, idx) })
+	return Strings{a: a, h: h}
+}
+
+func fillStrings(acc StringsAccessor, a *Arena, seen *dagr.Restore, idx int) {
 	var tmpItems dagr.Opt[[]string]
 	{
 		if cnt, ok := acc.ItemsLen(); ok {
@@ -162,18 +205,57 @@ func restoreStrings(acc StringsAccessor, a *Arena, seen map[dagr.SeenKey]uint64)
 			tmpItems = dagr.Some(s)
 		}
 	}
-	a.stringss[idx].items = tmpItems
-	return Strings{a: a, h: h}
+	if tmpItems.Ok {
+		a.stringss[idx].items = tmpItems.V
+		a.stringss[idx].has_ |= 0x1
+	}
 }
 
 // RestoreStringsRegularGraph eagerly materializes a buffer into a fresh Arena (shared and cyclic
 // nodes materialize once).
-func RestoreStringsRegularGraph(buf []byte) (*Arena, error) {
+func RestoreStringsRegularGraph(buf []byte) (a *Arena, err error) {
 	acc, err := OpenStringsRegularGraph(buf)
 	if err != nil {
 		return nil, err
 	}
-	a := NewArena()
-	a.SetRoot(restoreStrings(acc, a, map[dagr.SeenKey]uint64{}))
+	defer func() {
+		if r := recover(); r != nil {
+			if r == dagr.ErrUnknownVariant {
+				a, err = nil, dagr.ErrUnknownVariant
+				return
+			}
+			panic(r)
+		}
+	}()
+	a = NewArena()
+	seen := dagr.NewRestore()
+	root := restoreStrings(acc, a, seen)
+	seen.Drain() // the nodes reached by reference (spec/49 R1)
+	a.SetRoot(root)
+	return a, nil
+}
+
+// RestoreStringsRegularGraphUnchecked is RestoreStringsRegularGraph over OpenStringsRegularGraphUnchecked: no validating walk, for
+// bytes already known to be well-formed (a buffer this process wrote — its own
+// snapshot — or one validated by an earlier Open). Malformed bytes may panic.
+func RestoreStringsRegularGraphUnchecked(buf []byte) (a *Arena, err error) {
+	acc, err := OpenStringsRegularGraphUnchecked(buf)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if r == dagr.ErrUnknownVariant {
+				a, err = nil, dagr.ErrUnknownVariant
+				return
+			}
+			panic(r)
+		}
+	}()
+	a = NewArena()
+	seen := dagr.NewRestore()
+	root := restoreStrings(acc, a, seen)
+	seen.Drain() // the nodes reached by reference (spec/49 R1)
+	a.SetRoot(root)
 	return a, nil
 }

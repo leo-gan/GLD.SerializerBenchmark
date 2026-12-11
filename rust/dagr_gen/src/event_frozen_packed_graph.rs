@@ -22,6 +22,7 @@ pub struct EventValues {
     pub occurred_at: Option<i64>,
     pub producer: Option<String>,
     pub attrs: Vec<NodeRef>,
+    pub(crate) _has_attrs: bool,
 }
 
 pub trait EventAttrArena {
@@ -54,6 +55,7 @@ pub trait EventFrozenPackedGraphGraph: EventAttrArena + EventArena {
     }
     fn new_event(&self, event_id: Option<&str>, event_type: Option<&str>, occurred_at: Option<i64>, producer: Option<&str>, attrs: &[EventAttr<'_, Self>]) -> Event<'_, Self> where Self: Sized {
         let _values = EventValues {
+                _has_attrs: true,
                 event_id: event_id.map(str::to_owned),
                 event_type: event_type.map(str::to_owned),
                 occurred_at: occurred_at,
@@ -69,7 +71,9 @@ pub trait EventFrozenPackedGraphGraph: EventAttrArena + EventArena {
         Event { index: index, graph: self }
     }
     fn new_event_defaulted(&self) -> Event<'_, Self> where Self: Sized {
-        self.new_event(None, None, None, None, &[])
+        let _n = self.new_event(None, None, None, None, &[]);
+        _n.clear_attrs();
+        _n
     }
 }
 impl<T: EventAttrArena + EventArena> EventFrozenPackedGraphGraph for T {}
@@ -196,16 +200,33 @@ impl<'arena, G: EventFrozenPackedGraphGraph> Event<'arena, G> {
         nrs.into_iter().map(|nr| EventAttr { index: nr.index, graph: self.graph }).collect()
     }
     pub fn set_attrs(&self, vs: &[EventAttr<'_, G>]) {
+        self.graph.arena_of_event().borrow_mut()[self.index as usize]._has_attrs = true;
         let nrs = vs.iter()
             .filter(|h| std::ptr::eq(h.graph as *const G, self.graph as *const G))
             .map(|h| NodeRef { index: h.index }).collect();
         self.graph.arena_of_event().borrow_mut()[self.index as usize].attrs = nrs;
     }
     pub fn push_attrs(&self, v: EventAttr<'_, G>) {
+        self.graph.arena_of_event().borrow_mut()[self.index as usize]._has_attrs = true;
         if std::ptr::eq(v.graph as *const G, self.graph as *const G) {
             let nr = NodeRef { index: v.index };
             self.graph.arena_of_event().borrow_mut()[self.index as usize].attrs.push(nr);
         }
+    }
+    /// Whether the optional array is PRESENT (it may still be empty).
+    pub fn has_attrs(&self) -> bool {
+        let _r = self.graph.arena_of_event().borrow();
+        _r[self.index as usize]._has_attrs || !_r[self.index as usize].attrs.is_empty()
+    }
+    /// Make the optional array present, as it is (an empty one: present and empty).
+    pub fn mark_attrs_present(&self) {
+        self.graph.arena_of_event().borrow_mut()[self.index as usize]._has_attrs = true;
+    }
+    /// Make the optional array absent.
+    pub fn clear_attrs(&self) {
+        let mut _r = self.graph.arena_of_event().borrow_mut();
+        _r[self.index as usize].attrs.clear();
+        _r[self.index as usize]._has_attrs = false;
     }
 
     fn _id(&self) -> (u64, usize, usize) {
@@ -401,12 +422,12 @@ impl<'arena, G: EventFrozenPackedGraphGraph> Event<'arena, G> {
         _obs0 |= u8::from(_pr.event_type.is_some()) << 1;
         _obs0 |= u8::from(self.occurred_at().is_some()) << 2;
         _obs0 |= u8::from(_pr.producer.is_some()) << 3;
-        _obs0 |= u8::from(!self.attrs().is_empty()) << 4;
+        _obs0 |= u8::from(self.has_attrs()) << 4;
         let mut _ebs0 = 0u8;
         if let Some(_v_occurred_at) = self.occurred_at() { _ebs0 |= u8::from(crate::dagr_runtime::leb_length(crate::dagr_runtime::to_zigzag(_v_occurred_at as i64)) >= 8) << 0; }
         {
             let _attrs_arr = self.attrs();
-            if !_attrs_arr.is_empty() {
+            if self.has_attrs() {
                 let _cnt_attrs = _attrs_arr.len();
                 let _bef_attrs = b.cursor();
                 for _e in _attrs_arr.iter().rev() {
@@ -442,15 +463,21 @@ impl<'arena, G: EventFrozenPackedGraphGraph> Event<'arena, G> {
 
 fn _restore_event_attr<'arena, G: EventFrozenPackedGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<EventAttr<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<EventAttr<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::EVENTATTR_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_event_attr().borrow();
         let _ = &a;
         return Ok(EventAttr { index: idx, graph: arena });
-    }
+        }
+    };
     let (_, _fp_leb_sz) = crate::dagr_runtime::read_leb(data, at)?;
     let _obs0 = *data.get(at + _fp_leb_sz + 0).ok_or(DagrError::InvalidData)?;
     let _blank = EventAttrValues { key: None, value: None };
@@ -461,42 +488,51 @@ fn _restore_event_attr<'arena, G: EventFrozenPackedGraphGraph>(
         idx
     };
     let _node = EventAttr { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
     let mut _cur = at + _fp_leb_sz + 1;
     let _key_val = if _obs0 & 1 != 0 {
         let (_sv_key, _slb_key) = crate::dagr_runtime::read_leb(data, _cur)?;
         _cur += _slb_key;
-        let _s_key = String::from_utf8_lossy(data.get(_cur.._cur + _sv_key as usize).ok_or(DagrError::InvalidData)?).into_owned();
+        let _s_key = crate::dagr_runtime::str_from(data.get(_cur.._cur + _sv_key as usize).ok_or(DagrError::InvalidData)?).ok_or(DagrError::InvalidUtf8)?.to_owned();
         _cur += _sv_key as usize;
         Some(_s_key)
     } else { None };
     let _value_val = if _obs0 & 2 != 0 {
         let (_sv_value, _slb_value) = crate::dagr_runtime::read_leb(data, _cur)?;
         _cur += _slb_value;
-        let _s_value = String::from_utf8_lossy(data.get(_cur.._cur + _sv_value as usize).ok_or(DagrError::InvalidData)?).into_owned();
+        let _s_value = crate::dagr_runtime::str_from(data.get(_cur.._cur + _sv_value as usize).ok_or(DagrError::InvalidData)?).ok_or(DagrError::InvalidUtf8)?.to_owned();
         _cur += _sv_value as usize;
         Some(_s_value)
     } else { None };
     _node.set_key(_key_val.as_deref());
     _node.set_value(_value_val.as_deref());
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
 }
 
 fn _restore_event<'arena, G: EventFrozenPackedGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Event<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Event<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::EVENT_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_event().borrow();
         let _ = &a;
         return Ok(Event { index: idx, graph: arena });
-    }
+        }
+    };
     let (_, _fp_leb_sz) = crate::dagr_runtime::read_leb(data, at)?;
     let _obs0 = *data.get(at + _fp_leb_sz + 0).ok_or(DagrError::InvalidData)?;
     let _ebs0 = *data.get(at + _fp_leb_sz + 1).ok_or(DagrError::InvalidData)?;
-    let _blank = EventValues { event_id: None, event_type: None, occurred_at: None, producer: None, attrs: vec![] };
+    let _blank = EventValues { event_id: None, event_type: None, occurred_at: None, producer: None, attrs: vec![], _has_attrs: false };
     let _idx = {
         let mut _arr = arena.arena_of_event().borrow_mut();
         let idx = _arr.len() as u32;
@@ -504,19 +540,19 @@ fn _restore_event<'arena, G: EventFrozenPackedGraphGraph>(
         idx
     };
     let _node = Event { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
     let mut _cur = at + _fp_leb_sz + 2;
     let _event_id_val = if _obs0 & 1 != 0 {
         let (_sv_event_id, _slb_event_id) = crate::dagr_runtime::read_leb(data, _cur)?;
         _cur += _slb_event_id;
-        let _s_event_id = String::from_utf8_lossy(data.get(_cur.._cur + _sv_event_id as usize).ok_or(DagrError::InvalidData)?).into_owned();
+        let _s_event_id = crate::dagr_runtime::str_from(data.get(_cur.._cur + _sv_event_id as usize).ok_or(DagrError::InvalidData)?).ok_or(DagrError::InvalidUtf8)?.to_owned();
         _cur += _sv_event_id as usize;
         Some(_s_event_id)
     } else { None };
     let _event_type_val = if _obs0 & 2 != 0 {
         let (_sv_event_type, _slb_event_type) = crate::dagr_runtime::read_leb(data, _cur)?;
         _cur += _slb_event_type;
-        let _s_event_type = String::from_utf8_lossy(data.get(_cur.._cur + _sv_event_type as usize).ok_or(DagrError::InvalidData)?).into_owned();
+        let _s_event_type = crate::dagr_runtime::str_from(data.get(_cur.._cur + _sv_event_type as usize).ok_or(DagrError::InvalidData)?).ok_or(DagrError::InvalidUtf8)?.to_owned();
         _cur += _sv_event_type as usize;
         Some(_s_event_type)
     } else { None };
@@ -531,7 +567,7 @@ fn _restore_event<'arena, G: EventFrozenPackedGraphGraph>(
     let _producer_val = if _obs0 & 8 != 0 {
         let (_sv_producer, _slb_producer) = crate::dagr_runtime::read_leb(data, _cur)?;
         _cur += _slb_producer;
-        let _s_producer = String::from_utf8_lossy(data.get(_cur.._cur + _sv_producer as usize).ok_or(DagrError::InvalidData)?).into_owned();
+        let _s_producer = crate::dagr_runtime::str_from(data.get(_cur.._cur + _sv_producer as usize).ok_or(DagrError::InvalidData)?).ok_or(DagrError::InvalidUtf8)?.to_owned();
         _cur += _sv_producer as usize;
         Some(_s_producer)
     } else { None };
@@ -555,7 +591,24 @@ fn _restore_event<'arena, G: EventFrozenPackedGraphGraph>(
     _node.set_occurred_at(_occurred_at_val);
     _node.set_producer(_producer_val.as_deref());
     _node.set_attrs(&_attrs_val);
+    if !(_obs0 & 16 != 0) { _node.clear_attrs(); }
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
+}
+
+#[allow(dead_code)]
+fn _drain_pending<'arena, G: EventFrozenPackedGraphGraph>(
+    data: &'arena [u8], arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<(), DagrError> {
+    let _ = (data, arena);
+    while let Some((_tid, _at, _idx)) = cache.pending.pop() {
+        let _saved = cache.depth();
+        cache.set_depth(0);
+        cache.set_depth(_saved);
+    }
+    Ok(())
 }
 
 // ── Arena serde ─────────────────────────────────────────────────────────────
@@ -609,9 +662,31 @@ impl<const ID: u64> EventFrozenPackedGraphArena<ID> {
         if (framing & 1) != 0 || ((framing >> 1) & 1) != 0 { return Err(DagrError::InvalidData); }
         let root_at = rl + (framing >> 2) as usize;
         let arena = Self::new();
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::dagr_runtime::RestoreCache::new();
         let root = _restore_event(data, root_at, &arena, &mut cache)?;
+        _drain_pending(data, &arena, &mut cache)?;
         arena.set_root(Some(root));
         Ok(arena)
     }
+}
+#[allow(dead_code)]
+fn _restore_ref_event_attr<'arena, G: EventFrozenPackedGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<EventAttr<'arena, G>, DagrError> {
+    let _d = cache.depth();
+    cache.set_depth(0);
+    let _r = _restore_event_attr(data, at, arena, cache);
+    cache.set_depth(_d);
+    _r
+}
+
+#[allow(dead_code)]
+fn _restore_ref_event<'arena, G: EventFrozenPackedGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Event<'arena, G>, DagrError> {
+    let _d = cache.depth();
+    cache.set_depth(0);
+    let _r = _restore_event(data, at, arena, cache);
+    cache.set_depth(_d);
+    _r
 }

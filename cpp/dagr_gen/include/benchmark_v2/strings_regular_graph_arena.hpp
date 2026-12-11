@@ -268,20 +268,38 @@ struct Serde {
     if (known != dagr::RestoreSeen::none) return known;
     const std::uint64_t h = a.alloc_strings();
     s.add(0, acc.buffer_bytes(), acc.buffer_pos(), h);
+    s.later(0, acc.buffer_bytes(), acc.buffer_pos(), h);
+    return h;
+  }
+
+  static void fill_strings(Arena& a, dagr::RestoreSeen& s, const StringsAccessor& acc, std::uint64_t h) {
     const dagr::RestoreSeen::Level level(s);
-    if (!level) return h;
+    if (!level) return;
     {
       std::optional<std::vector<std::string>> o;
       if (const auto got = acc.items()) {
         std::vector<std::string> v{};
         v.clear();
         v.reserve((*got).size());
-        for (const auto& e : (*got)) v.push_back(std::string(e));
+        for (const auto& e : (*got)) v.push_back(s.text(e));
         o = std::move(v);
       }
       (*dagr::slot(a.strings_store_, dagr::handle_index(h))).items = std::move(o);
     }
-    return h;
+  }
+
+  static void drain(Arena& a, dagr::RestoreSeen& s) {
+    dagr::RestoreSeen::Pending p{};
+    while (s.next(p)) {
+      const dagr::RestoreSeen::Restart fresh(s);
+      switch (p.type) {
+        case 0:
+          fill_strings(a, s, StringsAccessor(p.buf, p.pos), p.handle);
+          break;
+        default:
+          break;
+      }
+    }
   }
 
 };
@@ -314,6 +332,7 @@ inline dagr::Status Arena::restore(dagr::Bytes buf, std::size_t max_depth) {
   if (!opened.ok()) return opened.status();
   dagr::RestoreSeen seen(max_depth);
   root_ = detail::Serde::restore_strings(*this, seen, opened.value());
+  detail::Serde::drain(*this, seen);   // the nodes reached by reference (spec/49 R1)
   if (seen.status() != dagr::Status::ok) {
     *this = Arena();
     return seen.status();

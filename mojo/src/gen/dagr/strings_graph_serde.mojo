@@ -23,14 +23,15 @@ def _nid(tid: Int, idx: Int) -> UInt64:
 
 def _store_strings[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: StringsGraphArena, h: Strings[o]) raises -> NodeStoreRef:
     var _before = b.cursor
-    var _bi0 = h._index()
-    ref _pa0 = a._arr_strings[_bi0].items
-    var _pcb0 = b.cursor
-    for _k0 in range(len(_pa0) - 1, -1, -1):
-        _ = b.store_utf8(_pa0[_k0], False)
-    _ = b.store_leb(UInt64(len(_pa0)))
-    _ = b.store_leb(UInt64(b.cursor - _pcb0))
-    _ = b.store_leb(UInt64(1))
+    if h.has_items():
+        var _bi0 = h._index()
+        ref _pa0 = a._arr_strings[_bi0].items
+        var _pcb0 = b.cursor
+        for _k0 in range(len(_pa0) - 1, -1, -1):
+            _ = b.store_utf8(_pa0[_k0], False)
+        _ = b.store_leb(UInt64(len(_pa0)))
+        _ = b.store_leb(UInt64(b.cursor - _pcb0))
+        _ = b.store_leb(UInt64(1))
     _ = b.store_leb(UInt64(b.cursor - _before))
     return resolved_ref(b.cursor)
 

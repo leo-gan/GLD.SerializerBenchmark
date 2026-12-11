@@ -86,6 +86,7 @@ struct EqPair(Copyable, Movable, ImplicitlyCopyable, Hashable, Equatable):
 @fieldwise_init
 struct StringsValues(Copyable, Movable):
     var items: List[String]
+    var _has_items: Bool
 
 @fieldwise_init
 struct Strings[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writable, Hashable, Equatable):
@@ -104,7 +105,13 @@ struct Strings[o: Origin[mut=False]](Copyable, Movable, ImplicitlyCopyable, Writ
     def items(self) -> List[String]:
         return self._a[]._arr_strings[self._i()].items.copy()
     def set_items(self, var v: List[String]):
+        self._mut()[]._arr_strings[self._i()]._has_items = True
         self._mut()[]._arr_strings[self._i()].items = v^
+    def has_items(self) -> Bool:
+        return self._a[]._arr_strings[self._i()]._has_items or len(self._a[]._arr_strings[self._i()].items) > 0
+    def clear_items(self):
+        self._mut()[]._arr_strings[self._i()].items.clear()
+        self._mut()[]._arr_strings[self._i()]._has_items = False
     def write_to[W: Writer](self, mut writer: W):
         var seen = Set[NodeKey]()
         self._repr_cyc(writer, seen)
@@ -163,7 +170,7 @@ struct StringsRegularGraphArena(Movable):
     def new_strings[o: Origin[mut=False], //](ref [o] self) -> Strings[o]:
         var up = Pointer[StringsRegularGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=self)))
         var idx = len(self._arr_strings)
-        up[]._arr_strings.append(StringsValues(items=List[String]()))
+        up[]._arr_strings.append(StringsValues(items=List[String](), _has_items=False))
         return Strings[o](Pointer(to=self), _pack(0, idx))
     def root[o: Origin[mut=False], //](ref [o] self) -> Optional[Strings[o]]:
         if not self._root:

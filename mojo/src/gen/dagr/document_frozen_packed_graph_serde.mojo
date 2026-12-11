@@ -97,16 +97,17 @@ def _store_document[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: Docume
     var _pr0 = Bool(a._arr_document[h._index()].id)
     var _pr1 = Bool(h.status())
     var _pr2 = Bool(h.meta())
-    var _pr3 = True
-    ref _row3 = a._arr_document[h._index()].items
-    var _pcb3 = b.cursor
-    var _n3 = 0
-    for _k3 in range(len(_row3) - 1, -1, -1):
-        var _p3 = _row3[_k3]
-        _ = _store_document_item(b, a, DocumentItem[o](h._a, _p3))
-        _n3 += 1
-    _ = b.store_leb(UInt64(_n3))
-    _ = b.store_leb(UInt64(b.cursor - _pcb3))
+    var _pr3 = h.has_items()
+    if _pr3:
+        ref _row3 = a._arr_document[h._index()].items
+        var _pcb3 = b.cursor
+        var _n3 = 0
+        for _k3 in range(len(_row3) - 1, -1, -1):
+            var _p3 = _row3[_k3]
+            _ = _store_document_item(b, a, DocumentItem[o](h._a, _p3))
+            _n3 += 1
+        _ = b.store_leb(UInt64(_n3))
+        _ = b.store_leb(UInt64(b.cursor - _pcb3))
     if _pr2:
         _ = _store_document_meta(b, a, h.meta().value())
     if _pr1:

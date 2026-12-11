@@ -112,20 +112,27 @@ func (a MessageAccessor) FString2Bytes() ([]byte, bool) {
 	return d, true
 }
 
-func walkMessage(a MessageAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkMessage(a MessageAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
 	_, _ = a.FBool()
 	_, _ = a.FInt32()
 	_, _ = a.FInt64()
 	_, _ = a.FFloat64()
-	_, _ = a.FString()
+	{
+		if s, ok := a.FString(); ok {
+			dagr.CheckText(s)
+		}
+	}
 	_, _ = a.FBool2()
 	_, _ = a.FInt32_2()
-	_, _ = a.FString2()
+	{
+		if s, ok := a.FString2(); ok {
+			dagr.CheckText(s)
+		}
+	}
 }
 
 // ValidateMessage exercises every accessor path below a once, under recover, as Open does
@@ -134,10 +141,12 @@ func walkMessage(a MessageAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateMessage(a MessageAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkMessage(a, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkMessage(a, w, 0)
+	w.Drain()
 	return nil
 }
 
@@ -146,16 +155,18 @@ func ValidateMessage(a MessageAccessor) (err error) {
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
 func OpenMessageRegularGraph(buf []byte) (root MessageAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = MessageAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenMessageRegularGraphUnchecked(buf)
 	if err != nil {
 		return MessageAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = MessageAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkMessage(root, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkMessage(root, w, 0)
+	w.Drain()
 	return root, nil
 }
 

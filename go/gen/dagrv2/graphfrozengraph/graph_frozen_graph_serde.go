@@ -119,15 +119,21 @@ func storeBook(n Book, b *dagr.Builder) dagr.NodeStoreRef {
 	if r, ok := b.BeginStoring(n.key()); ok {
 		return r
 	}
+	eachOrders := func(b *dagr.Builder, id uint64) dagr.NodeStoreRef {
+		return storeOrder(Order{a: n.a, h: id - 1}, b)
+	}
+	eachPeople := func(b *dagr.Builder, id uint64) dagr.NodeStoreRef {
+		return storePerson(Person{a: n.a, h: id - 1}, b)
+	}
 	var c1 int
-	x1, has1 := n.People()
+	x1, has1 := n.livePeople()
 	if has1 {
-		c1 = dagr.StoreNodeRefArrayPlain(b, x1, func(b *dagr.Builder, v Person) dagr.NodeStoreRef { return storePerson(v, b) })
+		c1 = dagr.StoreNodeRefArrayPlain(b, x1, eachPeople)
 	}
 	var c0 int
-	x0, has0 := n.Orders()
+	x0, has0 := n.liveOrders()
 	if has0 {
-		c0 = dagr.StoreNodeRefArrayPlain(b, x0, func(b *dagr.Builder, v Order) dagr.NodeStoreRef { return storeOrder(v, b) })
+		c0 = dagr.StoreNodeRefArrayPlain(b, x0, eachOrders)
 	}
 	if has1 {
 		b.StoreForwardPointer(c1)
@@ -136,10 +142,10 @@ func storeBook(n Book, b *dagr.Builder) dagr.NodeStoreRef {
 		b.StoreForwardPointer(c0)
 	}
 	var bs uint64
-	if _, ok := n.Orders(); ok {
+	if _, ok := n.liveOrders(); ok {
 		bs |= 1 << 0
 	}
-	if _, ok := n.People(); ok {
+	if _, ok := n.livePeople(); ok {
 		bs |= 1 << 1
 	}
 	b.StoreBytes([]byte{byte(bs >> 0)})

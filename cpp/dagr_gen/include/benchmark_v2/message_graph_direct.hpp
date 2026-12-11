@@ -73,10 +73,10 @@ inline Message restore_message(dagr::RestoreContext& ctx, const MessageAccessor&
   out.f_int32 = acc.f_int32();
   out.f_int64 = acc.f_int64();
   out.f_float64 = acc.f_float64();
-  out.f_string = acc.f_string();
+  out.f_string = ctx.text(acc.f_string());
   out.f_bool_2 = acc.f_bool_2();
   out.f_int32_2 = acc.f_int32_2();
-  out.f_string_2 = acc.f_string_2();
+  out.f_string_2 = ctx.text(acc.f_string_2());
   return out;
 }
 
@@ -110,7 +110,7 @@ inline dagr::Result<dagr::Bytes> write_into(const Message& root, dagr::Span<std:
 /// buffer. The values borrow `buf` (strings, data) and `scratch` (arrays, and nodes held
 /// by pointer), and are valid until either goes away or the scratch is reset. Safe on any
 /// bytes; fails with `bad_framing`, `depth_exceeded` (nodes nested deeper than
-/// `max_depth`) or the scratch's failure (`buffer_full` / `out_of_memory`).
+/// `max_depth`), `invalid_utf8` or the scratch's failure (`buffer_full` / `out_of_memory`).
 inline dagr::Result<Message> restore_values(dagr::Bytes buf, dagr::Scratch& scratch,
                                            std::size_t max_depth = dagr::default_max_depth) noexcept {
   const auto opened = open_message_graph(buf);

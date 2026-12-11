@@ -17,6 +17,7 @@ public enum DocumentGraph {
         public var status: Int32? = nil
         public var meta: UInt64? = nil
         public var items: [UInt64] = []
+        public var _hasItems: Bool = true
     }
 
     public protocol DocumentMetaArena: AnyObject {
@@ -109,8 +110,12 @@ public enum DocumentGraph {
             get {
                 return __graph.arenaOfDocument[__index].items.map { DocumentItem(__packed: $0, __graph: __graph) }
             }
-            nonmutating set { __graph.arenaOfDocument[__index].items = newValue.map { $0.__packed } }
+            nonmutating set { __graph.arenaOfDocument[__index]._hasItems = true; __graph.arenaOfDocument[__index].items = newValue.map { $0.__packed } }
         }
+        /// Whether `items` is present. An absent array reads as `[]`, like an empty one.
+        public var hasItems: Bool { __graph.arenaOfDocument[__index]._hasItems || !__graph.arenaOfDocument[__index].items.isEmpty }
+        /// Makes `items` absent (assigning an array, an empty one included, makes it present).
+        public func clearItems() { __graph.arenaOfDocument[__index].items = []; __graph.arenaOfDocument[__index]._hasItems = false }
     }
 
     // ── Arena<Brand> ─────────────────────────────────────────────────────────────────
@@ -128,6 +133,18 @@ public enum DocumentGraph {
         public static var documentTypeId: Int { 2 }
         public var arenaOfDocument: [DocumentValues] = []
         public init() {}
+
+        var _dagrDepth = 0
+        @inline(__always) func _dagrDepthEnter() throws {
+            guard _dagrDepth < 128 else { throw ArenaRestoreError.tooDeep }
+            _dagrDepth += 1
+        }
+        var _dagrPending: [(inout [Int: Int]) throws -> Void] = []
+        func _dagrDrain(cache: inout [Int: Int]) throws {
+            var i = 0
+            while i < _dagrPending.count { let fill = _dagrPending[i]; i += 1; try fill(&cache) }
+            _dagrPending.removeAll()
+        }
 
         private var _root: UInt64? = nil
         public var root: Document<Arena<Brand>>? {
@@ -201,7 +218,9 @@ extension DocumentGraph.Arena {
     func _adopt<S: DocumentGraph.DocumentGraph>(_ src: DocumentGraph.Document<S>, _ _seen: inout Set<UInt64>) throws -> DocumentGraph.Document<DocumentGraph.Arena<Brand>> {
         guard _seen.insert((UInt64(2) << 48) | UInt64(src._index)).inserted else { throw DagrError.cyclicAdopt }
         defer { _seen.remove((UInt64(2) << 48) | UInt64(src._index)) }
-        return newDocument(id: src.id, status: src.status, meta: try src.meta.map { try _adopt($0, &_seen) }, items: try src.items.map { try _adopt($0, &_seen) })
+        let _n = newDocument(id: src.id, status: src.status, meta: try src.meta.map { try _adopt($0, &_seen) }, items: try src.items.map { try _adopt($0, &_seen) })
+        if !src.hasItems { _n.clearItems() }
+        return _n
     }
 }
 
@@ -528,7 +547,9 @@ extension DocumentGraph.Document: ArenaGraphStorable {
 
     public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
         let before = try builder.beginPackedStoring(nodeId: cycleIdentifier)
-        _ = try self.items.storePacked(with: builder).store(index: 3, with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder).store(index: 3, with: builder)
+        }
         _ = try self.meta?.storePacked(with: builder).store(index: 2, with: builder)
         _ = try self.status?.storePacked(with: builder).store(index: 1, with: builder)
         _ = try self.id?.storePacked(with: builder).store(index: 0, with: builder)
@@ -582,11 +603,13 @@ extension DocumentGraph.Arena {
         let rootStart = lebLen + Int(framing >> 2)
         var cache = [Int: Int]()
         arena.root = try arena._restoreDocument(from: data, at: rootStart, cache: &cache)
+        try arena._dagrDrain(cache: &cache)
         return arena
     }
 
     private func _restoreDocumentMeta(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentGraph.DocumentMeta<DocumentGraph.Arena<Brand>> {
         if let idx = cache[start] { return DocumentGraph.DocumentMeta(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfDocumentMeta.count
         cache[start] = idx
         arenaOfDocumentMeta.append(DocumentGraph.DocumentMetaValues())
@@ -599,7 +622,7 @@ extension DocumentGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_region, _sb_region) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_region
-                values.region = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_region))]); _cursor += Int(_sv_region)
+                values.region = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_region))]); _cursor += Int(_sv_region)
             }
         }
         if _cursor < _end {
@@ -617,8 +640,14 @@ extension DocumentGraph.Arena {
         return DocumentGraph.DocumentMeta(__packed: UInt64(idx), __graph: self)
     }
 
+    private func _restoreDocumentMetaRef(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentGraph.DocumentMeta<DocumentGraph.Arena<Brand>> {
+        let outer = _dagrDepth; _dagrDepth = 0; defer { _dagrDepth = outer }
+        return try _restoreDocumentMeta(from: data, at: start, cache: &cache)
+    }
+
     private func _restoreDocumentItem(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentGraph.DocumentItem<DocumentGraph.Arena<Brand>> {
         if let idx = cache[start] { return DocumentGraph.DocumentItem(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfDocumentItem.count
         cache[start] = idx
         arenaOfDocumentItem.append(DocumentGraph.DocumentItemValues())
@@ -631,7 +660,7 @@ extension DocumentGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_sku, _sb_sku) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_sku
-                values.sku = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_sku))]); _cursor += Int(_sv_sku)
+                values.sku = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_sku))]); _cursor += Int(_sv_sku)
             }
         }
         if _cursor < _end {
@@ -660,12 +689,19 @@ extension DocumentGraph.Arena {
         return DocumentGraph.DocumentItem(__packed: UInt64(idx), __graph: self)
     }
 
+    private func _restoreDocumentItemRef(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentGraph.DocumentItem<DocumentGraph.Arena<Brand>> {
+        let outer = _dagrDepth; _dagrDepth = 0; defer { _dagrDepth = outer }
+        return try _restoreDocumentItem(from: data, at: start, cache: &cache)
+    }
+
     private func _restoreDocument(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentGraph.Document<DocumentGraph.Arena<Brand>> {
         if let idx = cache[start] { return DocumentGraph.Document(__packed: UInt64(idx), __graph: self) }
+        try _dagrDepthEnter(); defer { _dagrDepth -= 1 }   // a node value: one level (spec/48)
         let idx = arenaOfDocument.count
         cache[start] = idx
         arenaOfDocument.append(DocumentGraph.DocumentValues())
         var values = DocumentGraph.DocumentValues()
+        values._hasItems = false
         let (_bl, _blB) = try restoreLEB(from: data, at: start)
         var _cursor = start + _blB
         let _end = _cursor + Int(_bl)
@@ -674,7 +710,7 @@ extension DocumentGraph.Arena {
             if Int(_tag) >> 1 == 0 {
                 _cursor += _tagB
                 let (_sv_id, _sb_id) = try restoreLEB(from: data, at: _cursor); _cursor += _sb_id
-                values.id = _dagrUTF8(data[_cursor..<(_cursor + Int(_sv_id))]); _cursor += Int(_sv_id)
+                values.id = try _dagrStrictUTF8(data[_cursor..<(_cursor + Int(_sv_id))]); _cursor += Int(_sv_id)
             }
         }
         if _cursor < _end {
@@ -712,12 +748,17 @@ extension DocumentGraph.Arena {
                     _arr_items.append(_nd_items.__packed)
                     _pos_items += _nbb_items + Int(_nb_items)
                 }
-                values.items = _arr_items
+                values._hasItems = true; values.items = _arr_items
                 _cursor = _s_items + Int(_abl_items)
             }
         }
         arenaOfDocument[idx] = values
         return DocumentGraph.Document(__packed: UInt64(idx), __graph: self)
+    }
+
+    private func _restoreDocumentRef(from data: Foundation.Data, at start: Int, cache: inout [Int: Int]) throws -> DocumentGraph.Document<DocumentGraph.Arena<Brand>> {
+        let outer = _dagrDepth; _dagrDepth = 0; defer { _dagrDepth = outer }
+        return try _restoreDocument(from: data, at: start, cache: &cache)
     }
 
 }
@@ -776,6 +817,7 @@ extension DocumentGraph {
             public var status: Int32?
             public var meta: DocumentMeta?
             public var items: [DocumentItem]
+            public var hasItems: Bool = true
             public init(id: String? = nil, status: Int32? = nil, meta: DocumentMeta? = nil, items: [DocumentItem] = []) {
                 self.id = id
                 self.status = status
@@ -788,7 +830,9 @@ extension DocumentGraph {
             }
             public func storePacked(with builder: any ArenaBuilder) throws -> PackedStoreResult {
                 let before = builder.cursor
-        _ = try self.items.storePacked(with: builder).store(index: 3, with: builder)
+        if self.hasItems {
+            _ = try self.items.storePacked(with: builder).store(index: 3, with: builder)
+        }
         _ = try self.meta?.storePacked(with: builder).store(index: 2, with: builder)
         _ = try self.status?.storePacked(with: builder).store(index: 1, with: builder)
         _ = try self.id?.storePacked(with: builder).store(index: 0, with: builder)

@@ -26,6 +26,7 @@ pub struct DocumentValues {
     pub status: Option<i32>,
     pub meta: Option<NodeRef>,
     pub items: Vec<NodeRef>,
+    pub(crate) _has_items: bool,
 }
 
 pub trait DocumentMetaArena {
@@ -80,6 +81,7 @@ pub trait DocumentRegularGraphGraph: DocumentMetaArena + DocumentItemArena + Doc
     }
     fn new_document(&self, id: Option<&str>, status: Option<i32>, meta: Option<DocumentMeta<'_, Self>>, items: &[DocumentItem<'_, Self>]) -> Document<'_, Self> where Self: Sized {
         let _values = DocumentValues {
+                _has_items: true,
                 id: id.map(str::to_owned),
                 status: status,
                 meta: meta.filter(|h| std::ptr::eq(h.graph as *const Self, self as *const Self)).map(|h| NodeRef { index: h.index }),
@@ -94,7 +96,9 @@ pub trait DocumentRegularGraphGraph: DocumentMetaArena + DocumentItemArena + Doc
         Document { index: index, graph: self }
     }
     fn new_document_defaulted(&self) -> Document<'_, Self> where Self: Sized {
-        self.new_document(None, None, None, &[])
+        let _n = self.new_document(None, None, None, &[]);
+        _n.clear_items();
+        _n
     }
 }
 impl<T: DocumentMetaArena + DocumentItemArena + DocumentArena> DocumentRegularGraphGraph for T {}
@@ -310,16 +314,33 @@ impl<'arena, G: DocumentRegularGraphGraph> Document<'arena, G> {
         nrs.into_iter().map(|nr| DocumentItem { index: nr.index, graph: self.graph }).collect()
     }
     pub fn set_items(&self, vs: &[DocumentItem<'_, G>]) {
+        self.graph.arena_of_document().borrow_mut()[self.index as usize]._has_items = true;
         let nrs = vs.iter()
             .filter(|h| std::ptr::eq(h.graph as *const G, self.graph as *const G))
             .map(|h| NodeRef { index: h.index }).collect();
         self.graph.arena_of_document().borrow_mut()[self.index as usize].items = nrs;
     }
     pub fn push_items(&self, v: DocumentItem<'_, G>) {
+        self.graph.arena_of_document().borrow_mut()[self.index as usize]._has_items = true;
         if std::ptr::eq(v.graph as *const G, self.graph as *const G) {
             let nr = NodeRef { index: v.index };
             self.graph.arena_of_document().borrow_mut()[self.index as usize].items.push(nr);
         }
+    }
+    /// Whether the optional array is PRESENT (it may still be empty).
+    pub fn has_items(&self) -> bool {
+        let _r = self.graph.arena_of_document().borrow();
+        _r[self.index as usize]._has_items || !_r[self.index as usize].items.is_empty()
+    }
+    /// Make the optional array present, as it is (an empty one: present and empty).
+    pub fn mark_items_present(&self) {
+        self.graph.arena_of_document().borrow_mut()[self.index as usize]._has_items = true;
+    }
+    /// Make the optional array absent.
+    pub fn clear_items(&self) {
+        let mut _r = self.graph.arena_of_document().borrow_mut();
+        _r[self.index as usize].items.clear();
+        _r[self.index as usize]._has_items = false;
     }
 
     fn _id(&self) -> (u64, usize, usize) {
@@ -550,19 +571,22 @@ impl<'arena, G: DocumentRegularGraphGraph> Document<'arena, G> {
         if let Some(r) = b.begin_storing_acyclic(_id) { return Ok(r); }
         let _pr_row = self.graph.arena_of_document().borrow();
         let _pr = &_pr_row[self.index as usize];
-        let mut _items_items = b.take_ref_scratch();
-        {
-            let _row_items = self.graph.arena_of_document().borrow();
-            let _refs_items = &_row_items[self.index as usize].items;
-            let _cb_items = self.graph.arena_of_document_item().borrow();
-            for _nr in _refs_items.iter().rev() {
-                if _cb_items.get(_nr.index as usize).is_some() {
-                    if let Ok(_r) = (DocumentItem { index: _nr.index, graph: self.graph }).store(b) { _items_items.push(_r); }
+        let _items_off = if !self.has_items() { None } else {
+            let mut _items_items = b.take_ref_scratch();
+            {
+                let _row_items = self.graph.arena_of_document().borrow();
+                let _refs_items = &_row_items[self.index as usize].items;
+                let _cb_items = self.graph.arena_of_document_item().borrow();
+                for _nr in _refs_items.iter().rev() {
+                    if _cb_items.get(_nr.index as usize).is_some() {
+                        if let Ok(_r) = (DocumentItem { index: _nr.index, graph: self.graph }).store(b) { _items_items.push(_r); }
+                    }
                 }
             }
-        }
-        let _items_off = Some(b.store_node_ref_array(&_items_items, b.cursor()));
-        b.return_ref_scratch(_items_items);
+            let _items_off: Option<usize> = Some(b.store_node_ref_array(&_items_items, b.cursor()));
+            b.return_ref_scratch(_items_items);
+            _items_off
+        };
         let _meta_off = if let Some(n) = self.meta() { n.store(b).ok() } else { None };
         let _id_off = _pr.id.as_deref().map(|s| b.store_string(s));
         let _items_ptr = _items_off.map(|off| b.store_forward_pointer(off));
@@ -584,7 +608,7 @@ impl<'arena, G: DocumentRegularGraphGraph> Document<'arena, G> {
             let _refs_items = &_row_items[self.index as usize].items;
             let _cb_items = self.graph.arena_of_document_item().borrow();
             let _valid_items = _refs_items.iter().filter(|_nr| _cb_items.get(_nr.index as usize).is_some()).count();
-            if _valid_items > 0 {
+            if _valid_items > 0 || self.has_items() {
                 let _bef = b.cursor();
                 for _nr in _refs_items.iter().rev() {
                     if _cb_items.get(_nr.index as usize).is_some() {
@@ -615,15 +639,19 @@ impl<'arena, G: DocumentRegularGraphGraph> Document<'arena, G> {
 
 fn _restore_document_meta<'arena, G: DocumentRegularGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<DocumentMeta<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::DOCUMENTMETA_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_document_meta().borrow();
         let _ = &a;
         return Ok(DocumentMeta { index: idx, graph: arena });
-    }
+        }
+    };
     let _blank = DocumentMetaValues { region: None, version: None };
     let _idx = {
         let mut _arr = arena.arena_of_document_meta().borrow_mut();
@@ -632,26 +660,56 @@ fn _restore_document_meta<'arena, G: DocumentRegularGraphGraph>(
         idx
     };
     let _node = DocumentMeta { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
+    cache.pending.push((G::DOCUMENTMETA_TYPE_ID, at, _node.index));
+    Ok(_node)
+}
+
+#[allow(dead_code)]
+fn _restore_now_document_meta<'arena, G: DocumentRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<DocumentMeta<'arena, G>, DagrError> {
+    let _n = _restore_document_meta(data, at, arena, cache)?;
+    _drain_pending(data, arena, cache)?;
+    Ok(_n)
+}
+
+fn _fill_document_meta<'arena, G: DocumentRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G,
+    cache: &mut crate::dagr_runtime::RestoreCache, _fill_idx: u32,
+) -> Result<DocumentMeta<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<DocumentMeta<'arena, G>, DagrError> {
+    if at >= data.len() { return Err(DagrError::InvalidData); }
+    let _cache_key = (G::DOCUMENTMETA_TYPE_ID, at);
+    let _ = _cache_key;
+    let _node = DocumentMeta { index: _fill_idx, graph: arena };
     let _slots = crate::dagr_runtime::read_vtable(data, at)?;
     let _region_val = _slots.slot(0).map(|fwd| -> Result<String, DagrError> { Ok(crate::dagr_runtime::read_string(data, crate::dagr_runtime::read_forward_pointer(data, fwd)?)?) }).transpose()?;
     let _version_val = _slots.slot(1).map(|at| crate::dagr_runtime::read_i32(data, at).unwrap_or_default() as i32);
     _node.set_region(_region_val.as_deref());
     _node.set_version(_version_val);
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
 }
 
 fn _restore_document_item<'arena, G: DocumentRegularGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<DocumentItem<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::DOCUMENTITEM_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_document_item().borrow();
         let _ = &a;
         return Ok(DocumentItem { index: idx, graph: arena });
-    }
+        }
+    };
     let _blank = DocumentItemValues { sku: None, qty: None, price_minor: None };
     let _idx = {
         let mut _arr = arena.arena_of_document_item().borrow_mut();
@@ -660,7 +718,30 @@ fn _restore_document_item<'arena, G: DocumentRegularGraphGraph>(
         idx
     };
     let _node = DocumentItem { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
+    cache.pending.push((G::DOCUMENTITEM_TYPE_ID, at, _node.index));
+    Ok(_node)
+}
+
+#[allow(dead_code)]
+fn _restore_now_document_item<'arena, G: DocumentRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<DocumentItem<'arena, G>, DagrError> {
+    let _n = _restore_document_item(data, at, arena, cache)?;
+    _drain_pending(data, arena, cache)?;
+    Ok(_n)
+}
+
+fn _fill_document_item<'arena, G: DocumentRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G,
+    cache: &mut crate::dagr_runtime::RestoreCache, _fill_idx: u32,
+) -> Result<DocumentItem<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<DocumentItem<'arena, G>, DagrError> {
+    if at >= data.len() { return Err(DagrError::InvalidData); }
+    let _cache_key = (G::DOCUMENTITEM_TYPE_ID, at);
+    let _ = _cache_key;
+    let _node = DocumentItem { index: _fill_idx, graph: arena };
     let _slots = crate::dagr_runtime::read_vtable(data, at)?;
     let _sku_val = _slots.slot(0).map(|fwd| -> Result<String, DagrError> { Ok(crate::dagr_runtime::read_string(data, crate::dagr_runtime::read_forward_pointer(data, fwd)?)?) }).transpose()?;
     let _qty_val = _slots.slot(1).map(|at| crate::dagr_runtime::read_i32(data, at).unwrap_or_default() as i32);
@@ -669,20 +750,27 @@ fn _restore_document_item<'arena, G: DocumentRegularGraphGraph>(
     _node.set_qty(_qty_val);
     _node.set_price_minor(_price_minor_val);
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
 }
 
 fn _restore_document<'arena, G: DocumentRegularGraphGraph>(
     data: &'arena [u8], at: usize, arena: &'arena G,
-    cache: &mut std::collections::HashMap<(u64, usize), u32>,
+    cache: &mut crate::dagr_runtime::RestoreCache,
 ) -> Result<Document<'arena, G>, DagrError> {
     if at >= data.len() { return Err(DagrError::InvalidData); }
     let _cache_key = (G::DOCUMENT_TYPE_ID, at);
-    if let Some(&idx) = cache.get(&_cache_key) {
+    let _vac = match cache.entry(_cache_key) {
+        crate::dagr_runtime::CacheEntry::Vacant(_v) => _v,
+        crate::dagr_runtime::CacheEntry::Occupied(_e) => {
+        let idx = *_e.get();
         let a = arena.arena_of_document().borrow();
         let _ = &a;
         return Ok(Document { index: idx, graph: arena });
-    }
-    let _blank = DocumentValues { id: None, status: None, meta: None, items: vec![] };
+        }
+    };
+    let _blank = DocumentValues { id: None, status: None, meta: None, items: vec![], _has_items: false };
     let _idx = {
         let mut _arr = arena.arena_of_document().borrow_mut();
         let idx = _arr.len() as u32;
@@ -690,7 +778,30 @@ fn _restore_document<'arena, G: DocumentRegularGraphGraph>(
         idx
     };
     let _node = Document { index: _idx, graph: arena };
-    cache.insert(_cache_key, _node.index);
+    _vac.insert(_node.index);
+    cache.pending.push((G::DOCUMENT_TYPE_ID, at, _node.index));
+    Ok(_node)
+}
+
+#[allow(dead_code)]
+fn _restore_now_document<'arena, G: DocumentRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<Document<'arena, G>, DagrError> {
+    let _n = _restore_document(data, at, arena, cache)?;
+    _drain_pending(data, arena, cache)?;
+    Ok(_n)
+}
+
+fn _fill_document<'arena, G: DocumentRegularGraphGraph>(
+    data: &'arena [u8], at: usize, arena: &'arena G,
+    cache: &mut crate::dagr_runtime::RestoreCache, _fill_idx: u32,
+) -> Result<Document<'arena, G>, DagrError> {
+    crate::dagr_runtime::depth_enter(cache)?;
+    let _depth_r = (|| -> Result<Document<'arena, G>, DagrError> {
+    if at >= data.len() { return Err(DagrError::InvalidData); }
+    let _cache_key = (G::DOCUMENT_TYPE_ID, at);
+    let _ = _cache_key;
+    let _node = Document { index: _fill_idx, graph: arena };
     let _slots = crate::dagr_runtime::read_vtable(data, at)?;
     let _id_val = _slots.slot(0).map(|fwd| -> Result<String, DagrError> { Ok(crate::dagr_runtime::read_string(data, crate::dagr_runtime::read_forward_pointer(data, fwd)?)?) }).transpose()?;
     let _status_val = _slots.slot(1).map(|at| crate::dagr_runtime::read_i32(data, at).unwrap_or_default() as i32);
@@ -706,7 +817,30 @@ fn _restore_document<'arena, G: DocumentRegularGraphGraph>(
     _node.set_status(_status_val);
     _node.set_meta(_meta_val);
     _node.set_items(&_items_val);
+    if _slots.slot(3).is_none() { _node.clear_items(); }
     Ok(_node)
+    })();
+    crate::dagr_runtime::depth_leave(cache);
+    _depth_r
+}
+
+#[allow(dead_code)]
+fn _drain_pending<'arena, G: DocumentRegularGraphGraph>(
+    data: &'arena [u8], arena: &'arena G, cache: &mut crate::dagr_runtime::RestoreCache,
+) -> Result<(), DagrError> {
+    while let Some((_tid, _at, _idx)) = cache.pending.pop() {
+        let _saved = cache.depth();
+        cache.set_depth(0);
+        if _tid == G::DOCUMENTMETA_TYPE_ID {
+            _fill_document_meta(data, _at, arena, cache, _idx)?;
+        } else if _tid == G::DOCUMENTITEM_TYPE_ID {
+            _fill_document_item(data, _at, arena, cache, _idx)?;
+        } else if _tid == G::DOCUMENT_TYPE_ID {
+            _fill_document(data, _at, arena, cache, _idx)?;
+        }
+        cache.set_depth(_saved);
+    }
+    Ok(())
 }
 
 // ── Arena serde ─────────────────────────────────────────────────────────────
@@ -760,8 +894,9 @@ impl<const ID: u64> DocumentRegularGraphArena<ID> {
         if (framing & 1) != 0 || ((framing >> 1) & 1) != 0 { return Err(DagrError::InvalidData); }
         let root_at = rl + (framing >> 2) as usize;
         let arena = Self::new();
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::dagr_runtime::RestoreCache::new();
         let root = _restore_document(data, root_at, &arena, &mut cache)?;
+        _drain_pending(data, &arena, &mut cache)?;
         arena.set_root(Some(root));
         Ok(arena)
     }

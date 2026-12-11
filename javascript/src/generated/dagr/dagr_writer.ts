@@ -1056,3 +1056,195 @@ export class Builder {
     return this.buf.slice(this.buf.length - this.cursor);
   }
 }
+
+/**
+ * A sink writer's stream: a growing byte buffer (`length` bytes written). Records are
+ * appended in place — the forward path writes into it directly (`SinkForward.begin`).
+ */
+export class SinkBytes {
+  buf = new Uint8Array(1024);
+  dv = new DataView(this.buf.buffer);
+  length = 0;
+
+  /** Makes room for `n` more bytes (the buffer doubles). */
+  reserve(n: number): void {
+    if (this.length + n <= this.buf.length) return;
+    const nb = new Uint8Array(Math.max(this.length + n, 2 * this.buf.length));
+    nb.set(this.buf.subarray(0, this.length));
+    this.buf = nb;
+    this.dv = new DataView(nb.buffer);
+  }
+
+  leb(v: number): void {
+    this.reserve(10);
+    const buf = this.buf;
+    let x = v;
+    while (x >= 0x80) { buf[this.length++] = (x % 128) | 0x80; x = Math.floor(x / 128); }
+    buf[this.length++] = x;
+  }
+
+  /** An RLEB: the LEB bytes reversed, so the terminator (high bit clear) leads and a
+   *  right-to-left read self-delimits ("spec/11-data-sink.md" §11.4). */
+  rleb(v: number): void {
+    const n = lebLength(v);
+    this.reserve(n);
+    let x = v;
+    for (let i = n - 1; i >= 0; i--) { this.buf[this.length + i] = (x % 128) | (i === 0 ? 0 : 0x80); x = Math.floor(x / 128); }
+    this.length += n;
+  }
+
+  bytes(b: Uint8Array): void {
+    this.reserve(b.length);
+    this.buf.set(b, this.length);
+    this.length += b.length;
+  }
+
+  /** A copy of the bytes from `from` to the end. */
+  slice(from: number): Uint8Array { return this.buf.slice(from, this.length); }
+}
+
+/**
+ * A sink record of bounded scalars written FRONT TO BACK ("spec/11-data-sink.md" §6.1) at the
+ * end of the stream (`begin`): a generated `_fwd{Record}` writes its fields `lead` bytes in —
+ * room for the type id and the size at their bound — and `finish` puts both in front (the
+ * fields move up when the size is shorter than its bound) and, doubly linked, the span (an
+ * RLEB) behind. No builder, no store per field, no copy. Every method writes the bytes the
+ * backward `Builder` store the generated `_store{Record}` makes for that field kind: change
+ * one, change both (gate: `tests/schemas/sink_forward.py`, `gen_sink_forward_tests_ts.py`).
+ */
+export class SinkForward {
+  private out = new SinkBytes();
+  private buf = this.out.buf;
+  private dv = this.out.dv;
+  private fields = 0;
+  private p = 0;
+
+  /** Starts a record of at most `room` bytes at the end of `out`, its fields `lead` bytes in. */
+  begin(out: SinkBytes, room: number, lead: number): void {
+    out.reserve(room);
+    this.out = out;
+    this.buf = out.buf;
+    this.dv = out.dv;
+    this.fields = out.length + lead;
+    this.p = this.fields;
+  }
+
+  leb(value: number | bigint): void {
+    const buf = this.buf;
+    if (typeof value === "number") {
+      let x = value;
+      if (x < 0x80000000) {
+        while (x >= 0x80) { buf[this.p++] = (x & 0x7f) | 0x80; x >>>= 7; }
+        buf[this.p++] = x;
+        return;
+      }
+      while (x >= 0x80) { buf[this.p++] = (x % 128) | 0x80; x = Math.floor(x / 128); }
+      buf[this.p++] = x;
+      return;
+    }
+    let x = value;
+    while (x >= 0x80n) { buf[this.p++] = Number(x & 0x7fn) | 0x80; x >>= 7n; }
+    buf[this.p++] = Number(x);
+  }
+
+  /** The low `w` bytes of `v` (two's complement), little-endian — the backward store's bytes. */
+  private raw(v: number | bigint, w: number): void {
+    const p = this.p;
+    if (w === 8) this.dv.setBigUint64(p, BigInt.asUintN(64, BigInt(v)), true);
+    else if (w === 4) this.dv.setUint32(p, Number(v) >>> 0, true);
+    else this.dv.setUint16(p, Number(v) & 0xffff, true);
+    this.p = p + w;
+  }
+
+  private taggedByte(tag: number, v: number): void {
+    this.leb(tag);
+    this.buf[this.p++] = v & 0xff;
+  }
+
+  /** `[tag | 1][byte]` — u8, i8, bool and byte-wide enums. */
+  byte(v: number, index: number): void { this.taggedByte(index * 2 + 1, v); }
+
+  /** `[tag][payload]` of a u16..u64 field (an enum's raw value): a LEB when shorter than `w`
+   *  bytes, unless `raw` (spec 39). */
+  uint(v: number | bigint, w: number, index: number, raw: boolean): void {
+    if (typeof v === "bigint" && v < 0x20000000000000n) v = Number(v);   // the number paths below 2^53
+    if (!raw && lebLength(v) < w) { this.leb(index * 2); this.leb(v); return; }
+    this.leb(index * 2 + 1);
+    this.raw(v, w);
+  }
+
+  /** `[tag][payload]` of an i16..i64 field: its ZigZag LEB when shorter than `w` bytes. */
+  int(v: number | bigint, w: number, index: number, raw: boolean): void {
+    if (!raw) {
+      const zz = zigzag(v);
+      if (lebLength(zz) < w) { this.leb(index * 2); this.leb(zz); return; }
+    }
+    this.leb(index * 2 + 1);
+    this.raw(v, w);
+  }
+
+  /** A `raw` f32 / f64 field (spec 39): `[tag | 1][4 / 8 bytes]`. */
+  rawF32(v: number, index: number): void { this.leb(index * 2 + 1); this.dv.setFloat32(this.p, v, true); this.p += 4; }
+  rawF64(v: number, index: number): void { this.leb(index * 2 + 1); this.dv.setFloat64(this.p, v, true); this.p += 8; }
+
+  /** An f16 / bf16 field — `Builder.storePackedF16Scalar` behind its tag. */
+  half(v: number, isBf16: boolean, index: number): void {
+    if (Object.is(v, 0)) return this.taggedByte(index * 2, 0x00);
+    if (Object.is(v, -0)) return this.taggedByte(index * 2, 0x01);
+    if (Number.isNaN(v)) return this.taggedByte(index * 2, 0x04);
+    if (!Number.isFinite(v)) return this.taggedByte(index * 2, v < 0 ? 0x03 : 0x02);
+    this.leb(index * 2 + 1);
+    this.raw(isBf16 ? f32ToBf16Bits(v) : f32ToF16Bits(v), 2);
+  }
+
+  /** An f32 field — `Builder.storePackedFloat32(v, false)` behind its tag. */
+  f32(v: number, index: number): void {
+    if (Object.is(v, 0)) return this.taggedByte(index * 2, 0x00);
+    if (Object.is(v, -0)) return this.taggedByte(index * 2, 0x01);
+    if (Number.isNaN(v)) return this.taggedByte(index * 2, 0x04);
+    if (!Number.isFinite(v)) return this.taggedByte(index * 2, v < 0 ? 0x03 : 0x02);
+    if (Number.isInteger(v) && Math.abs(v) < (1 << 21)) {
+      const zz = zigzag(v);
+      if (lebLength(zz) <= 3) { this.taggedByte(index * 2, 0x05); this.leb(zz); return; }
+    }
+    const f16 = f32ToF16BitsExact(v);
+    if (f16 !== null) { this.taggedByte(index * 2, 0x06); this.raw(f16, 2); return; }
+    this.rawF32(v, index);
+  }
+
+  /** An f64 field — `Builder.storePackedFloat64(v, false)` behind its tag. */
+  f64(v: number, index: number): void {
+    if (Object.is(v, 0)) return this.taggedByte(index * 2, 0x00);
+    if (Object.is(v, -0)) return this.taggedByte(index * 2, 0x01);
+    if (Number.isNaN(v)) return this.taggedByte(index * 2, 0x04);
+    if (!Number.isFinite(v)) return this.taggedByte(index * 2, v < 0 ? 0x03 : 0x02);
+    if (Number.isInteger(v) && Math.abs(v) < 2 ** 48) {
+      const zz = zigzag(v);
+      if (lebLength(zz) <= 7) { this.taggedByte(index * 2, 0x05); this.leb(zz); return; }
+    }
+    const f32 = Math.fround(v);
+    if (f32 === v) {
+      const f16 = f32ToF16BitsExact(f32);
+      if (f16 !== null) { this.taggedByte(index * 2, 0x06); this.raw(f16, 2); return; }
+      this.taggedByte(index * 2, 0x07);
+      this.dv.setFloat32(this.p, f32, true);
+      this.p += 4;
+      return;
+    }
+    this.rawF64(v, index);
+  }
+
+  /** Puts `[type id][size]` in front of the fields — which move up when the size is shorter
+   *  than its bound — and, doubly linked, the span (an RLEB) behind; the stream now ends
+   *  after the record. */
+  finish(typeId: number, doublyLinked: boolean): void {
+    const body = this.p - this.fields, src = this.fields, start = this.out.length;
+    this.p = start;
+    this.leb(typeId);
+    this.leb(body);
+    const q = this.p;
+    if (q !== src) this.buf.copyWithin(q, src, src + body);
+    this.out.length = q + body;
+    if (doublyLinked) this.out.rleb(this.out.length - start);
+  }
+}

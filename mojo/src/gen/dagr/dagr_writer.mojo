@@ -1242,6 +1242,212 @@ struct Builder[VT_MAX: Int = 32](Movable):
                src=self._buf.unsafe_ptr().unsafe_offset((len(self._buf)) - self.cursor), count=self.cursor)
 
 
+# ── A sink record written FORWARD ("spec/11-data-sink.md" §6.1) ──────────────────────
+# A record whose fields are all bounded scalars has a static size bound: its append writes
+# `[type id][size][fields]` front to back into one bounded room of the stream buffer
+# (`sink_room`) instead of a backward store per field and a copy. The fields start `lead`
+# bytes in — room for the type id and the size at their bound; `finish` puts both in front,
+# moving the fields up when the size is shorter than its bound, and, doubly linked, the
+# span (an RLEB) behind. Every method writes the bytes the backward `Builder` store the
+# generated `_store_{record}` makes for that field kind: change one, change both (gated by
+# `tests/schemas/sink_forward.py`, `gen_sink_forward_tests_mojo.py`).
+struct SinkForward:
+    var buf: Pointer[UInt8, MutUntrackedOrigin]
+    var fields: Int
+    var p: Int
+
+    @always_inline
+    def __init__(out self, buf: Pointer[UInt8, MutUntrackedOrigin], lead: Int):
+        self.buf = buf
+        self.fields = lead
+        self.p = lead
+
+    @always_inline
+    def leb(mut self, value: UInt64):
+        var x = value
+        while x >= 0x80:
+            self.buf[unsafe_offset=self.p] = UInt8(x & 0x7f) | 0x80
+            x >>= 7
+            self.p += 1
+        self.buf[unsafe_offset=self.p] = UInt8(x)
+        self.p += 1
+
+    # The low `W` bytes of `v`, little-endian.
+    @always_inline
+    def raw[W: Int](mut self, v: UInt64):
+        var at = self.buf.unsafe_offset(self.p)
+        comptime if W == 1:
+            at[] = UInt8(v & 0xff)
+        elif W == 2:
+            at.unsafe_bitcast[UInt16]().unsafe_store[alignment=1](UInt16(v & 0xffff))
+        elif W == 4:
+            at.unsafe_bitcast[UInt32]().unsafe_store[alignment=1](UInt32(v & 0xffffffff))
+        else:
+            at.unsafe_bitcast[UInt64]().unsafe_store[alignment=1](v)
+        self.p += W
+
+    @always_inline
+    def tagged_byte(mut self, tag: UInt64, v: UInt8):
+        self.leb(tag)
+        self.buf[unsafe_offset=self.p] = v
+        self.p += 1
+
+    # `[tag | 1][byte]` — u8, i8, bool and byte-wide enums.
+    @always_inline
+    def byte(mut self, v: UInt8, index: UInt64):
+        self.tagged_byte((index << 1) | 1, v)
+
+    # `[tag][payload]` of a u16..u64 field (an enum's raw value): a LEB when shorter than `W`
+    # bytes, unless `raw` (spec 39).
+    @always_inline
+    def uint[W: Int, raw: Bool = False](mut self, v: UInt64, index: UInt64):
+        comptime if not raw:
+            if leb_length(v) < W:
+                self.leb(index << 1)
+                self.leb(v)
+                return
+        self.leb((index << 1) | 1)
+        self.raw[W](v)
+
+    # `[tag][payload]` of an i16..i64 field: its ZigZag LEB when shorter than `W` bytes.
+    @always_inline
+    def int[W: Int, raw: Bool = False](mut self, v: Int64, index: UInt64):
+        comptime if not raw:
+            var zz = to_zigzag(Int(v))
+            if leb_length(zz) < W:
+                self.leb(index << 1)
+                self.leb(zz)
+                return
+        self.leb((index << 1) | 1)
+        self.raw[W](UInt64(v.cast[DType.uint64]()))
+
+    # A `raw` f32 / f64 field (spec 39): `[tag | 1][4 / 8 bytes]`.
+    @always_inline
+    def raw_f32(mut self, v: Float32, index: UInt64):
+        self.leb((index << 1) | 1)
+        self.raw[4](UInt64(v.to_bits()))
+
+    @always_inline
+    def raw_f64(mut self, v: Float64, index: UInt64):
+        self.leb((index << 1) | 1)
+        self.raw[8](UInt64(v.to_bits()))
+
+    # An f16 field — `Builder.store_packed_f16_scalar` behind its tag.
+    @always_inline
+    def f16(mut self, v: Float16, index: UInt64):
+        var bits = UInt16(v.to_bits())
+        if bits == 0 or bits == 0x8000:
+            return self.tagged_byte(index << 1, UInt8(bits >> 15))
+        if ((bits >> 10) & 0x1f) == 0x1f:
+            if (bits & 0x3ff) != 0:
+                return self.tagged_byte(index << 1, 0x04)
+            return self.tagged_byte(index << 1, UInt8(0x03) if (bits >> 15) != 0 else UInt8(0x02))
+        self.leb((index << 1) | 1)
+        self.raw[2](UInt64(bits))
+
+    # A bf16 field — `Builder.store_packed_bf16_scalar` behind its tag.
+    @always_inline
+    def bf16(mut self, v: BFloat16, index: UInt64):
+        var bits = UInt16(v.to_bits())
+        if bits == 0 or bits == 0x8000:
+            return self.tagged_byte(index << 1, UInt8(bits >> 15))
+        if ((bits >> 7) & 0xff) == 0xff:
+            if (bits & 0x7f) != 0:
+                return self.tagged_byte(index << 1, 0x04)
+            return self.tagged_byte(index << 1, UInt8(0x03) if (bits >> 15) != 0 else UInt8(0x02))
+        self.leb((index << 1) | 1)
+        self.raw[2](UInt64(bits))
+
+    # An f32 field — `Builder.store_packed_float32(v, False)` behind its tag.
+    @always_inline
+    def f32(mut self, v: Float32, index: UInt64):
+        var bits = UInt32(v.to_bits())
+        if (bits << 1) == 0:
+            return self.tagged_byte(index << 1, UInt8(bits >> 31))
+        if ((bits >> 23) & 0xff) == 0xff:
+            if (bits & 0x7fffff) != 0:
+                return self.tagged_byte(index << 1, 0x04)
+            return self.tagged_byte(index << 1, UInt8(0x03) if (bits >> 31) != 0 else UInt8(0x02))
+        var av = -v if v < 0 else v
+        if av < Float32(1 << 21) and v == Float32(Int(v)):
+            var zz = to_zigzag(Int(v))
+            if leb_length(zz) <= 3:
+                self.tagged_byte(index << 1, 0x05)
+                return self.leb(zz)
+        if (bits & 0x1fff) == 0:
+            var h = v.cast[DType.float16]()
+            if h.cast[DType.float32]() == v:
+                self.tagged_byte(index << 1, 0x06)
+                return self.raw[2](UInt64(h.to_bits()))
+        self.leb((index << 1) | 1)
+        self.raw[4](UInt64(bits))
+
+    # An f64 field — `Builder.store_packed_float64(v, False)` behind its tag.
+    @always_inline
+    def f64(mut self, v: Float64, index: UInt64):
+        var bits = UInt64(v.to_bits())
+        if (bits << 1) == 0:
+            return self.tagged_byte(index << 1, UInt8(bits >> 63))
+        if ((bits >> 52) & 0x7ff) == 0x7ff:
+            if (bits & 0xfffffffffffff) != 0:
+                return self.tagged_byte(index << 1, 0x04)
+            return self.tagged_byte(index << 1, UInt8(0x03) if (bits >> 63) != 0 else UInt8(0x02))
+        var av = -v if v < 0 else v
+        if av < Float64(1 << 48) and v == Float64(Int(v)):
+            var zz = to_zigzag(Int(v))
+            if leb_length(zz) <= 7:
+                self.tagged_byte(index << 1, 0x05)
+                return self.leb(zz)
+        var f32 = v.cast[DType.float32]()
+        if f32.cast[DType.float64]() == v:
+            if (UInt32(f32.to_bits()) & 0x1fff) == 0:
+                var h = f32.cast[DType.float16]()
+                if h.cast[DType.float32]() == f32:
+                    self.tagged_byte(index << 1, 0x06)
+                    return self.raw[2](UInt64(h.to_bits()))
+            self.tagged_byte(index << 1, 0x07)
+            return self.raw[4](UInt64(f32.to_bits()))
+        self.leb((index << 1) | 1)
+        self.raw[8](bits)
+
+    # Puts `[type id][size]` in front of the fields — which move up when the size is
+    # shorter than its bound — and, doubly linked, the span (an RLEB) behind. Returns the
+    # record's length.
+    @always_inline
+    def finish(mut self, type_id: UInt64, doubly_linked: Bool) -> Int:
+        var body = self.p - self.fields
+        var src = self.fields
+        self.p = 0
+        self.leb(type_id)
+        self.leb(UInt64(body))
+        var q = self.p
+        if q != src:                     # q < src: an ascending copy never overwrites its source
+            for i in range(body):
+                self.buf[unsafe_offset=q + i] = self.buf[unsafe_offset=src + i]
+        var end = q + body
+        if doubly_linked:
+            var n = leb_length(UInt64(end))
+            var x = UInt64(end)
+            # RLEB: the LEB bytes reversed — the terminator (high bit clear) leads
+            self.buf[unsafe_offset=end] = UInt8(x >> UInt64(7 * (n - 1))) & 0x7f
+            for i in range(1, n):
+                self.buf[unsafe_offset=end + i] = UInt8((x >> UInt64(7 * (n - 1 - i))) & 0x7f) | 0x80
+            end += n
+        return end
+
+
+# Room for `n` more bytes at the end of `out`, which grows by `n` (uninitialized) — with
+# capacity reserved geometrically, since `List.resize` reserves exactly the new length.
+# Cut it back with `out.shrink(start + written)`.
+@always_inline
+def sink_room(mut out: List[UInt8], n: Int) -> Pointer[UInt8, MutUntrackedOrigin]:
+    var start = len(out)
+    if start + n > out.capacity():
+        out.reserve(max(start + n, 2 * out.capacity()))
+    out.resize(unsafe_uninit_length=start + n)
+    return out.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]().unsafe_offset(start)
+
+
 # ── DataSink write destinations ("spec/11-data-sink.md" §5) ─────────────────────────────
 # The seam a generated `{Sink}StreamWriter[D]` writes through: each record is built in
 # the writer's scratch buffer and handed to `write` in ONE call (all-or-nothing from the

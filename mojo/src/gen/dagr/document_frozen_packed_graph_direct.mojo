@@ -24,8 +24,8 @@ struct DirectDocument(Copyable, Movable):
     var id: Optional[String]
     var status: Optional[Int32]
     var meta: Optional[DirectDocumentMeta]
-    var items: List[DirectDocumentItem]
-    def __init__(out self, var id: Optional[String], var status: Optional[Int32], var meta: Optional[DirectDocumentMeta], var items: List[DirectDocumentItem]):
+    var items: Optional[List[DirectDocumentItem]]
+    def __init__(out self, var id: Optional[String], var status: Optional[Int32], var meta: Optional[DirectDocumentMeta], var items: Optional[List[DirectDocumentItem]]):
         self.id = id^
         self.status = status^
         self.meta = meta^
@@ -92,13 +92,14 @@ def _store_document_d(mut b: Builder[_VT_MAX], n: DirectDocument) raises -> Node
     var _pr0 = Bool(n.id)
     var _pr1 = Bool(n.status)
     var _pr2 = Bool(n.meta)
-    var _pr3 = True
-    ref _pa3 = n.items
-    var _pcb3 = b.cursor
-    for _k3 in range(len(_pa3) - 1, -1, -1):
-        _ = _store_document_item_d(b, _pa3[_k3])
-    _ = b.store_leb(UInt64(len(_pa3)))
-    _ = b.store_leb(UInt64(b.cursor - _pcb3))
+    var _pr3 = Bool(n.items)
+    if _pr3:
+        ref _pa3 = n.items.value()
+        var _pcb3 = b.cursor
+        for _k3 in range(len(_pa3) - 1, -1, -1):
+            _ = _store_document_item_d(b, _pa3[_k3])
+        _ = b.store_leb(UInt64(len(_pa3)))
+        _ = b.store_leb(UInt64(b.cursor - _pcb3))
     if _pr2:
         _ = _store_document_meta_d(b, n.meta.value())
     if _pr1:

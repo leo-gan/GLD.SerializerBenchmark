@@ -7,9 +7,9 @@ comptime _VT_MAX = 1
 struct DirectTelemetry(Copyable, Movable):
     var source: Optional[String]
     var ts: Optional[Int64]
-    var tags: List[String]
-    var values: List[Float64]
-    def __init__(out self, var source: Optional[String], var ts: Optional[Int64], var tags: List[String], var values: List[Float64]):
+    var tags: Optional[List[String]]
+    var values: Optional[List[Float64]]
+    def __init__(out self, var source: Optional[String], var ts: Optional[Int64], var tags: Optional[List[String]], var values: Optional[List[Float64]]):
         self.source = source^
         self.ts = ts^
         self.tags = tags^
@@ -17,16 +17,18 @@ struct DirectTelemetry(Copyable, Movable):
 
 def _store_telemetry_d(mut b: Builder[_VT_MAX], n: DirectTelemetry) raises -> NodeStoreRef:
     var _before = b.cursor
-    ref _pa3 = n.values
-    _ = b.store_packed_float64_array(_pa3, True)
-    _ = b.store_leb(UInt64(7))
-    ref _pa2 = n.tags
-    var _pcb2 = b.cursor
-    for _k2 in range(len(_pa2) - 1, -1, -1):
-        _ = b.store_utf8(_pa2[_k2], False)
-    _ = b.store_leb(UInt64(len(_pa2)))
-    _ = b.store_leb(UInt64(b.cursor - _pcb2))
-    _ = b.store_leb(UInt64(5))
+    if n.values:
+        ref _pa3 = n.values.value()
+        _ = b.store_packed_float64_array(_pa3, True)
+        _ = b.store_leb(UInt64(7))
+    if n.tags:
+        ref _pa2 = n.tags.value()
+        var _pcb2 = b.cursor
+        for _k2 in range(len(_pa2) - 1, -1, -1):
+            _ = b.store_utf8(_pa2[_k2], False)
+        _ = b.store_leb(UInt64(len(_pa2)))
+        _ = b.store_leb(UInt64(b.cursor - _pcb2))
+        _ = b.store_leb(UInt64(5))
     if n.ts:
         if leb_length(to_zigzag(Int(n.ts.value()))) < 8:
             _ = b.store_leb(to_zigzag(Int(n.ts.value())))

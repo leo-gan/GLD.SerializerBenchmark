@@ -15,6 +15,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -30,10 +31,99 @@ var ErrBadFraming = errors.New("dagr: malformed framing word")
 // graph hit out-of-range or inconsistent bytes.
 var ErrMalformed = errors.New("dagr: malformed buffer")
 
+// ErrUnknownVariant is returned by an arena restore that meets a union tag its schema does
+// not name — out of the union's capacity (malformed), or inside it (a newer writer's
+// variant: forward-compatible, readable lazily, but a Go arena has no case to hold it).
+// The materializer panics with it and Restore{G} turns exactly that panic into this error;
+// any other panic there is a validation bug and propagates.
+var ErrUnknownVariant = errors.New("dagr: union variant this arena cannot hold")
+
+// MaxDepth bounds every walk that recurses over the data — Open's validation, the value
+// restores — the same in every target (spec/48): each node value and each union value
+// entered is one level, the root included, and a path of MaxDepth levels is read. A
+// megabyte of bytes can nest packed values half a million deep; recursing that far exhausts
+// the stack, which in Go is a fatal error no recover catches.
+const MaxDepth = 128
+
+// ErrTooDeep is returned by a validating Open, a Validate{N} or a value restore that meets
+// values nested deeper than MaxDepth. The walk panics with it at the level past the limit;
+// the entry point turns exactly that panic into this error.
+var ErrTooDeep = errors.New("dagr: values nested deeper than the depth limit")
+
+// Deeper is one level of a walk over the data: d is the level the caller is at, and the
+// result the callee's. Past MaxDepth it panics with ErrTooDeep.
+func Deeper(d int) int {
+	if d >= MaxDepth {
+		panic(ErrTooDeep)
+	}
+	return d + 1
+}
+
+// CheckCount panics with ErrMalformed when an array count read from buf could not be
+// valid: every element takes at least one bit (bool, bit-packed enum, an absent element of an
+// optional array) or one byte (anything else), so a count above max is malformed and is
+// refused before a slice of that size is allocated. The value restores run without Open in
+// front of them (spec/46 §42), so this is what keeps their allocation proportional to the
+// input. Recovered into an error by Restore{G}Values like any other malformed read.
+func CheckCount(n, max int) {
+	if n < 0 || n > max {
+		panic(ErrMalformed)
+	}
+}
+
+// ErrInvalidUtf8 is returned by a validating Open, a Validate{N} or a value restore that
+// meets a utf8 value that is not well-formed UTF-8 (spec/49 U1). The check panics with it;
+// the entry point turns exactly that panic into this error.
+var ErrInvalidUtf8 = errors.New("dagr: utf8 value is not valid UTF-8")
+
+// CheckText panics with ErrInvalidUtf8 unless s is well-formed UTF-8.
+func CheckText(s string) {
+	if !utf8.ValidString(s) {
+		panic(ErrInvalidUtf8)
+	}
+}
+
+// Text is s, checked to be UTF-8: a value restore's read of a utf8 value (spec/49 U1).
+func Text(s string) string {
+	CheckText(s)
+	return s
+}
+
+// CheckTextBytes is CheckText over a utf8 value's bytes.
+func CheckTextBytes(b []byte) {
+	if !utf8.Valid(b) {
+		panic(ErrInvalidUtf8)
+	}
+}
+
+// DepthOr is a recover's error: ErrTooDeep for the depth panic, ErrInvalidUtf8 for the
+// text check's, otherwise def.
+func DepthOr(r any, def error) error {
+	switch r {
+	case ErrTooDeep:
+		return ErrTooDeep
+	case ErrInvalidUtf8:
+		return ErrInvalidUtf8
+	}
+	return def
+}
+
 // ── Varints ────────────────────────────────────────────────────────────────────
 
 // ReadLEB decodes an unsigned LEB128 varint at `at`, returning (value, bytesConsumed).
+//
+// Go will not inline it — any function holding the fallback call is over the inliner's
+// budget (cost 86 even with a one-byte path alone, budget 80). So the HOT callers below
+// (PackedBounds, PackedUnionHeader, …) and the generated field-tag scan carry the
+// one-byte case inline themselves (`if b := buf[at]; b < 0x80`) and call ReadLEB only for
+// a longer varint: field tags and almost every length are one byte (spec/32 §1.58 is the
+// same lesson in Rust; spec/46 step 4 measured it in Go). A SWAR decode of the longer
+// varints (one 8-byte load, three folds) measured no faster than this loop on the atproto
+// records — datetimes are 6 bytes, TIDs 9 and past its window — and was reverted.
 func ReadLEB(buf []byte, at int) (uint64, int) {
+	if uint(at) < uint(len(buf)) && buf[at] < 0x80 { // a caller without its own fast path
+		return uint64(buf[at]), 1
+	}
 	v, n := binary.Uvarint(buf[at:])
 	if n <= 0 {
 		panic("dagr: malformed LEB128 varint")
@@ -61,6 +151,9 @@ func LebEnd(buf []byte, at int) int {
 
 // SkipBlob returns the end of a size-prefixed blob `[LEB N][N bytes]` at `at`.
 func SkipBlob(buf []byte, at int) int {
+	if n := buf[at]; n < 0x80 {
+		return at + 1 + int(n)
+	}
 	n, b := ReadLEB(buf, at)
 	return at + b + int(n)
 }
@@ -194,7 +287,10 @@ func ReadBitset(buf []byte, at int, n int) uint64 {
 // ReadBytes returns the payload of a `[LEB count][bytes]` blob at `at` as a
 // zero-copy sub-slice, plus the total bytes consumed (inline callers advance by it).
 func ReadBytes(buf []byte, at int) ([]byte, int) {
-	n, b := ReadLEB(buf, at)
+	n, b := uint64(buf[at]), 1
+	if n >= 0x80 {
+		n, b = ReadLEB(buf, at)
+	}
 	start := at + b
 	return buf[start : start+int(n)], b + int(n)
 }
@@ -300,7 +396,10 @@ func CopyLE[T any](dst []T, buf []byte, base, width int) bool {
 
 // PackedBounds reads the block-length LEB at `start`, returning (entriesStart, entriesEnd).
 func PackedBounds(buf []byte, start int) (int, int) {
-	s, b := ReadLEB(buf, start)
+	s, b := uint64(buf[start]), 1
+	if s >= 0x80 {
+		s, b = ReadLEB(buf, start)
+	}
 	es := start + b
 	return es, es + int(s)
 }
@@ -381,7 +480,10 @@ func DecodePackedBf16(buf []byte, at int) (float32, int) {
 // (payloadPos, tag, code). code: 0 LEB · 1/2/3/4 = 1/2/4/8 raw bytes · 5 packed
 // float · 6 len-prefixed block.
 func PackedUnionHeader(buf []byte, at int) (int, uint8, uint8) {
-	r, b := ReadLEB(buf, at)
+	r, b := uint64(buf[at]), 1
+	if r >= 0x80 {
+		r, b = ReadLEB(buf, at)
+	}
 	return at + b, uint8((r >> 3) & 0xFF), uint8(r & 7)
 }
 
@@ -389,6 +491,9 @@ func PackedUnionHeader(buf []byte, at int) (int, uint8, uint8) {
 func PackedUnionPayloadBytes(buf []byte, ep int, code int) int {
 	switch code {
 	case 0:
+		if buf[ep] < 0x80 {
+			return 1
+		}
 		_, b := ReadLEB(buf, ep)
 		return b
 	case 1:
@@ -484,7 +589,9 @@ func HeaderFrame(buf []byte) (start, span, rootOffset int, err error) {
 		return 0, 0, 0, ErrCustomHeader
 	}
 	hcs, hcsb := binary.Uvarint(buf[hb:])
-	if hcsb <= 0 || hb+hcsb+int(hcs) > len(buf) {
+	// hcs before int(hcs): a size of 2^63 or more turned negative, passed this test, and
+	// made a negative span that the header readers sliced with (the Go header sweep)
+	if hcsb <= 0 || hcs > uint64(len(buf)) || hb+hcsb+int(hcs) > len(buf) {
 		return 0, 0, 0, ErrBadFraming
 	}
 	span = hcsb + int(hcs)
@@ -582,6 +689,99 @@ func AlignedView[T any](buf []byte, base, count, width int) ([]T, bool) {
 type SeenKey struct {
 	buf uintptr
 	pos int
+}
+
+// Walk is the state of a validating walk over a graph with references (spec/49 R1): the
+// nodes already entered, and the ones reached by reference whose walk is still to come. A
+// reference is queued, not followed by a nested call, so a long chain of references costs
+// heap, not stack, and each queued node starts again at depth 1. A nil *Walk is a walk
+// under a packed root: a tree, nothing to cut, nothing referenced.
+type Walk struct {
+	seen  map[SeenKey]bool
+	queue []func()
+}
+
+// NewWalk is the state of a walk over a graph that may hold references.
+func NewWalk() *Walk { return &Walk{seen: map[SeenKey]bool{}} }
+
+// Visit reports whether the node at k is entered for the first time, and marks it.
+func (w *Walk) Visit(k SeenKey) bool {
+	if w.seen[k] {
+		return false
+	}
+	w.seen[k] = true
+	return true
+}
+
+// Later queues the walk of a node reached by reference.
+func (w *Walk) Later(f func()) { w.queue = append(w.queue, f) }
+
+// Drain runs the queued walks, and those they queue, until none is left.
+func (w *Walk) Drain() {
+	for len(w.queue) > 0 {
+		f := w.queue[len(w.queue)-1]
+		w.queue = w.queue[:len(w.queue)-1]
+		f()
+	}
+}
+
+// Later queues the walk of node a, reached by reference: walked by Drain, from depth 0.
+func Later[A any](w *Walk, a A, walk func(A, *Walk, int)) {
+	w.queue = append(w.queue, func() { walk(a, w, 0) })
+}
+
+// Embedded walks the root a of a raw-embedded graph, nested inline at depth d: with the
+// caller's walk, or under a packed root (nil) with a fresh one, drained before it returns.
+func Embedded[A any](w *Walk, a A, d int, walk func(A, *Walk, int)) {
+	if w != nil {
+		walk(a, w, d)
+		return
+	}
+	sub := NewWalk()
+	walk(a, sub, d)
+	sub.Drain()
+}
+
+// Restore is the state of an arena restore over a graph with references (spec/49 R1): the
+// handle of every node already allocated, and the fills of the regular and frozen nodes
+// reached by reference, run by Drain instead of by nested calls.
+type Restore struct {
+	Seen  map[SeenKey]uint64
+	queue []func()
+}
+
+// NewRestore is the state of one arena restore.
+func NewRestore() *Restore { return &Restore{Seen: map[SeenKey]uint64{}} }
+
+// Later queues the fill of a node reached by reference.
+func (r *Restore) Later(f func()) { r.queue = append(r.queue, f) }
+
+// Drain runs the queued fills, and those they queue, until none is left.
+func (r *Restore) Drain() {
+	for len(r.queue) > 0 {
+		f := r.queue[len(r.queue)-1]
+		r.queue = r.queue[:len(r.queue)-1]
+		f()
+	}
+}
+
+// WalkOrNew is the walk a raw-embedded graph is entered with: the caller's, or a fresh one
+// under a packed root (nil), which the caller drains when the embedded root returns.
+func WalkOrNew(w *Walk) *Walk {
+	if w == nil {
+		return NewWalk()
+	}
+	return w
+}
+
+// SeenOrNew is the seen set a walk into a raw-embedded graph starts with: the caller's,
+// or a fresh one when the caller walks a packed tree without one (a nil set) — the
+// embedded graph may be regular, and so cyclic.
+func SeenOrNew(seen map[SeenKey]bool) map[SeenKey]bool {
+	if seen == nil {
+		return map[SeenKey]bool{}
+	}
+	return seen
 }
 
 // SeenAt returns the SeenKey of position pos in buf.

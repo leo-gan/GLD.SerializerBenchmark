@@ -3,20 +3,66 @@
 
 from telemetry_regular_graph_arena import TelemetryRegularGraphArena, Telemetry
 from telemetry_regular_graph_reader import TelemetryAccessor
-from dagr_reader import root_offset
+from dagr_reader import root_offset, check_text, checked_text
 from std.collections import Dict
+
+
+def _depth_enter(mut seen: _Seen) raises:
+    if seen.depth >= 128:
+        raise Error("DagrError: tooDeep")
+    seen.depth += 1
+
+
+def _depth_leave(mut seen: _Seen) raises:
+    seen.depth -= 1
+
+
+# spec/49 R1: a node reached by reference, registered and waiting for its fill.
+@fieldwise_init
+struct _Later(Copyable, Movable, ImplicitlyCopyable):
+    var kind: Int
+    var pos: Int
+    var packed: UInt64
+
+
+# The restore's state: the nodes already restored (by position), the fills waiting,
+# and the depth of the path being read (spec/48 counts inline nesting only, spec/49 R2).
+struct _Seen(Movable):
+    var map: Dict[Int, UInt64]
+    var pending: List[_Later]
+    var depth: Int
+
+    def __init__(out self):
+        self.map = Dict[Int, UInt64]()
+        self.pending = List[_Later]()
+        self.depth = 0
+
+    def __contains__(self, pos: Int) -> Bool:
+        return pos in self.map
+
+    def __getitem__(self, pos: Int) raises -> UInt64:
+        return self.map[pos]
+
+    def __setitem__(mut self, pos: Int, packed: UInt64):
+        self.map[pos] = packed
 
 
 def restore_telemetry_graph[o: ImmOrigin](buf: Span[UInt8, o]) raises -> TelemetryRegularGraphArena:
     var a = TelemetryRegularGraphArena()
-    var seen = Dict[Int, UInt64]()
+    var seen = _Seen()
     var racc = TelemetryAccessor[o](buf, root_offset(buf))
     var rh = _restore_telemetry(a, racc, seen)
+    var _q = 0
+    while _q < len(seen.pending):
+        var _w = seen.pending[_q]
+        _q += 1
+        if _w.kind == 0:
+            _fill_telemetry(a, TelemetryAccessor[o](buf, _w.pos), _w.packed, seen)
     a.set_root(rh)
     return a^
 
 
-def _restore_telemetry[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: TelemetryRegularGraphArena, acc: TelemetryAccessor[co], mut seen: Dict[Int, UInt64]) raises -> Telemetry[ao]:
+def _restore_telemetry[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: TelemetryRegularGraphArena, acc: TelemetryAccessor[co], mut seen: _Seen) raises -> Telemetry[ao]:
     var _pos = acc.pos
     if _pos in seen:
         return Telemetry[ao](Pointer(to=a), seen[_pos])
@@ -24,7 +70,17 @@ def _restore_telemetry[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: Tel
     var i = h._index()
     var _wa = Pointer[TelemetryRegularGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     seen[_pos] = h._packed
+    seen.pending.append(_Later(0, _pos, h._packed))
+    return h
+
+
+def _fill_telemetry[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: TelemetryRegularGraphArena, acc: TelemetryAccessor[co], packed: UInt64, mut seen: _Seen) raises:
+    _depth_enter(seen)
+    var h = Telemetry[ao](Pointer(to=a), packed)
+    var i = h._index()
+    var _wa = Pointer[TelemetryRegularGraphArena, MutAnyOrigin](unsafe_from_address=Int(Pointer(to=a)))
     _wa[]._arr_telemetry[i].source = acc.source()
+    check_text(_wa[]._arr_telemetry[i].source)
     _wa[]._arr_telemetry[i].ts = acc.ts()
     var _oa2 = acc.tags()
     if _oa2:
@@ -32,13 +88,18 @@ def _restore_telemetry[co: ImmOrigin, ao: Origin[mut=False], //](ref [ao] a: Tel
         for _k2 in range(len(_oa2.value())):
             _l2.append(_oa2.value().get(_k2))
         _wa[]._arr_telemetry[i].tags = _l2^
+        _wa[]._arr_telemetry[i]._has_tags = True
     else:
         _wa[]._arr_telemetry[i].tags = List[String]()
+        _wa[]._arr_telemetry[i]._has_tags = False
+    check_text(_wa[]._arr_telemetry[i].tags)
     var _oa3 = acc.values()
     if _oa3:
         _wa[]._arr_telemetry[i].values = _oa3.value().to_list()
+        _wa[]._arr_telemetry[i]._has_values = True
     else:
         _wa[]._arr_telemetry[i].values = List[Float64]()
-    return h
+        _wa[]._arr_telemetry[i]._has_values = False
+    _depth_leave(seen)
 
 

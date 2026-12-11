@@ -26,7 +26,7 @@ def _store_strings[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: Strings
     var _r = b.begin_storing_acyclic(_id)
     if _r.is_pending or _r.off != -1:
         return _r
-    var _pr0 = True
+    var _pr0 = h.has_items()
     var _c0 = -1
     if _pr0:
         var _bi0 = h._index()

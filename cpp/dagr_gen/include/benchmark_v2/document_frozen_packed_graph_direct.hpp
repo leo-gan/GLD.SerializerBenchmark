@@ -125,7 +125,7 @@ inline DocumentMeta restore_document_meta(dagr::RestoreContext& ctx, const Docum
   DocumentMeta out;
   const dagr::Descent level(ctx);
   if (!level) return out;
-  out.region = acc.region();
+  out.region = ctx.text(acc.region());
   out.version = acc.version();
   return out;
 }
@@ -134,7 +134,7 @@ inline Document restore_document(dagr::RestoreContext& ctx, const DocumentAccess
   Document out;
   const dagr::Descent level(ctx);
   if (!level) return out;
-  out.id = acc.id();
+  out.id = ctx.text(acc.id());
   out.status = acc.status();
   if (const auto v = acc.meta()) out.meta = restore_document_meta(ctx, *v);
   if (const auto v = acc.items()) out.items = dagr::restore_array<DocumentItem>(ctx, *v, [&ctx](const DocumentItemAccessor& e) noexcept { return restore_document_item(ctx, e); });
@@ -145,7 +145,7 @@ inline DocumentItem restore_document_item(dagr::RestoreContext& ctx, const Docum
   DocumentItem out;
   const dagr::Descent level(ctx);
   if (!level) return out;
-  out.sku = acc.sku();
+  out.sku = ctx.text(acc.sku());
   out.qty = acc.qty();
   out.price_minor = acc.price_minor();
   return out;
@@ -181,7 +181,7 @@ inline dagr::Result<dagr::Bytes> write_into(const Document& root, dagr::Span<std
 /// buffer. The values borrow `buf` (strings, data) and `scratch` (arrays, and nodes held
 /// by pointer), and are valid until either goes away or the scratch is reset. Safe on any
 /// bytes; fails with `bad_framing`, `depth_exceeded` (nodes nested deeper than
-/// `max_depth`) or the scratch's failure (`buffer_full` / `out_of_memory`).
+/// `max_depth`), `invalid_utf8` or the scratch's failure (`buffer_full` / `out_of_memory`).
 inline dagr::Result<Document> restore_values(dagr::Bytes buf, dagr::Scratch& scratch,
                                             std::size_t max_depth = dagr::default_max_depth) noexcept {
   const auto opened = open_document_frozen_packed_graph(buf);

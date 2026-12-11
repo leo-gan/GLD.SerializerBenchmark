@@ -11,7 +11,7 @@ extension GraphRegularGraph {
         public init(_ data: Foundation.Data, at pos: Int) {
             _data = data
             if pos >= 0, let (hdr, hLen) = try? restoreLEB(from: data, at: pos) {
-                count = Int(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
+                count = _dagrPos(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
                 _slotStart = pos + hLen; _es = es; _base = pos + hLen + count * es
             } else { count = 0; _slotStart = -1; _es = 1; _base = 0 }
         }
@@ -20,7 +20,7 @@ extension GraphRegularGraph {
                 guard _slotStart >= 0, idx >= 0, idx < count else { throw ArenaRestoreError.outsideOfBuffer }
                 let ro = try readSignedRelOffset(from: _data, at: _slotStart + idx * _es, size: _es)
                 guard ro != 0 else { throw ArenaRestoreError.outsideOfBuffer }
-                return try OrderAccessor(data: _data, at: _base + Int(ro) - 1)
+                return try OrderAccessor(data: _data, at: _base + _dagrOff(ro) - 1)
             }
         }
         public struct Iterator: IteratorProtocol {
@@ -58,7 +58,7 @@ extension GraphRegularGraph {
         public init(_ data: Foundation.Data, at pos: Int) {
             _data = data
             if pos >= 0, let (hdr, hLen) = try? restoreLEB(from: data, at: pos) {
-                count = Int(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
+                count = _dagrPos(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
                 _slotStart = pos + hLen; _es = es; _base = pos + hLen + count * es
             } else { count = 0; _slotStart = -1; _es = 1; _base = 0 }
         }
@@ -67,7 +67,7 @@ extension GraphRegularGraph {
                 guard _slotStart >= 0, idx >= 0, idx < count else { return nil }
                 let ro = try readSignedRelOffset(from: _data, at: _slotStart + idx * _es, size: _es)
                 guard ro != 0 else { return nil }
-                return try OrderAccessor(data: _data, at: _base + Int(ro) - 1)
+                return try OrderAccessor(data: _data, at: _base + _dagrOff(ro) - 1)
             }
         }
         public struct Iterator: IteratorProtocol {
@@ -105,7 +105,7 @@ extension GraphRegularGraph {
         public init(_ data: Foundation.Data, at pos: Int) {
             _data = data
             if pos >= 0, let (hdr, hLen) = try? restoreLEB(from: data, at: pos) {
-                count = Int(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
+                count = _dagrPos(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
                 _slotStart = pos + hLen; _es = es; _base = pos + hLen + count * es
             } else { count = 0; _slotStart = -1; _es = 1; _base = 0 }
         }
@@ -114,7 +114,7 @@ extension GraphRegularGraph {
                 guard _slotStart >= 0, idx >= 0, idx < count else { throw ArenaRestoreError.outsideOfBuffer }
                 let ro = try readSignedRelOffset(from: _data, at: _slotStart + idx * _es, size: _es)
                 guard ro != 0 else { throw ArenaRestoreError.outsideOfBuffer }
-                return try PersonAccessor(data: _data, at: _base + Int(ro) - 1)
+                return try PersonAccessor(data: _data, at: _base + _dagrOff(ro) - 1)
             }
         }
         public struct Iterator: IteratorProtocol {
@@ -152,7 +152,7 @@ extension GraphRegularGraph {
         public init(_ data: Foundation.Data, at pos: Int) {
             _data = data
             if pos >= 0, let (hdr, hLen) = try? restoreLEB(from: data, at: pos) {
-                count = Int(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
+                count = _dagrPos(hdr >> 2); let es = [1,2,4,8][Int(hdr&3)]
                 _slotStart = pos + hLen; _es = es; _base = pos + hLen + count * es
             } else { count = 0; _slotStart = -1; _es = 1; _base = 0 }
         }
@@ -161,7 +161,7 @@ extension GraphRegularGraph {
                 guard _slotStart >= 0, idx >= 0, idx < count else { return nil }
                 let ro = try readSignedRelOffset(from: _data, at: _slotStart + idx * _es, size: _es)
                 guard ro != 0 else { return nil }
-                return try PersonAccessor(data: _data, at: _base + Int(ro) - 1)
+                return try PersonAccessor(data: _data, at: _base + _dagrOff(ro) - 1)
             }
         }
         public struct Iterator: IteratorProtocol {
@@ -210,7 +210,7 @@ extension GraphRegularGraph {
             get throws {
                 guard let pos = _p0 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -218,7 +218,7 @@ extension GraphRegularGraph {
             get throws {
                 guard let pos = _p1 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -251,7 +251,7 @@ extension GraphRegularGraph {
             get throws {
                 guard let pos = _p0 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -290,7 +290,7 @@ extension GraphRegularGraph {
             get throws {
                 guard let pos = _p0 else { return nil }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return try String.restore(from: _data, at: pos + fwdB + Int(fwd))
+                return try String.restore(from: _data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -322,7 +322,7 @@ extension GraphRegularGraph {
             get throws {
                 guard let pos = _p0 else { return VtableOrderArrayAccessor(_data, at: -1) }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return VtableOrderArrayAccessor(_data, at: pos + fwdB + Int(fwd))
+                return VtableOrderArrayAccessor(_data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -330,7 +330,7 @@ extension GraphRegularGraph {
             get throws {
                 guard let pos = _p1 else { return VtablePersonArrayAccessor(_data, at: -1) }
                 let (fwd, fwdB) = try readV62(from: _data, at: pos)
-                return VtablePersonArrayAccessor(_data, at: pos + fwdB + Int(fwd))
+                return VtablePersonArrayAccessor(_data, at: pos + fwdB + _dagrPos(fwd))
             }
         }
 
@@ -342,7 +342,7 @@ extension GraphRegularGraph {
     public static func lazyRoot(from data: Foundation.Data, at start: Int) throws -> BookAccessor {
         let (framing, hdrBytes) = try restoreLEB(from: data, at: start)
         guard (framing & 1) == 0 else { throw ArenaRestoreError.missingHeader }
-        return try BookAccessor(data: data, at: start + hdrBytes + Int(framing >> 2))
+        return try BookAccessor(data: data, at: start + hdrBytes + _dagrPos(framing >> 2))
     }
 
 

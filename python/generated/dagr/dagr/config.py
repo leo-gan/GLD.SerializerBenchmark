@@ -98,6 +98,19 @@ def Go(out, features=None, package=None, layout=None, exclude=None):
 # declare the same type name never meet.
 def Cpp(out, features=None, namespace=None, exclude=None):
     return Target("cpp", out, features, namespace, exclude=exclude)
+# C (spec 44): header-only `static inline` C11 — graph readers, direct builders, arenas,
+# DataSinks and SharedBuffer overlays — generated headers under `<out>/include/<prefix>/`, the
+# hand-written runtime copied in as `<out>/include/dagr/`. C has one namespace per program, so
+# every symbol carries a prefix: each schema's snake_case name, behind `prefix` when one is given
+# (`prefix="app"` → `app_telemetry_…`).
+def C(out, features=None, prefix=None, exclude=None):
+    return Target("c", out, features, prefix, exclude=exclude)
+# Java (spec 45): plain sources, no dependency beyond the JDK (22+) — one `<Graph>.java` per
+# DataGraph under `<out>/src/main/java/<package>/`, the hand-written runtime copied in as
+# `<out>/src/main/java/dagr/runtime/`. `package` defaults to the snake_case library name.
+# The lazy reader of every node shape, unions, defaults, headers and imports (spec/45 §12).
+def Java(out, features=None, package=None, exclude=None):
+    return Target("java", out, features, package, exclude=exclude)
 # "spec/29-python-codegen-plan.md" Fork A: the pure-Python reflective target — typed
 # @dataclass modules over the shipped dagr/runtime runtime (eager restore + serialize).
 def Python(out, features=None, package=None, exclude=None):

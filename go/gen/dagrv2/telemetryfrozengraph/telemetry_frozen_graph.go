@@ -233,18 +233,21 @@ func (a TelemetryAccessor) ValuesAll() iter.Seq[float64] {
 	}
 }
 
-func walkTelemetry(a TelemetryAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkTelemetry(a TelemetryAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Source()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.Source(); ok {
+			dagr.CheckText(s)
+		}
+	}
 	_, _ = a.Ts()
 	{
 		if n, ok := a.TagsLen(); ok {
 			for i := 0; i < n; i++ {
-				_ = a.TagsAt(i)
+				dagr.CheckText(a.TagsAt(i))
 			}
 		}
 	}
@@ -263,10 +266,12 @@ func walkTelemetry(a TelemetryAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateTelemetry(a TelemetryAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkTelemetry(a, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkTelemetry(a, w, 0)
+	w.Drain()
 	return nil
 }
 
@@ -275,16 +280,18 @@ func ValidateTelemetry(a TelemetryAccessor) (err error) {
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
 func OpenTelemetryFrozenGraph(buf []byte) (root TelemetryAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = TelemetryAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenTelemetryFrozenGraphUnchecked(buf)
 	if err != nil {
 		return TelemetryAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = TelemetryAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkTelemetry(root, map[dagr.SeenKey]bool{})
+	w := dagr.NewWalk()
+	walkTelemetry(root, w, 0)
+	w.Drain()
 	return root, nil
 }
 

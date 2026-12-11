@@ -120,8 +120,8 @@ def _store_book[o: Origin[mut=False], //](mut b: Builder[_VT_MAX], a: GraphFroze
     var _r = b.begin_storing_acyclic(_id)
     if _r.is_pending or _r.off != -1:
         return _r
-    var _pr0 = True
-    var _pr1 = True
+    var _pr0 = h.has_orders()
+    var _pr1 = h.has_people()
     var _c1 = -1
     if _pr1:
         var _bi1 = h._index()

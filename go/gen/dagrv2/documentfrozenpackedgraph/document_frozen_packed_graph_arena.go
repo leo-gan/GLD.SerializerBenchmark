@@ -3,28 +3,33 @@
 package documentfrozenpackedgraph
 
 import (
+	"iter"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"dagrv2/dagr"
 )
 
 type documentMetaValues struct {
-	region  dagr.Opt[string]
-	version dagr.Opt[int32]
+	region  string
+	version int32
+	has_    uint64
 }
 
 type documentItemValues struct {
-	sku        dagr.Opt[string]
-	qty        dagr.Opt[int32]
-	priceMinor dagr.Opt[int64]
+	sku        string
+	qty        int32
+	priceMinor int64
+	has_       uint64
 }
 
 type documentValues struct {
-	id     dagr.Opt[string]
-	status dagr.Opt[int32]
-	meta   dagr.Opt[DocumentMeta]
-	items  dagr.Opt[[]DocumentItem]
+	id     string
+	status int32
+	meta   uint64
+	items  []uint64
+	has_   uint64
 }
 
 // Arena owns every node of one graph instance (struct-of-arrays storage; handles
@@ -37,12 +42,11 @@ type Arena struct {
 	id            uint32
 }
 
-var arenaIDs uint32
+var arenaIDs atomic.Uint32
 
 // NewArena creates an empty arena.
 func NewArena() *Arena {
-	arenaIDs++
-	return &Arena{id: arenaIDs}
+	return &Arena{id: arenaIDs.Add(1)}
 }
 
 func (a *Arena) Root() (Document, bool) {
@@ -57,6 +61,18 @@ func (a *Arena) SetRoot(h Document) { a.root = dagr.Some(h.h) }
 
 func (a *Arena) ClearRoot() { a.root = dagr.None[uint64]() }
 
+// refID is the id a record stores for a handle (handle + 1; the zero handle is 0 = none).
+// A record holds no arena pointer, so a handle from another arena cannot be stored.
+func (a *Arena) refID(o *Arena, h uint64) uint64 {
+	if o == nil {
+		return 0
+	}
+	if o != a {
+		panic("dagr: a handle from another arena")
+	}
+	return h + 1
+}
+
 func (a *Arena) allocDocumentMeta() (int, uint64) {
 	i := len(a.documentMetas)
 	a.documentMetas = append(a.documentMetas, documentMetaValues{})
@@ -68,6 +84,19 @@ func (a *Arena) NewDocumentMeta() DocumentMeta {
 	idx, h := a.allocDocumentMeta()
 	_ = idx
 	return DocumentMeta{a: a, h: h}
+}
+
+// AllDocumentMeta yields every live DocumentMeta in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllDocumentMeta() iter.Seq[DocumentMeta] {
+	return func(yield func(DocumentMeta) bool) {
+		for i := range a.documentMetas {
+			h := DocumentMeta{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
 }
 
 func (a *Arena) allocDocumentItem() (int, uint64) {
@@ -83,6 +112,19 @@ func (a *Arena) NewDocumentItem() DocumentItem {
 	return DocumentItem{a: a, h: h}
 }
 
+// AllDocumentItem yields every live DocumentItem in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllDocumentItem() iter.Seq[DocumentItem] {
+	return func(yield func(DocumentItem) bool) {
+		for i := range a.documentItems {
+			h := DocumentItem{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
+}
+
 func (a *Arena) allocDocument() (int, uint64) {
 	i := len(a.documents)
 	a.documents = append(a.documents, documentValues{})
@@ -94,6 +136,19 @@ func (a *Arena) NewDocument() Document {
 	idx, h := a.allocDocument()
 	_ = idx
 	return Document{a: a, h: h}
+}
+
+// AllDocument yields every live Document in the arena, in store order — a scan of the type
+// without walking the graph from the root.
+func (a *Arena) AllDocument() iter.Seq[Document] {
+	return func(yield func(Document) bool) {
+		for i := range a.documents {
+			h := Document{a: a, h: dagr.Pack(0, i)}
+			if !yield(h) {
+				return
+			}
+		}
+	}
 }
 
 // DocumentMeta is a value handle into an Arena (spec 09: generation<<40 | index).
@@ -121,27 +176,43 @@ func (n DocumentMeta) IsValid() bool {
 }
 
 func (n DocumentMeta) Region() (string, bool) {
-	o := n.vals().region
-	return o.V, o.Ok
+	r := n.vals()
+	return r.region, r.has_&0x1 != 0
 }
 
 func (n DocumentMeta) RegionBytes() ([]byte, bool) {
-	o := n.vals().region
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.region), r.has_&0x1 != 0
 }
 
-func (n DocumentMeta) SetRegion(v string) { n.vals().region = dagr.Some(v) }
+func (n DocumentMeta) SetRegion(v string) {
+	r := n.vals()
+	r.region = v
+	r.has_ |= 0x1
+}
 
-func (n DocumentMeta) ClearRegion() { n.vals().region = dagr.None[string]() }
+func (n DocumentMeta) ClearRegion() {
+	r := n.vals()
+	r.region = ""
+	r.has_ &^= 0x1
+}
 
 func (n DocumentMeta) Version() (int32, bool) {
-	o := n.vals().version
-	return o.V, o.Ok
+	r := n.vals()
+	return r.version, r.has_&0x2 != 0
 }
 
-func (n DocumentMeta) SetVersion(v int32) { n.vals().version = dagr.Some(v) }
+func (n DocumentMeta) SetVersion(v int32) {
+	r := n.vals()
+	r.version = v
+	r.has_ |= 0x2
+}
 
-func (n DocumentMeta) ClearVersion() { n.vals().version = dagr.None[int32]() }
+func (n DocumentMeta) ClearVersion() {
+	r := n.vals()
+	r.version = 0
+	r.has_ &^= 0x2
+}
 
 func (n DocumentMeta) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	k := dagr.NodeKey{Type: 0, Handle: n.h}
@@ -155,15 +226,15 @@ func (n DocumentMeta) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("region: ")
-	if n.vals().region.Ok {
-		sb.WriteString(strconv.Quote(n.vals().region.V))
+	if x, ok := n.Region(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("version: ")
-	if n.vals().version.Ok {
-		sb.WriteString(strconv.FormatInt(int64(n.vals().version.V), 10))
+	if x, ok := n.Version(); ok {
+		sb.WriteString(strconv.FormatInt(int64(x), 10))
 	} else {
 		sb.WriteString("nil")
 	}
@@ -212,39 +283,59 @@ func (n DocumentItem) IsValid() bool {
 }
 
 func (n DocumentItem) Sku() (string, bool) {
-	o := n.vals().sku
-	return o.V, o.Ok
+	r := n.vals()
+	return r.sku, r.has_&0x1 != 0
 }
 
 func (n DocumentItem) SkuBytes() ([]byte, bool) {
-	o := n.vals().sku
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.sku), r.has_&0x1 != 0
 }
 
-func (n DocumentItem) SetSku(v string) { n.vals().sku = dagr.Some(v) }
+func (n DocumentItem) SetSku(v string) {
+	r := n.vals()
+	r.sku = v
+	r.has_ |= 0x1
+}
 
-func (n DocumentItem) ClearSku() { n.vals().sku = dagr.None[string]() }
+func (n DocumentItem) ClearSku() {
+	r := n.vals()
+	r.sku = ""
+	r.has_ &^= 0x1
+}
 
 func (n DocumentItem) Qty() (int32, bool) {
-	o := n.vals().qty
-	return o.V, o.Ok
+	r := n.vals()
+	return r.qty, r.has_&0x2 != 0
 }
 
-func (n DocumentItem) SetQty(v int32) { n.vals().qty = dagr.Some(v) }
+func (n DocumentItem) SetQty(v int32) {
+	r := n.vals()
+	r.qty = v
+	r.has_ |= 0x2
+}
 
-func (n DocumentItem) ClearQty() { n.vals().qty = dagr.None[int32]() }
+func (n DocumentItem) ClearQty() {
+	r := n.vals()
+	r.qty = 0
+	r.has_ &^= 0x2
+}
 
 func (n DocumentItem) PriceMinor() (int64, bool) {
-	o := n.vals().priceMinor
-	return o.V, o.Ok
+	r := n.vals()
+	return r.priceMinor, r.has_&0x4 != 0
 }
 
 func (n DocumentItem) SetPriceMinor(v int64) {
-	n.vals().priceMinor = dagr.Some(v)
+	r := n.vals()
+	r.priceMinor = v
+	r.has_ |= 0x4
 }
 
 func (n DocumentItem) ClearPriceMinor() {
-	n.vals().priceMinor = dagr.None[int64]()
+	r := n.vals()
+	r.priceMinor = 0
+	r.has_ &^= 0x4
 }
 
 func (n DocumentItem) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
@@ -259,22 +350,22 @@ func (n DocumentItem) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("sku: ")
-	if n.vals().sku.Ok {
-		sb.WriteString(strconv.Quote(n.vals().sku.V))
+	if x, ok := n.Sku(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("qty: ")
-	if n.vals().qty.Ok {
-		sb.WriteString(strconv.FormatInt(int64(n.vals().qty.V), 10))
+	if x, ok := n.Qty(); ok {
+		sb.WriteString(strconv.FormatInt(int64(x), 10))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("price_minor: ")
-	if n.vals().priceMinor.Ok {
-		sb.WriteString(strconv.FormatInt(int64(n.vals().priceMinor.V), 10))
+	if x, ok := n.PriceMinor(); ok {
+		sb.WriteString(strconv.FormatInt(int64(x), 10))
 	} else {
 		sb.WriteString("nil")
 	}
@@ -323,62 +414,121 @@ func (n Document) IsValid() bool {
 }
 
 func (n Document) ID() (string, bool) {
-	o := n.vals().id
-	return o.V, o.Ok
+	r := n.vals()
+	return r.id, r.has_&0x1 != 0
 }
 
 func (n Document) IDBytes() ([]byte, bool) {
-	o := n.vals().id
-	return []byte(o.V), o.Ok
+	r := n.vals()
+	return []byte(r.id), r.has_&0x1 != 0
 }
 
-func (n Document) SetID(v string) { n.vals().id = dagr.Some(v) }
+func (n Document) SetID(v string) {
+	r := n.vals()
+	r.id = v
+	r.has_ |= 0x1
+}
 
-func (n Document) ClearID() { n.vals().id = dagr.None[string]() }
+func (n Document) ClearID() {
+	r := n.vals()
+	r.id = ""
+	r.has_ &^= 0x1
+}
 
 func (n Document) Status() (int32, bool) {
-	o := n.vals().status
-	return o.V, o.Ok
+	r := n.vals()
+	return r.status, r.has_&0x2 != 0
 }
 
-func (n Document) SetStatus(v int32) { n.vals().status = dagr.Some(v) }
+func (n Document) SetStatus(v int32) {
+	r := n.vals()
+	r.status = v
+	r.has_ |= 0x2
+}
 
-func (n Document) ClearStatus() { n.vals().status = dagr.None[int32]() }
+func (n Document) ClearStatus() {
+	r := n.vals()
+	r.status = 0
+	r.has_ &^= 0x2
+}
 
 func (n Document) Meta() (DocumentMeta, bool) {
-	o := n.vals().meta
-	if !o.Ok {
+	id := n.vals().meta
+	if id == 0 {
 		return DocumentMeta{}, false
 	}
-	return o.V, true
+	h := DocumentMeta{a: n.a, h: id - 1}
+	return h, true
 }
 
-func (n Document) SetMeta(v DocumentMeta) { n.vals().meta = dagr.Some(v) }
+func (n Document) SetMeta(v DocumentMeta) {
+	n.vals().meta = n.a.refID(v.a, v.h)
+}
 
-func (n Document) ClearMeta() { n.vals().meta = dagr.None[DocumentMeta]() }
+func (n Document) ClearMeta() { n.vals().meta = 0 }
 
-func (n Document) Items() ([]DocumentItem, bool) {
-	o := n.vals().items
-	if !o.Ok {
+func (n Document) liveItems() ([]uint64, bool) {
+	if !(n.vals().has_&0x4 != 0) {
 		return nil, false
 	}
-	s := o.V
+	s := n.vals().items
 	return s, true
 }
 
+func (n Document) Items() ([]DocumentItem, bool) {
+	s, ok := n.liveItems()
+	if !ok {
+		return nil, false
+	}
+	out := make([]DocumentItem, len(s))
+	for i, id := range s {
+		out[i] = DocumentItem{a: n.a, h: id - 1}
+	}
+	return out, true
+}
+
 func (n Document) ItemsLen() (int, bool) {
-	s, ok := n.Items()
+	s, ok := n.liveItems()
 	return len(s), ok
 }
 
 func (n Document) ItemsAt(i int) DocumentItem {
-	s, _ := n.Items()
-	return s[i]
+	s, _ := n.liveItems()
+	return DocumentItem{a: n.a, h: s[i] - 1}
 }
 
-func (n Document) SetItems(v []DocumentItem) { n.vals().items = dagr.Some(v) }
+// ItemsAll yields the live elements without building a slice.
+func (n Document) ItemsAll() iter.Seq[DocumentItem] {
+	return func(yield func(DocumentItem) bool) {
+		s, _ := n.liveItems()
+		for _, id := range s {
+			if !yield(DocumentItem{a: n.a, h: id - 1}) {
+				return
+			}
+		}
+	}
+}
 
-func (n Document) ClearItems() { n.vals().items = dagr.None[[]DocumentItem]() }
+func (n Document) SetItems(v []DocumentItem) {
+	ids := make([]uint64, len(v))
+	for i, e := range v {
+		ids[i] = n.a.refID(e.a, e.h)
+	}
+	n.vals().items = ids
+	n.vals().has_ |= 0x4
+}
+
+func (n Document) ClearItems() {
+	n.vals().items = nil
+	n.vals().has_ &^= 0x4
+}
+
+func (n Document) AppendItems(v DocumentItem) {
+	id := n.a.refID(v.a, v.h)
+	p := &n.vals().items
+	*p = append(*p, id)
+	n.vals().has_ |= 0x4
+}
 
 func (n Document) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	k := dagr.NodeKey{Type: 2, Handle: n.h}
@@ -392,30 +542,30 @@ func (n Document) describe(sb *strings.Builder, seen map[dagr.NodeKey]int) {
 	sb.WriteString(strconv.Itoa(len(seen) - 1))
 	sb.WriteString("{")
 	sb.WriteString("id: ")
-	if n.vals().id.Ok {
-		sb.WriteString(strconv.Quote(n.vals().id.V))
+	if x, ok := n.ID(); ok {
+		sb.WriteString(strconv.Quote(x))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("status: ")
-	if n.vals().status.Ok {
-		sb.WriteString(strconv.FormatInt(int64(n.vals().status.V), 10))
+	if x, ok := n.Status(); ok {
+		sb.WriteString(strconv.FormatInt(int64(x), 10))
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("meta: ")
-	if n.vals().meta.Ok {
-		n.vals().meta.V.describe(sb, seen)
+	if x, ok := n.Meta(); ok {
+		x.describe(sb, seen)
 	} else {
 		sb.WriteString("nil")
 	}
 	sb.WriteString(", ")
 	sb.WriteString("items: ")
-	if n.vals().items.Ok {
+	if x, ok := n.Items(); ok {
 		sb.WriteByte('[')
-		for i, e := range n.vals().items.V {
+		for i, e := range x {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
@@ -443,113 +593,174 @@ func (n Document) Hash() uint64 { return dagr.Fnv1a([]byte(n.String())) }
 // Equals is cross-arena structural equality (cycle- and sharing-aware).
 func (n Document) Equals(o Document) bool { return n.String() == o.String() }
 
-func restoreDocumentMeta(acc DocumentMetaAccessor, a *Arena, seen map[dagr.SeenKey]uint64) DocumentMeta {
+func restoreDocumentMeta(acc DocumentMetaAccessor, a *Arena, seen *dagr.Restore) DocumentMeta {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return DocumentMeta{a: a, h: h}
 	}
 	idx, h := a.allocDocumentMeta()
-	seen[sk] = h
+	seen.Seen[sk] = h
 	var tmpRegion dagr.Opt[string]
 	{
 		if v, ok := acc.Region(); ok {
 			tmpRegion = dagr.Some(v)
 		}
 	}
-	a.documentMetas[idx].region = tmpRegion
+	if tmpRegion.Ok {
+		a.documentMetas[idx].region = tmpRegion.V
+		a.documentMetas[idx].has_ |= 0x1
+	}
 	var tmpVersion dagr.Opt[int32]
 	{
 		if v, ok := acc.Version(); ok {
 			tmpVersion = dagr.Some(v)
 		}
 	}
-	a.documentMetas[idx].version = tmpVersion
+	if tmpVersion.Ok {
+		a.documentMetas[idx].version = tmpVersion.V
+		a.documentMetas[idx].has_ |= 0x2
+	}
 	return DocumentMeta{a: a, h: h}
 }
 
-func restoreDocumentItem(acc DocumentItemAccessor, a *Arena, seen map[dagr.SeenKey]uint64) DocumentItem {
+func restoreDocumentItem(acc DocumentItemAccessor, a *Arena, seen *dagr.Restore) DocumentItem {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return DocumentItem{a: a, h: h}
 	}
 	idx, h := a.allocDocumentItem()
-	seen[sk] = h
+	seen.Seen[sk] = h
 	var tmpSku dagr.Opt[string]
 	{
 		if v, ok := acc.Sku(); ok {
 			tmpSku = dagr.Some(v)
 		}
 	}
-	a.documentItems[idx].sku = tmpSku
+	if tmpSku.Ok {
+		a.documentItems[idx].sku = tmpSku.V
+		a.documentItems[idx].has_ |= 0x1
+	}
 	var tmpQty dagr.Opt[int32]
 	{
 		if v, ok := acc.Qty(); ok {
 			tmpQty = dagr.Some(v)
 		}
 	}
-	a.documentItems[idx].qty = tmpQty
+	if tmpQty.Ok {
+		a.documentItems[idx].qty = tmpQty.V
+		a.documentItems[idx].has_ |= 0x2
+	}
 	var tmpPriceMinor dagr.Opt[int64]
 	{
 		if v, ok := acc.PriceMinor(); ok {
 			tmpPriceMinor = dagr.Some(v)
 		}
 	}
-	a.documentItems[idx].priceMinor = tmpPriceMinor
+	if tmpPriceMinor.Ok {
+		a.documentItems[idx].priceMinor = tmpPriceMinor.V
+		a.documentItems[idx].has_ |= 0x4
+	}
 	return DocumentItem{a: a, h: h}
 }
 
-func restoreDocument(acc DocumentAccessor, a *Arena, seen map[dagr.SeenKey]uint64) Document {
+func restoreDocument(acc DocumentAccessor, a *Arena, seen *dagr.Restore) Document {
 	sk := dagr.SeenAt(acc.BufferBytes(), acc.BufferPos())
-	if h, ok := seen[sk]; ok {
+	if h, ok := seen.Seen[sk]; ok {
 		return Document{a: a, h: h}
 	}
 	idx, h := a.allocDocument()
-	seen[sk] = h
+	seen.Seen[sk] = h
 	var tmpID dagr.Opt[string]
 	{
 		if v, ok := acc.ID(); ok {
 			tmpID = dagr.Some(v)
 		}
 	}
-	a.documents[idx].id = tmpID
+	if tmpID.Ok {
+		a.documents[idx].id = tmpID.V
+		a.documents[idx].has_ |= 0x1
+	}
 	var tmpStatus dagr.Opt[int32]
 	{
 		if v, ok := acc.Status(); ok {
 			tmpStatus = dagr.Some(v)
 		}
 	}
-	a.documents[idx].status = tmpStatus
-	var tmpMeta dagr.Opt[DocumentMeta]
+	if tmpStatus.Ok {
+		a.documents[idx].status = tmpStatus.V
+		a.documents[idx].has_ |= 0x2
+	}
+	var tmpMeta uint64
 	{
 		if v, ok := acc.Meta(); ok {
-			tmpMeta = dagr.Some(restoreDocumentMeta(v, a, seen))
+			tmpMeta = restoreDocumentMeta(v, a, seen).h + 1
 		}
 	}
 	a.documents[idx].meta = tmpMeta
-	var tmpItems dagr.Opt[[]DocumentItem]
+	var tmpItems dagr.Opt[[]uint64]
 	{
 		if cnt, ok := acc.ItemsLen(); ok {
-			s := make([]DocumentItem, cnt)
+			s := make([]uint64, cnt)
 			it := acc.ItemsIter()
 			for i := 0; i < cnt; i++ {
 				e, _ := it.Next()
-				s[i] = restoreDocumentItem(e, a, seen)
+				s[i] = restoreDocumentItem(e, a, seen).h + 1
 			}
 			tmpItems = dagr.Some(s)
 		}
 	}
-	a.documents[idx].items = tmpItems
+	if tmpItems.Ok {
+		a.documents[idx].items = tmpItems.V
+		a.documents[idx].has_ |= 0x4
+	}
 	return Document{a: a, h: h}
 }
 
 // RestoreDocumentFrozenPackedGraph eagerly materializes a buffer into a fresh Arena (shared and cyclic
 // nodes materialize once).
-func RestoreDocumentFrozenPackedGraph(buf []byte) (*Arena, error) {
+func RestoreDocumentFrozenPackedGraph(buf []byte) (a *Arena, err error) {
 	acc, err := OpenDocumentFrozenPackedGraph(buf)
 	if err != nil {
 		return nil, err
 	}
-	a := NewArena()
-	a.SetRoot(restoreDocument(acc, a, map[dagr.SeenKey]uint64{}))
+	defer func() {
+		if r := recover(); r != nil {
+			if r == dagr.ErrUnknownVariant {
+				a, err = nil, dagr.ErrUnknownVariant
+				return
+			}
+			panic(r)
+		}
+	}()
+	a = NewArena()
+	seen := dagr.NewRestore()
+	root := restoreDocument(acc, a, seen)
+	seen.Drain() // the nodes reached by reference (spec/49 R1)
+	a.SetRoot(root)
+	return a, nil
+}
+
+// RestoreDocumentFrozenPackedGraphUnchecked is RestoreDocumentFrozenPackedGraph over OpenDocumentFrozenPackedGraphUnchecked: no validating walk, for
+// bytes already known to be well-formed (a buffer this process wrote — its own
+// snapshot — or one validated by an earlier Open). Malformed bytes may panic.
+func RestoreDocumentFrozenPackedGraphUnchecked(buf []byte) (a *Arena, err error) {
+	acc, err := OpenDocumentFrozenPackedGraphUnchecked(buf)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if r == dagr.ErrUnknownVariant {
+				a, err = nil, dagr.ErrUnknownVariant
+				return
+			}
+			panic(r)
+		}
+	}()
+	a = NewArena()
+	seen := dagr.NewRestore()
+	root := restoreDocument(acc, a, seen)
+	seen.Drain() // the nodes reached by reference (spec/49 R1)
+	a.SetRoot(root)
 	return a, nil
 }

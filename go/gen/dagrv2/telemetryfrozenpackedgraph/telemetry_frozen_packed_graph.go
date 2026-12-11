@@ -307,25 +307,30 @@ func (a TelemetryAccessor) ValuesAppendTo(dst []float64) []float64 {
 	return dst
 }
 
-func walkTelemetry(a TelemetryAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkTelemetry(a TelemetryAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Source()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.SourceBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
 	_, _ = a.Ts()
 	{
-		if n, ok := a.TagsLen(); ok {
-			for i := 0; i < n; i++ {
-				_ = a.TagsAt(i)
+		if n, ok := a.TagsLen(); ok && n > 0 {
+			it := a.TagsIter()
+			for e, ok := it.Next(); ok; e, ok = it.Next() {
+				dagr.CheckText(e)
 			}
 		}
 	}
 	{
-		if n, ok := a.ValuesLen(); ok {
-			for i := 0; i < n; i++ {
-				_ = a.ValuesAt(i)
+		if n, ok := a.ValuesLen(); ok && n > 0 {
+			it := a.ValuesIter()
+			for e, ok := it.Next(); ok; e, ok = it.Next() {
+				_ = e
 			}
 		}
 	}
@@ -337,10 +342,10 @@ func walkTelemetry(a TelemetryAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateTelemetry(a TelemetryAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkTelemetry(a, map[dagr.SeenKey]bool{})
+	walkTelemetry(a, nil, 0)
 	return nil
 }
 
@@ -349,16 +354,16 @@ func ValidateTelemetry(a TelemetryAccessor) (err error) {
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
 func OpenTelemetryFrozenPackedGraph(buf []byte) (root TelemetryAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = TelemetryAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenTelemetryFrozenPackedGraphUnchecked(buf)
 	if err != nil {
 		return TelemetryAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = TelemetryAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkTelemetry(root, map[dagr.SeenKey]bool{})
+	walkTelemetry(root, nil, 0)
 	return root, nil
 }
 

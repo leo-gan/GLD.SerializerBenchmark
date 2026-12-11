@@ -25,7 +25,10 @@ func NewEventAttrAccessor(buf []byte, pos int) EventAttrAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -54,6 +57,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewEventAttrAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewEventAttrAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewEventAttrAccessorFromScan(buf []byte, pos int, p [2]int, raw uint64) EventAttrAccessor {
+	return EventAttrAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -116,7 +127,10 @@ func NewEventAccessor(buf []byte, pos int) EventAccessor {
 	last := -1
 scan:
 	for cursor < ee {
-		tagv, tb := dagr.ReadLEB(buf, cursor)
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
 		fidx := int(tagv >> 1)
 		// spec 07: tags are strictly ascending; anything else is the unknown tail
 		// (or a spec-15 header's zero padding) and ends the scan.
@@ -167,6 +181,14 @@ scan:
 		}
 	}
 	return a
+}
+
+// NewEventAccessorFromScan is the accessor a validating scan already computed — the
+// field positions and raw bits NewEventAccessor would compute for (buf, pos). The
+// single-pass Open (check.py) builds it without scanning twice; exported, so a
+// graph whose node types live in a shared package (shared_imports.py) can too.
+func NewEventAccessorFromScan(buf []byte, pos int, p [5]int, raw uint64) EventAccessor {
+	return EventAccessor{buf: buf, pos: pos, p: p, raw: raw}
 }
 
 // BufferPos is where this node starts in the buffer — its identity in a graph.
@@ -331,14 +353,21 @@ func (a EventAccessor) AttrsAll() iter.Seq[EventAttrAccessor] {
 	}
 }
 
-func walkEventAttr(a EventAttrAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkEventAttr(a EventAttrAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.Key()
-	_, _ = a.Value()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
+	{
+		if s, ok := a.KeyBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
+	{
+		if s, ok := a.ValueBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
 }
 
 // ValidateEventAttr exercises every accessor path below a once, under recover, as Open does
@@ -347,27 +376,39 @@ func walkEventAttr(a EventAttrAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateEventAttr(a EventAttrAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkEventAttr(a, map[dagr.SeenKey]bool{})
+	walkEventAttr(a, nil, 0)
 	return nil
 }
 
-func walkEvent(a EventAccessor, seen map[dagr.SeenKey]bool) {
-	sk := dagr.SeenAt(a.BufferBytes(), a.BufferPos())
-	if seen[sk] {
-		return
+func walkEvent(a EventAccessor, seen *dagr.Walk, d int) {
+	if seen != nil && !seen.Visit(dagr.SeenAt(a.BufferBytes(), a.BufferPos())) {
+		return // entered before; nil under a packed root: a tree, nothing to cut
 	}
-	seen[sk] = true
-	_, _ = a.EventID()
-	_, _ = a.EventType()
-	_, _ = a.OccurredAt()
-	_, _ = a.Producer()
+	d = dagr.Deeper(d) // inline nesting only: a reference starts again at 0 (spec/49)
 	{
-		if n, ok := a.AttrsLen(); ok {
-			for i := 0; i < n; i++ {
-				walkEventAttr(a.AttrsAt(i), seen)
+		if s, ok := a.EventIDBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
+	{
+		if s, ok := a.EventTypeBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
+	_, _ = a.OccurredAt()
+	{
+		if s, ok := a.ProducerBytes(); ok {
+			dagr.CheckTextBytes(s)
+		}
+	}
+	{
+		if n, ok := a.AttrsLen(); ok && n > 0 {
+			it := a.AttrsIter()
+			for e, ok := it.Next(); ok; e, ok = it.Next() {
+				walkEventAttr(e, seen, d)
 			}
 		}
 	}
@@ -379,28 +420,185 @@ func walkEvent(a EventAccessor, seen map[dagr.SeenKey]bool) {
 func ValidateEvent(a EventAccessor) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = dagr.ErrMalformed
+			err = dagr.DepthOr(r, dagr.ErrMalformed)
 		}
 	}()
-	walkEvent(a, map[dagr.SeenKey]bool{})
+	walkEvent(a, nil, 0)
 	return nil
 }
 
-// OpenEventGraph parses the framing word, then validates the whole reachable graph once
+func chkEventAttr(buf []byte, pos int, want bool, d int) EventAttrAccessor {
+	d = dagr.Deeper(d) // one level (spec/48), counted as the walker counts it
+	var fp [2]int
+	var fraw uint64
+	for i := range fp {
+		fp[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor, last := es, -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last { // spec 07: strictly ascending, else the unknown tail
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			fp[0] = pl
+			if raw {
+				fraw |= 1 << 0
+			}
+			b, n := dagr.ReadBytes(buf, pl)
+			dagr.CheckTextBytes(b)
+			cursor = pl + n
+		case 1:
+			fp[1] = pl
+			if raw {
+				fraw |= 1 << 1
+			}
+			b, n := dagr.ReadBytes(buf, pl)
+			dagr.CheckTextBytes(b)
+			cursor = pl + n
+		default:
+			break scan
+		}
+	}
+	if !want {
+		return EventAttrAccessor{}
+	}
+	return NewEventAttrAccessorFromScan(buf, pos, fp, fraw)
+}
+
+func chkEvent(buf []byte, pos int, want bool, d int) EventAccessor {
+	d = dagr.Deeper(d) // one level (spec/48), counted as the walker counts it
+	var fp [5]int
+	var fraw uint64
+	for i := range fp {
+		fp[i] = -1
+	}
+	es, ee := dagr.PackedBounds(buf, pos)
+	cursor, last := es, -1
+scan:
+	for cursor < ee {
+		tagv, tb := uint64(buf[cursor]), 1
+		if tagv >= 0x80 {
+			tagv, tb = dagr.ReadLEB(buf, cursor)
+		}
+		fidx := int(tagv >> 1)
+		if fidx <= last { // spec 07: strictly ascending, else the unknown tail
+			break scan
+		}
+		last = fidx
+		raw := (tagv & 1) == 1
+		_ = raw
+		pl := cursor + tb
+		switch fidx {
+		case 0:
+			fp[0] = pl
+			if raw {
+				fraw |= 1 << 0
+			}
+			b, n := dagr.ReadBytes(buf, pl)
+			dagr.CheckTextBytes(b)
+			cursor = pl + n
+		case 1:
+			fp[1] = pl
+			if raw {
+				fraw |= 1 << 1
+			}
+			b, n := dagr.ReadBytes(buf, pl)
+			dagr.CheckTextBytes(b)
+			cursor = pl + n
+		case 2:
+			fp[2] = pl
+			if raw {
+				fraw |= 1 << 2
+			}
+			if raw {
+				_ = dagr.ReadI64(buf, pl)
+				cursor = pl + 8
+			} else {
+				_, n := dagr.ReadLEB(buf, pl)
+				cursor = pl + n
+			}
+		case 3:
+			fp[3] = pl
+			if raw {
+				fraw |= 1 << 3
+			}
+			b, n := dagr.ReadBytes(buf, pl)
+			dagr.CheckTextBytes(b)
+			cursor = pl + n
+		case 4:
+			fp[4] = pl
+			if raw {
+				fraw |= 1 << 4
+			}
+			_, blb := dagr.ReadLEB(buf, pl)
+			c := pl + blb
+			h, _ := dagr.ReadLEB(buf, c)
+			n := int(h)
+			if n > 0 {
+				cnt, hb := dagr.ReadLEB(buf, c)
+				_ = cnt
+				p := c + hb
+				_ = p
+				for i := 0; i < n; i++ {
+					chkEventAttr(buf, p, false, d)
+					p = dagr.SkipBlob(buf, p)
+				}
+			}
+			cursor = dagr.SkipBlob(buf, pl)
+		default:
+			break scan
+		}
+	}
+	if !want {
+		return EventAccessor{}
+	}
+	return NewEventAccessorFromScan(buf, pos, fp, fraw)
+}
+
+// OpenEventGraph parses the framing word, then validates the whole reachable graph in one
+// pass (check.py: the reads the accessor walk would make, each once), so a buffer that
+// passed Open is read panic-free; malformed input yields dagr.ErrMalformed. A spec-15
+// header is skipped. The buffer must outlive every accessor derived from it.
+func OpenEventGraph(buf []byte) (root EventAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = EventAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
+	pos, err := dagr.RootOffset(buf)
+	if err != nil {
+		return EventAccessor{}, err
+	}
+	return chkEvent(buf, pos, true, 0), nil
+}
+
+// openWalkEventGraph is the accessor-walk Open (the gate's reference): it parses the framing word, then validates the whole reachable graph once
 // (every accessor path is exercised under recover), so a buffer that passed Open is
 // read panic-free by construction; malformed input yields dagr.ErrMalformed. A spec-15
 // header is skipped. The buffer must outlive every accessor derived from it.
-func OpenEventGraph(buf []byte) (root EventAccessor, err error) {
+func openWalkEventGraph(buf []byte) (root EventAccessor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			root, err = EventAccessor{}, dagr.DepthOr(r, dagr.ErrMalformed)
+		}
+	}()
 	root, err = OpenEventGraphUnchecked(buf)
 	if err != nil {
 		return EventAccessor{}, err
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			root, err = EventAccessor{}, dagr.ErrMalformed
-		}
-	}()
-	walkEvent(root, map[dagr.SeenKey]bool{})
+	walkEvent(root, nil, 0)
 	return root, nil
 }
 

@@ -14,7 +14,7 @@ import (
 	"math"
 	"math/bits"
 	"strconv"
-	"strings"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -214,11 +214,24 @@ type Builder struct {
 	buf    []byte
 	cursor int
 
-	vtLookup     map[string]int
+	vtLookup map[string]int
+	vtKey    []byte // StoreVTable's scratch: the entries being looked up
+	// refStack / offStack are the scratch of the reference-array stores, used as STACKS:
+	// storing an element can store a nested array, which pushes above the outer one's
+	// entries and pops back to them. Never hold a slice of either across a store call —
+	// a nested push may move the backing array.
+	refStack     []NodeStoreRef
+	offStack     []int
 	stringLookup map[string]int
 	// StructLookup caches node → offset (shared/cyclic node dedup, = Rust node_cache).
 	StructLookup map[NodeKey]int
 	inProgress   map[NodeKey]bool
+	// slots is the identity table the maps above are the fallback of (see slot); pass
+	// stamps its entries and starts at 1, so a zeroed entry belongs to no pass.
+	slots [][]nodeSlot
+	pass  uint32
+	// vtSites is the site StoreVTableOf keeps per node type.
+	vtSites      []VTableSite
 	lateBindings map[NodeKey][]lateBind
 
 	// ReserveFieldPointerSize is the placeholder width for cycle back-edges, derived
@@ -252,6 +265,7 @@ func NewBuilder(maxSize int) *Builder {
 		stringLookup:            map[string]int{},
 		StructLookup:            map[NodeKey]int{},
 		inProgress:              map[NodeKey]bool{},
+		pass:                    1,
 		lateBindings:            map[NodeKey][]lateBind{},
 		ReserveFieldPointerSize: rfps,
 	}
@@ -262,6 +276,16 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// Pass identifies the buffer being built: it changes at every Reset. A reference a caller
+// holds into the buffer (a generated reference builder's `{Node}` values) is stamped with it,
+// so one kept across a Reset is refused instead of pointing somewhere in the next buffer.
+func (b *Builder) Pass() uint32 {
+	if b.pass == 0 {
+		b.pass = 1
+	}
+	return b.pass
 }
 
 // Cursor is the total number of bytes stored so far.
@@ -402,10 +426,99 @@ func (b *Builder) addLateBinding(k NodeKey, lb lateBind) {
 	b.lateBindings[k] = append(b.lateBindings[k], lb)
 }
 
+// nodeSlot is one node's place in the builder's identity table: the offset it was stored at
+// in pass `pass` (0 while its children are being stored).
+type nodeSlot struct {
+	h    uint64
+	off  int
+	pass uint32
+}
+
+const (
+	slotTypes   = 1 << 12 // node type ids the table covers; others use the maps
+	slotIdxBits = 40      // an arena handle is generation<<40 | index
+	slotMaxIdx  = 1 << 28 // an index past this uses the maps (a table that large is a mistake)
+)
+
+// slot is the table entry of node k for this pass, or nil when k has to go through the
+// maps: a type or index outside the table, or an entry another handle of the same index
+// holds in this pass (two generations of one index in one graph: not seen in practice).
+// The table is indexed by type and by the handle's INDEX, so finding a node is two slice
+// reads where a map needed a hash; entries are stamped with the pass, so Reset clears
+// nothing.
+func (b *Builder) slot(k NodeKey) *nodeSlot {
+	idx := k.Handle & (1<<slotIdxBits - 1)
+	if uint(k.Type) < uint(len(b.slots)) {
+		if t := b.slots[k.Type]; idx < uint64(len(t)) {
+			s := &t[idx]
+			if s.pass == b.pass {
+				if s.h == k.Handle {
+					return s
+				}
+				return nil
+			}
+			*s = nodeSlot{h: k.Handle, pass: b.pass, off: slotFree}
+			return s
+		}
+	}
+	return b.slotSlow(k, idx)
+}
+
+// slotSlow grows the table to hold k, or says the maps have to (nil).
+func (b *Builder) slotSlow(k NodeKey, idx uint64) *nodeSlot {
+	if uint(k.Type) >= slotTypes || idx >= slotMaxIdx {
+		return nil
+	}
+	if b.pass == 0 { // a Builder not made by NewBuilder: a zeroed entry must not look current
+		b.pass = 1
+	}
+	if k.Type >= len(b.slots) {
+		b.slots = append(b.slots, make([][]nodeSlot, k.Type+1-len(b.slots))...)
+	}
+	t := b.slots[k.Type]
+	if idx >= uint64(len(t)) {
+		n := max(int(idx)+1, 2*len(t), 16)
+		t = append(t, make([]nodeSlot, n-len(t))...)
+		b.slots[k.Type] = t
+	}
+	t[idx] = nodeSlot{h: k.Handle, pass: b.pass, off: slotFree}
+	return &t[idx]
+}
+
+const slotFree = -1 // claimed for this pass, nothing recorded yet
+
+// Stored is the offset node k was stored at in this pass.
+func (b *Builder) Stored(k NodeKey) (int, bool) {
+	if s := b.slot(k); s != nil {
+		return s.off, s.off > 0
+	}
+	off, ok := b.StructLookup[k]
+	return off, ok
+}
+
+// SetStored records where node k was stored.
+func (b *Builder) SetStored(k NodeKey, offset int) {
+	if s := b.slot(k); s != nil {
+		s.off = offset
+		return
+	}
+	b.StructLookup[k] = offset
+}
+
 // BeginStoring registers a node as in-progress. It returns (ref, true) when the node is
 // already stored (cache hit) or is an in-flight ancestor (pending = a cycle), else
 // (zero, false) to proceed storing fresh. Mirrors Rust DagrBuilder::begin_storing.
 func (b *Builder) BeginStoring(k NodeKey) (NodeStoreRef, bool) {
+	if s := b.slot(k); s != nil {
+		if s.off > 0 {
+			return NodeStoreRef{Off: s.off}, true
+		}
+		if s.off == 0 {
+			return NodeStoreRef{Pending: true, Key: k}, true
+		}
+		s.off = 0
+		return NodeStoreRef{}, false
+	}
 	if off, ok := b.StructLookup[k]; ok {
 		return NodeStoreRef{Off: off}, true
 	}
@@ -420,56 +533,105 @@ func (b *Builder) BeginStoring(k NodeKey) (NodeStoreRef, bool) {
 // offset. Bidir placeholders get a V62 of the reserved width; node-ref array slots get
 // a raw fixed-width two's-complement distance.
 func (b *Builder) FinishStoring(k NodeKey, offset int) {
-	delete(b.inProgress, k)
-	if binds, ok := b.lateBindings[k]; ok {
-		for _, bd := range binds {
-			pos := len(b.buf) - bd.cursorAt
-			var x uint64
-			if bd.arrayEnd >= 0 {
-				x = uint64(int64(bd.arrayEnd-offset+1)) & (1<<(bd.es*8) - 1)
-			} else {
-				x = ToZigZag(int64(bd.base-offset))<<2 | uint64(bits.Len(uint(bd.es))-1)
+	if len(b.lateBindings) > 0 {
+		if binds, ok := b.lateBindings[k]; ok {
+			for _, bd := range binds {
+				pos := len(b.buf) - bd.cursorAt
+				var x uint64
+				if bd.arrayEnd >= 0 {
+					x = uint64(int64(bd.arrayEnd-offset+1)) & (1<<(bd.es*8) - 1)
+				} else {
+					x = ToZigZag(int64(bd.base-offset))<<2 | uint64(bits.Len(uint(bd.es))-1)
+				}
+				for i := 0; i < bd.es; i++ {
+					b.buf[pos+i] = byte(x)
+					x >>= 8
+				}
 			}
-			for i := 0; i < bd.es; i++ {
-				b.buf[pos+i] = byte(x)
-				x >>= 8
-			}
+			delete(b.lateBindings, k)
 		}
-		delete(b.lateBindings, k)
 	}
+	if s := b.slot(k); s != nil {
+		s.off = offset
+		return
+	}
+	delete(b.inProgress, k)
 	b.StructLookup[k] = offset
 }
 
 // StoreVTable stores a regular node's vtable. entries are field value offsets in
 // forward index order (-1 = absent). Returns the node offset (the vtable-pointer LEB).
 // Dedups identical entry vectors.
-func (b *Builder) StoreVTable(entries []int) int {
-	norm := make([]int, len(entries))
-	is16 := false
-	var key strings.Builder
-	for i, off := range entries {
-		if off >= 0 {
-			norm[i] = b.cursor - off + 1
+func (b *Builder) StoreVTable(entries []int) int { return b.StoreVTableAt(entries, nil) }
+
+// VTableSite remembers the vtable one store site wrote last. A site that stores nodes of one
+// type (a generated `store{N}`, a hand-written builder's node function) nearly always meets
+// the same table again, and then StoreVTableAt compares a few bytes instead of hashing them.
+// The zero value is ready; a site belongs to one builder at a time.
+type VTableSite struct {
+	key  [32]byte
+	n    int
+	hit  int
+	pass uint32
+	b    *Builder
+}
+
+// StoreVTableOf is StoreVTable for a node of type id typ, with one site per type kept in the
+// builder (same bytes): what a generated serializer calls.
+func (b *Builder) StoreVTableOf(typ int, entries []int) int {
+	if uint(typ) >= slotTypes {
+		return b.StoreVTableAt(entries, nil)
+	}
+	if typ >= len(b.vtSites) {
+		b.vtSites = append(b.vtSites, make([]VTableSite, typ+1-len(b.vtSites))...)
+	}
+	return b.StoreVTableAt(entries, &b.vtSites[typ])
+}
+
+// StoreVTableAt is StoreVTable with a site's memory in front of the builder's table (same
+// bytes). site may be nil.
+func (b *Builder) StoreVTableAt(entries []int, site *VTableSite) int {
+	// The site's table first, compared entry by entry without building anything: a node
+	// type that repeats its table (nearly every node) leaves here.
+	if site != nil && site.b == b && site.pass == b.pass && site.n == 2*len(entries) {
+		cur, same := b.cursor, true
+		for i, off := range entries {
+			n := 0
+			if off >= 0 {
+				n = cur - off + 1
+			}
+			if n != int(site.key[2*i])|int(site.key[2*i+1])<<8 {
+				same = false
+				break
+			}
 		}
-		if norm[i] > 0xffff {
-			panic("dagr: vtable entry overflow: field slot " + strconv.Itoa(norm[i]) +
+		if same {
+			return b.StoreLEB(uint64(cur-site.hit) << 1)
+		}
+	}
+	// The table's entries, two bytes each, are both what is compared for sharing and what
+	// is written. They are built in a scratch the builder keeps: a lookup with
+	// `m[string(bytes)]` does not allocate, so a node whose vtable already exists (nearly
+	// every node of a large graph) costs no allocation here.
+	key := b.vtKey[:0]
+	is16 := false
+	for _, off := range entries {
+		n := 0
+		if off >= 0 {
+			n = b.cursor - off + 1
+		}
+		if n > 0xffff {
+			panic("dagr: vtable entry overflow: field slot " + strconv.Itoa(n) +
 				" bytes before the node header exceeds the UInt16 wire limit (65535)")
 		}
-		if norm[i] > 0xff {
+		if n > 0xff {
 			is16 = true
 		}
+		key = append(key, byte(n), byte(n>>8))
 	}
-	if is16 {
-		key.WriteString("w:")
-	}
-	for i, n := range norm {
-		if i > 0 {
-			key.WriteByte(',')
-		}
-		key.WriteString(strconv.Itoa(n))
-	}
-	ks := key.String()
-	if hit, ok := b.vtLookup[ks]; ok {
+	b.vtKey = key
+	if hit, ok := b.vtLookup[string(key)]; ok {
+		site.remember(b, key, hit)
 		return b.StoreLEB(uint64(b.cursor-hit) << 1)
 	}
 	var result int
@@ -477,10 +639,12 @@ func (b *Builder) StoreVTable(entries []int) int {
 		cnt := uint64(len(entries))<<1 | 1
 		sz := uint64(LebLength(cnt) + len(entries)*2)
 		result = b.StoreLEB(toNegativZigZag(sz))
-		for i := len(norm) - 1; i >= 0; i-- {
-			b.StoreU16(uint16(norm[i]))
+		for i := len(entries) - 1; i >= 0; i-- {
+			b.StoreU16(uint16(key[2*i]) | uint16(key[2*i+1])<<8)
 		}
-		b.vtLookup[ks] = b.StoreLEB(cnt)
+		at := b.StoreLEB(cnt)
+		b.vtLookup[string(key)] = at
+		site.remember(b, key, at)
 	} else {
 		cnt := uint64(len(entries)) << 1
 		var sz uint64
@@ -488,12 +652,25 @@ func (b *Builder) StoreVTable(entries []int) int {
 			sz = uint64(LebLength(cnt) + len(entries))
 		}
 		result = b.StoreLEB(toNegativZigZag(sz))
-		for i := len(norm) - 1; i >= 0; i-- {
-			b.StoreU8(uint8(norm[i]))
+		for i := len(entries) - 1; i >= 0; i-- {
+			b.StoreU8(key[2*i])
 		}
-		b.vtLookup[ks] = b.StoreLEB(cnt)
+		at := b.StoreLEB(cnt)
+		b.vtLookup[string(key)] = at
+		site.remember(b, key, at)
 	}
 	return result
+}
+
+func (s *VTableSite) remember(b *Builder, key []byte, hit int) {
+	if s == nil || len(key) > len(s.key) {
+		return
+	}
+	if b.pass == 0 {
+		b.pass = 1
+	}
+	s.n = copy(s.key[:], key)
+	s.hit, s.pass, s.b = hit, b.pass, b
 }
 
 // StoreUtf8 stores `[LEB byteCount][utf8 bytes]`; dedup mirrors the reference
@@ -523,6 +700,40 @@ func GrowBack(buf []byte, i, need int) ([]byte, int) {
 	nb := make([]byte, c)
 	copy(nb[c-written:], buf[i:])
 	return nb, c - written
+}
+
+// PutV62At is StoreV62(v, 0) for a local-cursor writer that has already made room: the
+// regular node's slot phase claims the most its slots can take once, then writes each
+// pointer and scalar with no further check (the caller writes scalars with PutU32 etc.).
+func PutV62At(buf []byte, i int, v uint64) int {
+	switch {
+	case v < 1<<6:
+		i--
+		buf[i] = uint8(v << 2)
+	case v < 1<<14:
+		i -= 2
+		binary.LittleEndian.PutUint16(buf[i:], uint16(v<<2|1))
+	case v < 1<<30:
+		i -= 4
+		binary.LittleEndian.PutUint32(buf[i:], uint32(v<<2|2))
+	case v < 1<<62:
+		i -= 8
+		binary.LittleEndian.PutUint64(buf[i:], v<<2|3)
+	default:
+		panic("dagr: cannot store value as V62: " + strconv.FormatUint(v, 10))
+	}
+	return i
+}
+
+// PutNodePtrAt is StoreBidirectionalPointer for the same writer. A pending reference (a
+// cycle's back edge) goes through the builder, which records the late binding.
+func (b *Builder) PutNodePtrAt(buf []byte, i int, ref NodeStoreRef) ([]byte, int) {
+	if !ref.Pending {
+		return buf, PutV62At(buf, i, ToZigZag(int64(len(buf)-i-ref.Off)))
+	}
+	b.Put(buf, i)
+	b.StoreBidirectionalPointer(ref)
+	return b.Take()
 }
 
 // PutLEBAt is the local-cursor LEB store: writes v below i and returns the new buffer
@@ -752,6 +963,45 @@ func (b *Builder) StoreUtf8(s string, dedup bool) int {
 	return off
 }
 
+// Str is a string field of the reference builder (spec/51 §3): a string by content
+// (`S("main")`, found in the builder's table of strings when stored), or one already put
+// into the buffer being built (`PutStr`), which a store then points to with no lookup. The
+// zero value is no string — the absent field — and is not `S("")`.
+type Str struct {
+	s    string
+	off  int
+	pass uint32
+	set  bool
+}
+
+// S is the string s as a field value.
+func S(s string) Str { return Str{s: s, set: true} }
+
+// IsSet reports whether the value is a string (and not the zero value).
+func (s Str) IsSet() bool { return s.set }
+
+// String is the string's content ("" for the zero value).
+func (s Str) String() string { return s.s }
+
+// PutStr stores s (once per content, like every string field) and returns the value that
+// refers to it. A caller that can name its strings — a string table — puts each once and
+// keeps the result: every field holding it is then written without a lookup.
+func (b *Builder) PutStr(s string) Str {
+	return Str{s: s, off: b.StoreUtf8(s, true), pass: b.Pass(), set: true}
+}
+
+// StoreStr is StoreUtf8(s, true) for a Str: the offset of a put string, or the string by
+// content. A string put in an earlier build is refused.
+func (b *Builder) StoreStr(s Str) int {
+	if s.pass == 0 {
+		return b.StoreUtf8(s.s, true)
+	}
+	if s.pass != b.Pass() {
+		panic("dagr: a string that was put in another build")
+	}
+	return s.off
+}
+
 // StoreData stores `[LEB count][bytes]` (no dedup).
 func (b *Builder) StoreData(bs []byte) int {
 	n := len(bs)
@@ -914,6 +1164,26 @@ func StoreNodeRefArray[T any](b *Builder, elems []Opt[T], storeRef func(*Builder
 			refs = append(refs, None[NodeStoreRef]())
 		}
 	}
+	return b.storeNodeRefSlots(refs, len(elems))
+}
+
+// StoreNodeRefIDArray is StoreNodeRefArray over an arena record's stored ids (0 = a nil
+// element, else handle + 1): the arena's `[N?]` needs no `[]Opt[handle]` to be built.
+func StoreNodeRefIDArray(b *Builder, ids []uint64, storeRef func(*Builder, uint64) NodeStoreRef) int {
+	refs := make([]Opt[NodeStoreRef], 0, len(ids))
+	for i := len(ids) - 1; i >= 0; i-- {
+		if ids[i] != 0 {
+			refs = append(refs, Some(storeRef(b, ids[i])))
+		} else {
+			refs = append(refs, None[NodeStoreRef]())
+		}
+	}
+	return b.storeNodeRefSlots(refs, len(ids))
+}
+
+// storeNodeRefSlots writes the slot table of a node-ref array whose elements are stored
+// (refs in reverse order) and returns its count word.
+func (b *Builder) storeNodeRefSlots(refs []Opt[NodeStoreRef], n int) int {
 	cur := b.cursor
 	wc, hasPending := 0, false
 	for _, r := range refs {
@@ -942,13 +1212,40 @@ func StoreNodeRefArray[T any](b *Builder, elems []Opt[T], storeRef func(*Builder
 			b.addLateBinding(r.V.Key, lateBind{cursorAt: b.cursor, base: 0, arrayEnd: cur, es: es})
 		}
 	}
-	return b.StoreLEB(uint64(len(elems))<<2 | uint64(wc))
+	return b.StoreLEB(uint64(n)<<2 | uint64(wc))
 }
 
 // StoreFixedArray stores `[LEB count][elems]` with each element via `each` (reversed).
 func StoreFixedArray[T any](b *Builder, elems []T, each func(*Builder, T)) int {
 	for i := len(elems) - 1; i >= 0; i-- {
 		each(b, elems[i])
+	}
+	return b.StoreLEB(uint64(len(elems)))
+}
+
+// FixedLE is every element type whose regular / frozen array is its values, little-endian,
+// one after another.
+type FixedLE interface {
+	~uint8 | ~int8 | ~uint16 | ~int16 | ~uint32 | ~int32 | ~uint64 | ~int64 | ~float32 | ~float64
+}
+
+var hostLE = binary.NativeEndian.Uint16([]byte{1, 0}) == 1
+
+// StoreFixedLE is StoreFixedArray for those types, written as ONE block: one reservation
+// and one copy where StoreFixedArray made a call and a bounds check per element.
+func StoreFixedLE[T FixedLE](b *Builder, elems []T) int {
+	if n := len(elems); n > 0 {
+		sz := int(unsafe.Sizeof(elems[0]))
+		p := b.wpos(n * sz)
+		dst := b.buf[p : p+n*sz]
+		copy(dst, unsafe.Slice((*byte)(unsafe.Pointer(&elems[0])), n*sz))
+		if !hostLE && sz > 1 {
+			for e := 0; e < len(dst); e += sz {
+				for l, r := e, e+sz-1; l < r; l, r = l+1, r-1 {
+					dst[l], dst[r] = dst[r], dst[l]
+				}
+			}
+		}
 	}
 	return b.StoreLEB(uint64(len(elems)))
 }
@@ -1813,10 +2110,12 @@ func StorePackedComplexArrayPlain[T any](b *Builder, elems []T, storeElem func(*
 }
 
 func StorePtrTableArrayPlain[T any](b *Builder, elems []T, storeElem func(*Builder, T) int) int {
-	offs := make([]int, 0, len(elems))
+	base := len(b.offStack)
 	for i := len(elems) - 1; i >= 0; i-- {
-		offs = append(offs, storeElem(b, elems[i]))
+		off := storeElem(b, elems[i]) // may push and pop above `base`
+		b.offStack = append(b.offStack, off)
 	}
+	offs := b.offStack[base:]
 	cur := b.cursor
 	wc := 0
 	for _, off := range offs {
@@ -1825,37 +2124,83 @@ func StorePtrTableArrayPlain[T any](b *Builder, elems []T, storeElem func(*Build
 	for _, off := range offs {
 		b.storeUintWc(uint64(cur-off+1), wc)
 	}
+	b.offStack = b.offStack[:base]
 	return b.StoreLEB(uint64(len(elems))<<2 | uint64(wc))
 }
 
 func StoreNodeRefArrayPlain[T any](b *Builder, elems []T, storeRef func(*Builder, T) NodeStoreRef) int {
-	refs := make([]NodeStoreRef, 0, len(elems))
+	base := len(b.refStack)
 	for i := len(elems) - 1; i >= 0; i-- {
-		refs = append(refs, storeRef(b, elems[i]))
+		r := storeRef(b, elems[i]) // may push and pop above `base`
+		b.refStack = append(b.refStack, r)
 	}
+	return b.RefsEnd(base)
+}
+
+// RefsBegin / RefsPush / RefsEnd store a plain array of node references without a callback:
+// mark, push each element's reference LAST ELEMENT FIRST (storing an element may store
+// nested arrays; they push and pop above the mark), then RefsEnd writes the array. What
+// StoreNodeRefArrayPlain does, for a caller that can loop itself.
+func (b *Builder) RefsBegin() int { return len(b.refStack) }
+
+func (b *Builder) RefsPush(r NodeStoreRef) { b.refStack = append(b.refStack, r) }
+
+func (b *Builder) RefsEnd(base int) int {
+	refs := b.refStack[base:]
+	n := len(refs)
 	cur := b.cursor
-	wc, hasPending := 0, false
-	for _, r := range refs {
-		if r.Pending {
+	// Every stored node lies behind the cursor, so the widest distance is to the smallest
+	// offset: one comparison per element instead of a width code per element.
+	minOff, hasPending := cur, false
+	for i := range refs {
+		if refs[i].Pending {
 			hasPending = true
-		} else {
-			wc = max(wc, signedWidthCode(int64(cur-r.Off+1)))
+		} else if refs[i].Off < minOff {
+			minOff = refs[i].Off
 		}
 	}
-	reserveWc := bits.Len(uint(b.ReserveFieldPointerSize)) - 1
-	if hasPending && wc < reserveWc {
-		wc = reserveWc
+	wc := 0
+	if n > 0 {
+		wc = signedWidthCode(int64(cur - minOff + 1))
 	}
-	es := 1 << wc
-	for _, r := range refs {
-		if !r.Pending {
-			b.storeIntWc(int64(cur-r.Off+1), wc)
-			continue
+	if hasPending {
+		if reserveWc := bits.Len(uint(b.ReserveFieldPointerSize)) - 1; wc < reserveWc {
+			wc = reserveWc
 		}
-		b.storeZeros(es)
-		b.addLateBinding(r.Key, lateBind{cursorAt: b.cursor, base: 0, arrayEnd: cur, es: es})
+		es := 1 << wc
+		for _, r := range refs {
+			if !r.Pending {
+				b.storeIntWc(int64(cur-r.Off+1), wc)
+				continue
+			}
+			b.storeZeros(es)
+			b.addLateBinding(r.Key, lateBind{cursorAt: b.cursor, base: 0, arrayEnd: cur, es: es})
+		}
+	} else if n > 0 {
+		// One reservation; refs[0] is the LAST element and lands at the highest address.
+		p := b.wpos(n << wc)
+		dst := b.buf[p : p+n<<wc]
+		switch wc {
+		case 0:
+			for i := range refs {
+				dst[n-1-i] = byte(cur - refs[i].Off + 1)
+			}
+		case 1:
+			for i := range refs {
+				binary.LittleEndian.PutUint16(dst[(n-1-i)*2:], uint16(cur-refs[i].Off+1))
+			}
+		case 2:
+			for i := range refs {
+				binary.LittleEndian.PutUint32(dst[(n-1-i)*4:], uint32(cur-refs[i].Off+1))
+			}
+		default:
+			for i := range refs {
+				binary.LittleEndian.PutUint64(dst[(n-1-i)*8:], uint64(cur-refs[i].Off+1))
+			}
+		}
 	}
-	return b.StoreLEB(uint64(len(elems))<<2 | uint64(wc))
+	b.refStack = b.refStack[:base]
+	return b.StoreLEB(uint64(n)<<2 | uint64(wc))
 }
 
 // BoolU64 packs a bool into a generated union value's word-sized payload slot.
@@ -1877,11 +2222,28 @@ func ToOpts[T any](elems []T) []Opt[T] {
 // Reset rewinds the builder for another independent record (DataSink streaming).
 func (b *Builder) Reset() {
 	b.cursor = 0
-	clear(b.vtLookup)
-	clear(b.stringLookup)
-	clear(b.StructLookup)
-	clear(b.inProgress)
-	clear(b.lateBindings)
+	b.pass++
+	if b.pass == 0 { // wrapped: an entry of 2^32 resets ago must not look current
+		b.slots, b.pass = nil, 1
+	}
+	// Only what holds something: clearing a map costs even when it is empty, and a builder
+	// reset per record (a sink writer) never fills the dedup tables — measured as ~29% of a
+	// DataSink encode before the guards.
+	if len(b.vtLookup) > 0 {
+		clear(b.vtLookup)
+	}
+	if len(b.stringLookup) > 0 {
+		clear(b.stringLookup)
+	}
+	if len(b.StructLookup) > 0 {
+		clear(b.StructLookup)
+	}
+	if len(b.inProgress) > 0 {
+		clear(b.inProgress)
+	}
+	if len(b.lateBindings) > 0 {
+		clear(b.lateBindings)
+	}
 }
 
 // MakeData copies out the stored region.
@@ -2006,6 +2368,78 @@ func AlignedRegion(size, align int) []byte {
 	return buf[off : off+size : off+size]
 }
 
+// ── The seqlock's payload copies ─────────────────────────────────────────────────
+//
+// A seqlock reader copies while a writer may be writing, BY DESIGN: the counter decides
+// afterwards whether the copy was torn. With ordinary reads and writes that is a data
+// race under the Go memory model, whatever is done with the result. So every access to
+// the SHARED side goes through sync/atomic, a word at a time; the other side is private
+// to the caller and is accessed plainly. The shared side must start on a 4-byte boundary
+// (every seqlock region does: the counter is a u32) and, when the length is not a
+// multiple of 4, must extend to the end of the last word (the counter follows the
+// payload, so it does).
+
+func racyBase(shared []byte, n int, what string) unsafe.Pointer {
+	if len(shared) < (n+3)&^3 {
+		panic("dagr: " + what + ": the shared region is shorter than the copy's last word")
+	}
+	p := unsafe.Pointer(unsafe.SliceData(shared))
+	if uintptr(p)&3 != 0 {
+		panic("dagr: " + what + ": the shared region is not 4-byte aligned")
+	}
+	return p
+}
+
+// RacyLoad copies len(dst) bytes out of the shared region `src` into the private dst.
+func RacyLoad(dst, src []byte) {
+	n := len(dst)
+	if n == 0 {
+		return
+	}
+	p := racyBase(src, n, "RacyLoad")
+	i := 0
+	if uintptr(p)&7 == 0 {
+		for ; i+8 <= n; i += 8 {
+			binary.NativeEndian.PutUint64(dst[i:], atomic.LoadUint64((*uint64)(unsafe.Add(p, i))))
+		}
+	}
+	for ; i+4 <= n; i += 4 {
+		binary.NativeEndian.PutUint32(dst[i:], atomic.LoadUint32((*uint32)(unsafe.Add(p, i))))
+	}
+	if i < n {
+		var w [4]byte
+		binary.NativeEndian.PutUint32(w[:], atomic.LoadUint32((*uint32)(unsafe.Add(p, i))))
+		copy(dst[i:], w[:n-i])
+	}
+}
+
+// RacyStore copies the private src into the shared region `dst`. The bytes of the last
+// word past len(src) are written back as they were read: they must be nobody's (in a
+// seqlock region they are the padding in front of the counter).
+func RacyStore(dst, src []byte) {
+	n := len(src)
+	if n == 0 {
+		return
+	}
+	p := racyBase(dst, n, "RacyStore")
+	i := 0
+	if uintptr(p)&7 == 0 {
+		for ; i+8 <= n; i += 8 {
+			atomic.StoreUint64((*uint64)(unsafe.Add(p, i)), binary.NativeEndian.Uint64(src[i:]))
+		}
+	}
+	for ; i+4 <= n; i += 4 {
+		atomic.StoreUint32((*uint32)(unsafe.Add(p, i)), binary.NativeEndian.Uint32(src[i:]))
+	}
+	if i < n {
+		var w [4]byte
+		word := (*uint32)(unsafe.Add(p, i))
+		binary.NativeEndian.PutUint32(w[:], atomic.LoadUint32(word))
+		copy(w[:], src[i:])
+		atomic.StoreUint32(word, binary.NativeEndian.Uint32(w[:]))
+	}
+}
+
 // ── Spec-15 graph header framing ─────────────────────────────────────────────────
 
 // FrameWithHeader assembles `[LEB((rootOffset+len(header))<<2 | 0b01)][header][body]`:
@@ -2071,4 +2505,265 @@ func SinkRawPad(payload []byte, bo, base, n int) int {
 		}
 	}
 	return 0
+}
+
+// ── The forward path of a sink record (spec/37 §10.1) ─────────────────────────
+// A DataSink record whose fields are all bounded scalars has a size bound, so its Append
+// takes that much room ONCE (FwdRoom) and writes [type id][size][fields] FRONT TO BACK —
+// no builder, no store per field, no copy out of a builder. Each Fwd*Field writes the
+// bytes of the packed store the generated store{N} makes for that field kind: change one,
+// change both. `tag` is the field's even tag, index << 1; a raw form writes tag | 1.
+// Widths are in the function names, never parameters: every call stays small enough to
+// inline with its width constant.
+
+// FwdRoom is buf resliced to n bytes, its capacity grown when it has fewer.
+func FwdRoom(buf []byte, n int) []byte {
+	if cap(buf) < n {
+		return make([]byte, n, 2*n+64)
+	}
+	return buf[:n]
+}
+
+// FwdLEB writes v's LEB128 at buf[i:] and returns the position after it.
+func FwdLEB(buf []byte, i int, v uint64) int {
+	for v >= 0x80 {
+		buf[i] = byte(v) | 0x80
+		v >>= 7
+		i++
+	}
+	buf[i] = byte(v)
+	return i + 1
+}
+
+// FwdU16Field / FwdU32Field / FwdU64Field: [tag][LEB] when the LEB is shorter than the
+// width (and the field is not raw), else [tag|1][width bytes].
+func FwdU16Field(buf []byte, i int, v, tag uint64, raw bool) int {
+	if !raw && LebLength(v) < 2 {
+		return FwdLEB(buf, FwdLEB(buf, i, tag), v)
+	}
+	i = FwdLEB(buf, i, tag|1)
+	binary.LittleEndian.PutUint16(buf[i:], uint16(v))
+	return i + 2
+}
+
+func FwdU32Field(buf []byte, i int, v, tag uint64, raw bool) int {
+	if !raw && LebLength(v) < 4 {
+		return FwdLEB(buf, FwdLEB(buf, i, tag), v)
+	}
+	i = FwdLEB(buf, i, tag|1)
+	binary.LittleEndian.PutUint32(buf[i:], uint32(v))
+	return i + 4
+}
+
+func FwdU64Field(buf []byte, i int, v, tag uint64, raw bool) int {
+	if !raw && LebLength(v) < 8 {
+		return FwdLEB(buf, FwdLEB(buf, i, tag), v)
+	}
+	i = FwdLEB(buf, i, tag|1)
+	binary.LittleEndian.PutUint64(buf[i:], v)
+	return i + 8
+}
+
+// FwdI16Field / FwdI32Field / FwdI64Field: as the unsigned forms over the ZigZag LEB; the
+// fixed form is the two's complement in the width.
+func FwdI16Field(buf []byte, i int, v int64, tag uint64, raw bool) int {
+	if zz := ToZigZag(v); !raw && LebLength(zz) < 2 {
+		return FwdLEB(buf, FwdLEB(buf, i, tag), zz)
+	}
+	i = FwdLEB(buf, i, tag|1)
+	binary.LittleEndian.PutUint16(buf[i:], uint16(v))
+	return i + 2
+}
+
+func FwdI32Field(buf []byte, i int, v int64, tag uint64, raw bool) int {
+	if zz := ToZigZag(v); !raw && LebLength(zz) < 4 {
+		return FwdLEB(buf, FwdLEB(buf, i, tag), zz)
+	}
+	i = FwdLEB(buf, i, tag|1)
+	binary.LittleEndian.PutUint32(buf[i:], uint32(v))
+	return i + 4
+}
+
+func FwdI64Field(buf []byte, i int, v int64, tag uint64, raw bool) int {
+	if zz := ToZigZag(v); !raw && LebLength(zz) < 8 {
+		return FwdLEB(buf, FwdLEB(buf, i, tag), zz)
+	}
+	i = FwdLEB(buf, i, tag|1)
+	binary.LittleEndian.PutUint64(buf[i:], uint64(v))
+	return i + 8
+}
+
+// FwdByteField is [tag|1][byte]: u8, i8, bool and byte-wide enums.
+func FwdByteField(buf []byte, i int, v byte, tag uint64) int {
+	i = FwdLEB(buf, i, tag|1)
+	buf[i] = v
+	return i + 1
+}
+
+// FwdRawF32Field / FwdRawF64Field: a `raw` float (spec 39), [tag|1][4 / 8 bytes].
+func FwdRawF32Field(buf []byte, i int, v float32, tag uint64) int {
+	i = FwdLEB(buf, i, tag|1)
+	binary.LittleEndian.PutUint32(buf[i:], math.Float32bits(v))
+	return i + 4
+}
+
+func FwdRawF64Field(buf []byte, i int, v float64, tag uint64) int {
+	i = FwdLEB(buf, i, tag|1)
+	binary.LittleEndian.PutUint64(buf[i:], math.Float64bits(v))
+	return i + 8
+}
+
+// FwdHalfField is StorePackedF16Scalar behind its tag: ±0, NaN and ±infinity as one byte
+// under the even tag, else the two bytes under the odd one.
+func FwdHalfField(buf []byte, i int, v float32, isBf16 bool, tag uint64) int {
+	bitsv := math.Float32bits(v)
+	var special byte = 0xff
+	switch {
+	case bitsv == 0:
+		special = 0x00
+	case bitsv == 0x80000000:
+		special = 0x01
+	case v != v:
+		special = 0x04
+	case math.IsInf(float64(v), 1):
+		special = 0x02
+	case math.IsInf(float64(v), -1):
+		special = 0x03
+	}
+	if special != 0xff {
+		i = FwdLEB(buf, i, tag)
+		buf[i] = special
+		return i + 1
+	}
+	i = FwdLEB(buf, i, tag|1)
+	if isBf16 {
+		binary.LittleEndian.PutUint16(buf[i:], F32ToBf16Bits(v))
+	} else {
+		binary.LittleEndian.PutUint16(buf[i:], F32ToF16Bits(v))
+	}
+	return i + 2
+}
+
+// FwdF32Field / FwdF64Field are StorePackedFloat32 / StorePackedFloat64 behind their tag:
+// the tag's length does not depend on its raw bit, so the payload goes first, after room
+// for the tag, and the tag is written once the form is known.
+func FwdF32Field(buf []byte, i int, v float32, tag uint64) int {
+	tl := LebLength(tag)
+	p, raw := fwdPackedFloat32(buf, i+tl, v)
+	if raw {
+		tag |= 1
+	}
+	FwdLEB(buf, i, tag)
+	return p
+}
+
+func FwdF64Field(buf []byte, i int, v float64, tag uint64) int {
+	tl := LebLength(tag)
+	p, raw := fwdPackedFloat64(buf, i+tl, v)
+	if raw {
+		tag |= 1
+	}
+	FwdLEB(buf, i, tag)
+	return p
+}
+
+// fwdPackedFloat64 is putPackedFloat64At (a field, not an element) written forward.
+func fwdPackedFloat64(buf []byte, i int, v float64) (int, bool) {
+	bitsv := math.Float64bits(v)
+	var special byte = 0xff
+	switch {
+	case bitsv == 0:
+		special = 0x00
+	case bitsv == 0x8000000000000000:
+		special = 0x01
+	case v != v:
+		special = 0x04
+	case math.IsInf(v, 1):
+		special = 0x02
+	case math.IsInf(v, -1):
+		special = 0x03
+	}
+	if special != 0xff {
+		buf[i] = special
+		return i + 1, false
+	}
+	if v == math.Trunc(v) && math.Abs(v) < 1<<48 {
+		if zz := ToZigZag(int64(v)); LebLength(zz) <= 7 {
+			buf[i] = 0x05
+			return FwdLEB(buf, i+1, zz), false
+		}
+	}
+	if f32 := float32(v); float64(f32) == v {
+		if h, ok := F32ToF16BitsExact(f32); ok {
+			buf[i] = 0x06
+			binary.LittleEndian.PutUint16(buf[i+1:], h)
+			return i + 3, false
+		}
+		buf[i] = 0x07
+		binary.LittleEndian.PutUint32(buf[i+1:], math.Float32bits(f32))
+		return i + 5, false
+	}
+	binary.LittleEndian.PutUint64(buf[i:], bitsv)
+	return i + 8, true
+}
+
+// fwdPackedFloat32 is putPackedFloat32At (a field, not an element) written forward.
+func fwdPackedFloat32(buf []byte, i int, v float32) (int, bool) {
+	bitsv := math.Float32bits(v)
+	var special byte = 0xff
+	switch {
+	case bitsv == 0:
+		special = 0x00
+	case bitsv == 0x80000000:
+		special = 0x01
+	case v != v:
+		special = 0x04
+	case math.IsInf(float64(v), 1):
+		special = 0x02
+	case math.IsInf(float64(v), -1):
+		special = 0x03
+	}
+	if special != 0xff {
+		buf[i] = special
+		return i + 1, false
+	}
+	if v == float32(math.Trunc(float64(v))) && math.Abs(float64(v)) < 1<<21 {
+		if zz := ToZigZag(int64(v)); LebLength(zz) <= 3 {
+			buf[i] = 0x05
+			return FwdLEB(buf, i+1, zz), false
+		}
+	}
+	if h, ok := F32ToF16BitsExact(v); ok {
+		buf[i] = 0x06
+		binary.LittleEndian.PutUint16(buf[i+1:], h)
+		return i + 3, false
+	}
+	binary.LittleEndian.PutUint32(buf[i:], bitsv)
+	return i + 4, true
+}
+
+// FwdFinish puts [type id][size] in front of the fields at buf[lead:p] — moving them up
+// when the size is shorter than its bound — and, doubly linked, the span (an RLEB: the LEB
+// bytes last first) behind them; the record's bytes.
+func FwdFinish(buf []byte, lead, p int, typeID uint64, doublyLinked bool) []byte {
+	body := p - lead
+	q := FwdLEB(buf, FwdLEB(buf, 0, typeID), uint64(body))
+	if q != lead {
+		copy(buf[q:], buf[lead:p])
+	}
+	end := q + body
+	if doublyLinked {
+		span := uint64(end)
+		n := LebLength(span)
+		for k := n - 1; k >= 0; k-- {
+			low := byte(span & 0x7f)
+			span >>= 7
+			if span != 0 {
+				low |= 0x80
+			}
+			buf[end+k] = low
+		}
+		end += n
+	}
+	return buf[:end]
 }
