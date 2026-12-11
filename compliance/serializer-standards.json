@@ -89,6 +89,16 @@
       "orjson": [
         "json"
       ],
+      "ujson": [
+        "json"
+      ],
+      "ormsgpack": [
+        "msgpack"
+      ],
+      "tomlkit": [
+        "toml"
+      ],
+      "marshal": [],
       "msgspec": [
         "json"
       ],
@@ -216,6 +226,12 @@
       "js-yaml": [
         "yaml"
       ],
+      "yaml": [
+        "yaml"
+      ],
+      "smol-toml": [
+        "toml"
+      ],
       "@msgpack/msgpack": [
         "msgpack"
       ],
@@ -321,6 +337,9 @@
         "json"
       ],
       "goccy/go-yaml": [
+        "yaml"
+      ],
+      "go-yaml": [
         "yaml"
       ],
       "fxamacker/cbor": [
@@ -625,6 +644,12 @@
       "MessagePack-CSharp": [
         "msgpack"
       ],
+      "MongoDB.Bson": [
+        "bson"
+      ],
+      "Dahomey.Cbor": [
+        "cbor"
+      ],
       "Amazon.IonDotnet": [
         "ion"
       ],
@@ -728,6 +753,10 @@
       "serde_yaml": [
         "yaml"
       ],
+      "toml": [
+        "toml"
+      ],
+      "ron": [],
       "ciborium": [
         "cbor"
       ],

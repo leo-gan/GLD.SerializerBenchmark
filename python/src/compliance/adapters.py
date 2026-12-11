@@ -100,6 +100,36 @@ def _orjson_encode(obj: Any) -> bytes:
     return orjson.dumps(obj)
 
 
+def _ujson_decode(data: bytes) -> Any:
+    import ujson
+
+    return ujson.loads(data)
+
+
+def _ujson_encode(obj: Any) -> bytes:
+    import ujson
+
+    return ujson.dumps(obj, ensure_ascii=False).encode("utf-8")
+
+
+def _ormsgpack_decode(data: bytes) -> Any:
+    import ormsgpack
+
+    return ormsgpack.unpackb(data)
+
+
+def _ormsgpack_encode(obj: Any) -> bytes:
+    import ormsgpack
+
+    return ormsgpack.packb(obj)
+
+
+def _tomlkit_decode(data: bytes) -> Any:
+    import tomlkit
+
+    return tomlkit.loads(data.decode("utf-8"))
+
+
 def _msgspec_json_decode(data: bytes) -> Any:
     import msgspec
 
@@ -478,6 +508,7 @@ def builtin_adapters() -> list[Adapter]:
     specs: list[tuple[str, str, DecodeFn, EncodeFn | None, str, str]] = [
         ("json", "json", _json_stdlib_decode, _json_stdlib_encode, "Python stdlib json", "stdlib"),
         ("orjson", "json", _orjson_decode, _orjson_encode, "orjson", "orjson"),
+        ("ujson", "json", _ujson_decode, _ujson_encode, "ujson", "ujson"),
         ("msgspec", "json", _msgspec_json_decode, _msgspec_json_encode, "msgspec.json", "msgspec"),
         ("rapidjson", "json", _rapidjson_decode, _rapidjson_encode, "python-rapidjson", "python-rapidjson"),
         ("pydantic", "json", _pydantic_decode, None, "pydantic TypeAdapter(Any).validate_json", "pydantic"),
@@ -488,8 +519,10 @@ def builtin_adapters() -> list[Adapter]:
         ("toons", "toon", _toons_decode, None, "toons.loads", "toons"),
         ("ctoon", "toon", _ctoon_decode, None, "ctoon.loads", "ctoon"),
         ("tomllib", "toml", _toml_decode, None, "Python 3.11+ tomllib (TOML 1.0)", "stdlib"),
+        ("tomlkit", "toml", _tomlkit_decode, None, "tomlkit TOML 1.0", "tomlkit"),
         ("cbor2", "cbor", _cbor2_decode, _cbor2_encode, "cbor2", "cbor2"),
         ("msgpack", "msgpack", _msgpack_decode, _msgpack_encode, "msgpack (use_bin_type=True)", "msgpack"),
+        ("ormsgpack", "msgpack", _ormsgpack_decode, _ormsgpack_encode, "ormsgpack", "ormsgpack"),
         (
             "msgspec-msgpack",
             "msgpack",

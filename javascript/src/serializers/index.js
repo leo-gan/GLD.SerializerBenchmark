@@ -13,6 +13,7 @@ import { schemaSerializers } from './schema.js';
 import { nativeSerializers } from './native.js';
 import { modernSerializers } from './modern.js';
 import { yamlSerializers } from './yaml.js';
+import { tomlSerializers } from './toml.js';
 import { toonSerializers } from './toon.js';
 import { dagrSerializers } from './dagr.js';
 import { columnarSerializers } from './columnar.js';
@@ -30,6 +31,7 @@ export const ALL_SERIALIZERS = [
   ...nativeSerializers(),
   ...modernSerializers(),
   ...yamlSerializers(),
+  ...tomlSerializers(),
   ...toonSerializers(),
   ...dagrSerializers(),
   ...columnarSerializers(),

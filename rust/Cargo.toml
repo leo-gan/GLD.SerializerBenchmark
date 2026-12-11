@@ -49,6 +49,8 @@ rand = "0.8"
 rand_pcg = "0.3"
 sha2 = "0.10"
 serde_yaml = "0.9"
+toml = "1"
+ron = "0.12"
 flate2 = "1"
 zstd = "0.13"
 # Columnar rows. Exact 60.2.0 (caret would float to 60.x).

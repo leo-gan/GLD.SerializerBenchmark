@@ -50,6 +50,8 @@ mod sbe_ser;
 mod safetensors_ser;
 mod ctoon;
 mod toon;
+mod ron_ser;
+mod toml_ser;
 mod tru_toon;
 mod yaml;
 
@@ -68,6 +70,8 @@ use prost_ser::ProstSer;
 use sbe_ser::SbeSer;
 use ctoon::Ctoon;
 use toon::ToonFormat;
+use ron_ser::RonSer;
+use toml_ser::TomlSer;
 use tru_toon::TruToon;
 use yaml::SerdeYaml;
 
@@ -250,6 +254,8 @@ pub fn all_serializers() -> Vec<Box<dyn BenchSerializer>> {
         Box::new(NanoserdeSer::default()),
         Box::new(SpeedySer::default()),
         Box::new(SerdeYaml::default()),
+        Box::new(TomlSer::default()),
+        Box::new(RonSer::default()),
         Box::new(ToonFormat::default()),
         Box::new(Ctoon::default()),
         Box::new(TruToon::default()),
@@ -321,7 +327,7 @@ mod tests {
         let mut ok = 0;
         let all = all_serializers();
         let extra = usize::from(cfg!(has_kiln_asm));
-        assert_eq!(all.len(), 34 + extra);
+        assert_eq!(all.len(), 36 + extra);
         for mut ser in all_serializers() {
             if !ser.supports("message") {
                 continue;
@@ -330,7 +336,7 @@ mod tests {
             ok += 1;
         }
         // Columnar rows and HDF5 do not support message. scuffle-amf0 and the TOON rows do.
-        assert_eq!(ok, 28 + extra);
+        assert_eq!(ok, 30 + extra);
     }
 
     #[test]

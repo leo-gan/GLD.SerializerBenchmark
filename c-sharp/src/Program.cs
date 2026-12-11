@@ -103,6 +103,8 @@ namespace GLD.SerializerBenchmark
                 new FastJsonSerializer(),
                 new JsonNetHelperSerializer(),
                 new JsonNetSerializer(),
+                new MongoDBBsonSerializerSer(),
+                new DahomeyCborSerializerSer(),
                 new FsPicklerBinarySerializer(),
                 new FsPicklerJsonSerializer(),
                 new NetJSONSer(),

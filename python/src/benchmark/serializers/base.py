@@ -80,7 +80,7 @@ class Serializer(ABC):
     def version(self) -> str:
         """Installed library version written to CSV after SerializerName."""
         dist = self.package_name if self.package_name is not None else self.name
-        if dist in ("json", "stdlib-json", "pickle"):
+        if dist in ("json", "stdlib-json", "pickle", "plistlib", "marshal"):
             return f"python-{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
         return installed_package_version(dist)
 

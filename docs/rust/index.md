@@ -47,6 +47,7 @@ Rust compiles ahead of time to native machine code (`cargo build --release`) wit
 | [prost](https://github.com/tokio-rs/prost) | `protobuf` | `suite`, `columnar` | `adapted` | `prost-build` messages converted in untimed `prepare_many`; timed `encode` / `decode` |
 | [rkyv](https://github.com/rkyv/rkyv) | `custom` | `suite` | `adapted` | `rkyv` 0.8 `Archive` on structs; timed deserialize materializes owned `T` for fidelity |
 | [rmp-serde](https://github.com/3Hren/msgpack-rust) | `msgpack` | `suite` | `adapted` | `rmp-serde` `to_vec_named` (named MessagePack maps) |
+| [ron](https://github.com/ron-rs/ron) | `custom` | `suite` | `native` | `ron` via `serde` (`to_io_writer` / `from_reader`) |
 | [safetensors](https://github.com/huggingface/safetensors) | `safetensors` | `tensor` | `adapted` | `serialize` / `SafeTensors::deserialize`. `tensor_view` borrows the payload |
 | [sbe](https://github.com/aeron-io/simple-binary-encoding) | `sbe` | `columnar` | `adapted` | `sbe-tool` 1.40.2 flyweight filled in `serialize` (`nested_table` unsupported); version reports generator |
 | [scuffle-amf0](https://github.com/scufflecloud/scuffle) | `amf0` | `suite` | `native` | Pure-Rust AMF0 via `serde` (no object references) |
@@ -56,6 +57,7 @@ Rust compiles ahead of time to native machine code (`cargo build --release`) wit
 | [simd-json](https://github.com/simd-lite/simd-json) | `json` | `suite` | `adapted` | SIMD JSON parse on decode; encode uses `serde_json` |
 | [sonic-rs](https://github.com/cloudwego/sonic-rs) | `json` | `suite` | `adapted` | `serde`-compatible SIMD JSON encoder and parser |
 | [speedy](https://github.com/koute/speedy) | `custom` | `suite` | `adapted` | Direct `Writable` / `Readable` fixed-width binary traits |
+| [toml](https://github.com/toml-rs/toml) | `toml` | `suite` | `adapted` | `toml` via `serde` (`to_string` / `from_str`) |
 | [toon-format](https://github.com/toon-format/toon-rust) | `toon` | `suite` | `adapted` | Official Rust TOON crate via `serde` (`encode_default` / `decode_default`); size in UTF-8 bytes |
 | [tru](https://github.com/Dicklesworthstone/toon_rust) | `toon` | `suite` | `adapted` | `toon_rust` (`tru`) `encode` / `try_decode`; size in UTF-8 bytes |
 
@@ -88,6 +90,7 @@ Rust compiles ahead of time to native machine code (`cargo build --release`) wit
     - **[prost](https://github.com/tokio-rs/prost)** — prost is the de-facto Protocol Buffers implementation for Rust (tokio-rs). The problem was that Google does not ship an official Rust runtime. prost-build generates Rust from `.proto` and times encode/decode on those messages.
     - **[rkyv](https://github.com/rkyv/rkyv)** — rkyv is a zero-copy deserialization framework for Rust. The problem was that even fast binary codecs still allocate an owned value on decode. rkyv archives data so it can be accessed in place; this suite still materializes owned `T` for fidelity.
     - **[rmp-serde](https://github.com/3Hren/msgpack-rust)** — rmp-serde is MessagePack for serde (msgpack-rust). MessagePack exists as compact binary JSON. This crate maps serde types to named MessagePack maps.
+    - **[ron](https://github.com/ron-rs/ron)** — RON (Rusty Object Notation) is a Rust text format with a richer type model than JSON. It exists so Rust programs can store structs in a readable file. This row times the ron crate on the suite structs. It is not a cross-language standard.
     - **[safetensors](https://github.com/huggingface/safetensors)** — Safetensors stores named tensors. It was created so model weights could be saved without running pickle. A JSON header names each tensor, and the tensor bytes follow. This row times that bytes path on the tensor data set. Times serialize and SafeTensors::deserialize. tensor_view borrows the payload. request is not timed.
     - **[sbe](https://github.com/aeron-io/simple-binary-encoding)** — SBE (Simple Binary Encoding) was created for word-aligned financial messages: a fixed block, then repeating groups, then variable-length data. The problem was tag/length codecs that touch every field on the hot path. This row fills the sbe-tool 1.40.2 Rust flyweight inside serialize. The logged version is the generator, not the vendored crate 0.1.0. It encodes table, table_project, and signal. nested_table is not an SBE body. The signal wire order is fixed fields, then the legs group, then symbol and venue. No compliance decoder.
     - **[scuffle-amf0](https://github.com/scufflecloud/scuffle)** — scuffle-amf0 is a pure-Rust AMF0 encoder and decoder from the Scuffle RTMP stack. AMF0 is the command encoding inside RTMP. The timed path is to_bytes and from_slice through Serde. The crate does not write object references.
@@ -97,6 +100,7 @@ Rust compiles ahead of time to native machine code (`cargo build --release`) wit
     - **[simd-json](https://github.com/simd-lite/simd-json)** — simd-json is a SIMD JSON parser for Rust (the simdjson port). The problem was parse speed vs serde_json. This row uses SIMD for parse; serialize still goes through serde_json.
     - **[sonic-rs](https://github.com/cloudwego/sonic-rs)** — sonic-rs is a SIMD-oriented JSON library for Rust, in the same family as ByteDance sonic. The problem was JSON cost on the hot path. It offers a serde-compatible encode/decode.
     - **[speedy](https://github.com/koute/speedy)** — speedy is a fast binary framework for Rust with its own Writable/Readable traits. It was written to beat generic serde binaries on the encode/decode hot path.
+    - **[toml](https://github.com/toml-rs/toml)** — toml is the usual Serde TOML crate. TOML was created as an obvious config language without YAML indentation. This row times toml::to_string and from_str on the suite structs.
     - **[toon-format](https://github.com/toon-format/toon-rust)** — toon-format is the official Rust codec for TOON, with Serde. The timed path is encode_default and decode_default of the suite value. The stream path writes that UTF-8 buffer. The Size column is the byte length, not a token count.
     - **[tru](https://github.com/Dicklesworthstone/toon_rust)** — tru is the published crate for Dicklesworthstone's TOON codec. The library name is toon. The timed path is encode and try_decode of the JSON value. The Size column is the UTF-8 byte length.
 

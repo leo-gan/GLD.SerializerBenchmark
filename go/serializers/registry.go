@@ -29,6 +29,7 @@ func All() []BenchSerializer {
 		newGldKilnAsm(),
 		// Text document formats
 		newGoccyYAML(),
+		newGoYAML(),
 		newToonGo(),
 		newPelletierTOML(),
 		// Schema / IDL

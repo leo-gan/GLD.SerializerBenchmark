@@ -22,6 +22,8 @@ using Apache.Arrow.Ipc;
 using Parquet;
 using Parquet.Schema;
 using PureHDF;
+using Dahomey.Cbor;
+using MongoDB.Bson.Serialization;
 
 namespace GLD.SerializerBenchmark
 {
@@ -268,6 +270,8 @@ namespace GLD.SerializerBenchmark
                 new("Corvus.Toon", "toon", SerializerVersionRegistry.Resolve("Corvus.Toon"), DecodeCorvusToon),
                 new("SharpYaml", "yaml", SerializerVersionRegistry.Resolve("SharpYaml"), DecodeSharpYaml),
                 new("MessagePack-CSharp", "msgpack", SerializerVersionRegistry.Resolve("MessagePack-CSharp"), (b, _) => MessagePack.MessagePackSerializer.Deserialize<object>(b)),
+                new("MongoDB.Bson", "bson", SerializerVersionRegistry.Resolve("MongoDB.Bson"), (b, _) => BsonSerializer.Deserialize(b, typeof(object))),
+                new("Dahomey.Cbor", "cbor", SerializerVersionRegistry.Resolve("Dahomey.Cbor"), (b, _) => Cbor.Deserialize(typeof(object), b, new CborOptions())),
                 new("Amazon.IonDotnet", "ion", SerializerVersionRegistry.Resolve("Amazon.IonDotnet"), DecodeIon),
                 new("Nerdbank.MessagePack", "msgpack", SerializerVersionRegistry.Resolve("Nerdbank.MessagePack"), DecodeNerdbankMessagePack),
                 new("Google.Protobuf", "protobuf", SerializerVersionRegistry.Resolve("Google.Protobuf"), DecodeGoogleProtobuf),
