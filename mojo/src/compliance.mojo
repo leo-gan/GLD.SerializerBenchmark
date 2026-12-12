@@ -1,6 +1,7 @@
 """Mojo compliance runner — same catalog as the other languages."""
 
 from std.collections import List, Span
+from std.memory import unsafe_memcpy
 from std.os.process import Process
 from std.sys import argv
 from emberjson import parse, to_string
@@ -36,7 +37,7 @@ from fb_wire.verify import verify_file_identifier, verify_root
 from arrow_wire.ipc import decode_ipc_stream
 from parquet_wire.decode import decode_table
 from hdf5 import VERSION, read_bp5, read_cdf1, read_hdf5, read_nc4, write_bp5
-from kiln import decode_framed, decode_value, read_f64, schema_from_json
+from kiln import DTYPE_F64, TensorDir, decode, decode_framed, decode_value, schema_from_json
 from kiln.error import KilnError
 from kiln.schema import (
     TY_BOOL,
@@ -661,25 +662,45 @@ def _raise_kiln(e: KilnError) raises:
     raise Error(text)
 
 
+def _tensor_f64s(dir: TensorDir) raises -> List[Float64]:
+    if len(dir.items) != 1 or dir.items[0].dtype != DTYPE_F64:
+        raise Error("decoded value does not match")
+    var raw = dir.items[0].data.copy()
+    if len(raw) % 8 != 0:
+        raise Error("decoded value does not match")
+    var n = len(raw) // 8
+    var out = List[Float64](unsafe_uninit_length=n)
+    if n > 0:
+        unsafe_memcpy(
+            dest=out.unsafe_ptr().unsafe_bitcast[UInt8](),
+            src=raw.unsafe_ptr(),
+            count=n * 8,
+        )
+    return out^
+
+
 def _try_kiln_tensor(buf: List[Byte], has_decoded: Bool, decoded_json: String) raises:
-    var got = List[Float64]()
+    var got = TensorDir()
     try:
-        got = read_f64(Span(buf))
+        got = decode[TensorDir](Span(buf))
     except e:
         _raise_kiln(e)
     if not has_decoded:
         return
     var expected = parse(decoded_json)
-    if not expected.is_array() or len(got) != len(expected.array()):
+    if not expected.is_array():
+        return
+    var nums = _tensor_f64s(got)
+    if len(nums) != len(expected.array()):
         raise Error("decoded value does not match")
     var i = 0
-    while i < len(got):
+    while i < len(nums):
         var want = expected.array()[i].copy()
         var same = False
         if want.is_float():
-            same = got[i] == want.float()
+            same = nums[i] == want.float()
         elif want.is_int() or want.is_uint():
-            same = got[i] == Float64(want.int())
+            same = nums[i] == Float64(want.int())
         if not same:
             raise Error("decoded value does not match")
         i += 1
@@ -716,7 +737,7 @@ def _try_kiln_value(buf: List[Byte], schema_json: String, has_decoded: Bool, dec
 
 
 def _try_kiln(buf: List[Byte], schema: String, has_decoded: Bool, decoded_json: String) raises:
-    if schema == "\"tensor\"":
+    if schema == "\"tensor\"" or schema == "\"tensor-v2\"":
         _try_kiln_tensor(buf, has_decoded, decoded_json)
         return
     if schema == "\"frame\"":
