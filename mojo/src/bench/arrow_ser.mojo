@@ -587,7 +587,7 @@ struct ArrowIpcSer:
         self.version = "0.2.0"
 
     def name(self) -> String:
-        return "arrow-ipc"
+        return "gld-arrow"
 
     def serialize_bytes(self, fx: Fixture) raises -> List[Byte]:
         if fx.type_id == "table" or fx.type_id == "table_project":
@@ -596,7 +596,7 @@ struct ArrowIpcSer:
             return _nested_batch(fx)
         if fx.type_id == "signal":
             return _signal_batch(fx)
-        raise Error("arrow-ipc does not support " + fx.type_id)
+        raise Error("gld-arrow does not support " + fx.type_id)
 
     def deserialize_bytes(self, fx: Fixture, data: List[Byte]) raises -> Fixture:
         var c = decode_ipc_stream(Span(data))
@@ -626,7 +626,7 @@ struct ArrowIpcSer:
             out.signals = _read_signals(c)
             out.n = len(out.signals)
             return out^
-        raise Error("arrow-ipc does not support " + fx.type_id)
+        raise Error("gld-arrow does not support " + fx.type_id)
 
     def check(self, fx: Fixture, data: List[Byte]) raises -> Bool:
         return fidelity(fx, self.deserialize_bytes(fx, data))

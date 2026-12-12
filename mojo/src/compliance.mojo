@@ -1093,12 +1093,12 @@ def main() raises:
                 sers.append("gld-smile")
                 vers.append("0.2.0")
             elif fmt == "arrow":
-                sers.append("arrow-ipc")
+                sers.append("gld-arrow")
                 vers.append("0.2.0")
             elif fmt == "parquet":
-                sers.append("parquet")
+                sers.append("gld-parquet")
                 vers.append("0.2.0")
-                sers.append("parquet-uncompressed")
+                sers.append("gld-parquet-uncompressed")
                 vers.append("0.2.0")
             elif fmt == "hdf5":
                 sers.append("gld-hdf5")

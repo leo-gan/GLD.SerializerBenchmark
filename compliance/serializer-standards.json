@@ -1181,13 +1181,13 @@
       "gld-yaml": [
         "yaml"
       ],
-      "arrow-ipc": [
+      "gld-arrow": [
         "arrow"
       ],
-      "parquet": [
+      "gld-parquet": [
         "parquet"
       ],
-      "parquet-uncompressed": [
+      "gld-parquet-uncompressed": [
         "parquet"
       ],
       "gld-hdf5": [
