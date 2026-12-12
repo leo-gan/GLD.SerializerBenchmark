@@ -1,0 +1,7713 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Fair multi-language serializer benchmarks — live dashboard, course, and open methodology.">
+      
+      
+      
+        <link rel="canonical" href="https://leo-gan.github.io/GLD.SerializerBenchmark/analysis/kiln-asm/">
+      
+      
+        <link rel="prev" href="../call-sites/zig-std-json-vs-serde-json/">
+      
+      
+        <link rel="next" href="../ADDING_A_SERIALIZER/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Kiln in assembly - Multi-Language Serializer Benchmark</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/languages-nav.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/sidebar-nav.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/academic.css">
+    
+      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="deep-purple">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#kiln-in-assembly" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Multi-Language Serializer Benchmark" class="md-header__button md-logo" aria-label="Multi-Language Serializer Benchmark" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Multi-Language Serializer Benchmark
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Kiln in assembly
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="deep-purple"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="deep-purple"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/leo-gan/GLD.SerializerBenchmark" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    leo-gan/GLD.SerializerBenchmark
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../theory/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Learn
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../languages/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Languages
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Benchmarks
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../dashboard/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Dashboard
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../experiments/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Experiments
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../compliance/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Compliance
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Multi-Language Serializer Benchmark" class="md-nav__button md-logo" aria-label="Multi-Language Serializer Benchmark" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Multi-Language Serializer Benchmark
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/leo-gan/GLD.SerializerBenchmark" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    leo-gan/GLD.SerializerBenchmark
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../theory/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learn
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1" id="__nav_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Learn
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../theory/101/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    101: Foundations
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1_2" id="__nav_1_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    101: Foundations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/101/historical_perspective/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1.1 Historical perspective
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/101/data_science_perspective/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1.2 Data science perspective
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/101/engineer_perspective/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1.3 Engineering perspective
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../theory/201/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    201: Mechanisms
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1_3" id="__nav_1_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    201: Mechanisms
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/201/memory-layout/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1 Memory layout
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/201/bit-width-and-bus-width/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.2 Bit width is not bus width
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/201/encode-decode-cost/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.3 Encode and decode cost
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/201/self-describing-vs-schema-dependent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.4 Self-describing vs schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/201/schema-evolution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.5 Schema evolution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/201/dynamic-vs-idl-binary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.6 Dynamic vs IDL binary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/201/zero-copy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.7 Zero-copy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/201/compression-is-not-a-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.8 Compression vs format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../theory/301/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    301: Production
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1_4" id="__nav_1_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    301: Production
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4_2" id="__nav_1_4_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Trust & Security
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_1_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Trust & Security
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/trust-boundaries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.1 Trust boundaries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/untrusted-input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.2 Untrusted input & payload surfaces
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4_3" id="__nav_1_4_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contracts & Evolution
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_1_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contracts & Evolution
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/two-schema-cultures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.3 Schema cultures & registries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/public-api-contracts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.4 Public API contracts & versioning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4_4" id="__nav_1_4_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workload Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_1_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Workload Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/row-vs-columnar/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.5 Row vs columnar
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/polyglot-estates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.6 Multi-language systems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/rpc-and-messaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.7 RPC, messaging, caches & queues
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/zero-copy-in-production/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.8 Zero-copy in production
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4_5" id="__nav_1_4_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measurement & Performance
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_1_4_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_4_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Measurement & Performance
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/using-this-suite/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.9 Fair benchmarking & variance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/latency-tails-and-gc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.10 Latency tails, GC & compression
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_4_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_4_6" id="__nav_1_4_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capstones
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_1_4_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_4_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Capstones
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/case-public-rest-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case 1: Public REST API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/case-internal-rpc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case 2: Internal RPC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/case-event-stream/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case 3: Event backbone
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/case-analytics-lake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case 4: Analytics lake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/case-polyglot-boundary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case 5: Polyglot boundary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/301/case-faster-postmortem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case 6: Faster postmortem
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../theory/401/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    401: Internals
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1_5" id="__nav_1_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_1_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    401: Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5_2" id="__nav_1_5_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Part A: Protocol Buffers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_1_5_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_5_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Part A: Protocol Buffers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/protobuf-wire-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.1 Protobuf wire format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/lab-mini-protobuf-encoder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.2 Lab: mini Protobuf encoder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/protobuf-python/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.3 Python: google.protobuf
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/protobuf-rust-prost/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.4 Rust: prost
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/protobuf-c-protobuf-c/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.5 C: protobuf-c
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/protobuf-c-nanopb-compare/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.6 C: nanopb vs protobuf-c
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/protobuf-cross-language-fidelity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.7 Cross-language fidelity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1_5_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_1_5_3" id="__nav_1_5_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Part B: Comparative Case Studies
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_1_5_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1_5_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Part B: Comparative Case Studies
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/python-msgspec-vs-orjson/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.8 Python: msgspec vs orjson
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/rust-speedy-vs-bincode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.9 Rust: Speedy vs Bincode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/rust-rkyv-vs-speedy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.10 Rust: rkyv vs Speedy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/javascript-three-protobufs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.11 JavaScript: three Protobufs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/401/cpp-simdjson-wrapper/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.12 C++: the simdjson wrapper
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../theory/notebooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lab notebooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../languages/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Languages
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Languages
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../c/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    C
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../c-sharp/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C#
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    C#
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../cpp/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C++
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    C++
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../fortran/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fortran
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Fortran
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../go/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Go
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Go
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../java/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Java
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_8" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../javascript/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    JavaScript
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    JavaScript
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_9" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../kotlin/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kotlin
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Kotlin
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_10" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../mojo/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mojo
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Mojo
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_11" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../php/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PHP
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    PHP
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_12" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../python/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Python
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_13" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../rust/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_13">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Rust
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_14" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../swift/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Swift
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_14">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Swift
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_15" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../zig/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zig
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_15_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_15">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Zig
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Benchmarks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2" id="__nav_3_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experimental Design
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Experimental Design
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../terminology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Terminology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture & schedule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TIMING_HONESTY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Timing contract
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    I/O & run modes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../families/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Format families
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_3" id="__nav_3_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data Sets
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Data Sets
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../test_data_configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data Sets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../suite/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Suite
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../columnar/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Columnar
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../array/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Array
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tensor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tensor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_4" id="__nav_3_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Statistical Protocol
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Statistical Protocol
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ANALYSIS_METHODOLOGY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Methodology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../METRICS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Metrics catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CLAIMS_AND_REPLICATION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claims & replication
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../call-sites/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Call-Site Notes
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_5" id="__nav_3_5_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Call-Site Notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/c-custom-binary-vs-ubj/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C: custom-binary vs ubj
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/csharp-binarypack-vs-bond/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C#: BinaryPack vs Bond
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/cpp-bitsery-vs-yas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C++: Bitsery vs YAS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/fortran-json-fortran-vs-rojff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fortran: json-fortran vs rojff
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/go-kelindar-vs-avro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Go: kelindar vs Avro
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/java-protostuff-vs-protobuf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Java: Protostuff vs protobuf
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/javascript-json-vs-protobuf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    JavaScript: JSON vs protobuf
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/kotlin-flatbuffers-vs-protobuf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kotlin: FlatBuffers vs protobuf
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/kotlin-kotlinx-json-vs-moshi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kotlin: kotlinx-json vs Moshi
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/kotlin-protostuff-vs-protobuf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kotlin: Protostuff vs protobuf
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/mojo-emberjson-vs-avro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mojo: EmberJson vs gld-avro
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/php-json-vs-protobuf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PHP: JSON vs protobuf
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/python-msgspec-json-vs-msgpack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: msgspec JSON vs MessagePack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/python-orjson-vs-json/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python: orjson vs json
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/rust-speedy-vs-postcard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust: Speedy vs Postcard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/swift-flatbuffers-vs-protobuf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Swift: FlatBuffers vs protobuf
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../call-sites/zig-std-json-vs-serde-json/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zig: std.json vs serde.json
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kiln in assembly
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kiln in assembly
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-idea" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The idea
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#is-it-feasible" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Is it feasible?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#four-ideas-to-keep" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Four ideas to keep
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-read-the-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to read the tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-short-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One short record
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-hundred-of-those-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A hundred of those records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-borrowed-matrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A borrowed matrix
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-column-of-a-large-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One column of a large table
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-the-row-is-the-fastest-peer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the row is the fastest peer
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trade-offs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trade-offs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-single-session-does-not-settle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a single session does not settle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-way-to-study-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A way to study it
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_7" id="__nav_3_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extending the Suite
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extending the Suite
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ADDING_A_SERIALIZER/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adding a serializer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ADDING_A_LANGUAGE/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adding a language
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dashboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dashboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../experiments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experiments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../compliance/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Compliance
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Text & Config
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Text & Config
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/json/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    JSON
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/hocon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HOCON
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/toml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TOML
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/yaml/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    YAML
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/zon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ZON
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/toon/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TOON
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schemaless Binary
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Schemaless Binary
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/ion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Amazon Ion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/amf0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AMF0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/amf3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AMF3
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/bson/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BSON
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/cbor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CBOR
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/msgpack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MessagePack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/plist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Property List
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/smile/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Smile
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/ubjson/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UBJSON
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_4" id="__nav_6_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema-Driven
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Schema-Driven
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/avro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Avro
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/bebop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bebop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/bond/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bond
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/capnp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cap'n Proto
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/flatbuffers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FlatBuffers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/protobuf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Protocol Buffers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/sbe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SBE
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/thrift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thrift
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_5" id="__nav_6_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Columnar & Scientific
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Columnar & Scientific
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/adios2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADIOS2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/arrow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Arrow IPC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/orc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ORC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/parquet/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parquet
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/hdf5/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HDF5
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/safetensors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Safetensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/kiln/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kiln
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/netcdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    NetCDF
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_6" id="__nav_6_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/catalog-only/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Catalog-only formats
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/reading-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reading failures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Language adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/legal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legal provenance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/legal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Legal provenance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-idea" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The idea
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#is-it-feasible" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Is it feasible?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#four-ideas-to-keep" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Four ideas to keep
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-read-the-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to read the tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-short-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One short record
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-hundred-of-those-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A hundred of those records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-borrowed-matrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A borrowed matrix
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-column-of-a-large-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One column of a large table
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-the-row-is-the-fastest-peer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the row is the fastest peer
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trade-offs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trade-offs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-single-session-does-not-settle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a single session does not settle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-way-to-study-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A way to study it
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+  
+  
+
+
+  
+
+<h1 id="kiln-in-assembly">Kiln in assembly<a class="headerlink" href="#kiln-in-assembly" title="Permanent link">&para;</a></h1>
+<p>Can one implementation of a wire format, written once in x86-64 Assembly, serve as the serializer inside many languages? This page is a study of that question: what the idea means, when it is feasible, when the resulting row is useful, and what you give up to get it.</p>
+<p>The numbers below are the published Dashboard rows for <a href="https://github.com/leo-gan/gld-kiln-asm"><code>gld-kiln-asm</code> 0.2.0</a>. Each table sets that row beside the fastest other serializer in the same language, on the same data type and the same batch size. A second look holds the wire format fixed and compares the Assembly row with <a href="https://leo-gan.github.io/gld-kiln/spec/"><code>gld-kiln</code></a>, the language port of the same standard.</p>
+<h2 id="the-idea">The idea<a class="headerlink" href="#the-idea" title="Permanent link">&para;</a></h2>
+<p><a href="https://leo-gan.github.io/gld-kiln/spec/">Kiln</a> is a positional little-endian format. The schema stays in the program. The bytes do not repeat field names, so a short record stays short, and a reader in another language needs that same schema.</p>
+<p>There are two ways to put that format in a language.</p>
+<ul>
+<li>A <strong>language port</strong> (<code>gld-kiln</code>) is the codec written in that language, or a benchmark adapter that writes the same bytes.</li>
+<li>A <strong>shared codec</strong> (<code>gld-kiln-asm</code>) is the codec written once, in Assembly, and entered from each language through a <strong>bridge</strong>: the language's way of calling native code.</li>
+</ul>
+<p>The shared library is <code>libkiln_asm_bench</code>. One build serves every language that can call it. The benchmark runner still does what it does for every other serializer. <code>prepare</code> builds the language values and stays outside the timer. <code>serialize</code> and <code>deserialize</code> are inside the timer. Fidelity runs after the timer and is 1.0 on every cell in these tables.</p>
+<p>That split is the whole experiment. The codec can be very small. The bridge is a separate cost, and it is different in every language.</p>
+<p>On this same CPU model, with one core pinned and no language runtime in the process, the Assembly library encodes a 44-byte message in 2.7 ns. That figure belongs to the library's own write-up. Here, one <code>message</code> is 47 to 60 bytes, and the timer includes the bridge. Zig finishes that call in 53 ns. JavaScript finishes it in 7.88 µs. The extra time is the door: arguments, the native call, and the language values on the way out. The 2.7 ns figure is the room with that door taken off.</p>
+<h2 id="is-it-feasible">Is it feasible?<a class="headerlink" href="#is-it-feasible" title="Permanent link">&para;</a></h2>
+<p>Feasible, here, means three things at once.</p>
+<ol>
+<li>The language can call a native library.</li>
+<li>The shared library passes the Kiln wire version 2 cases: 46 of 46, in every language that has the row.</li>
+<li>The timed path round-trips the benchmark data types at fidelity 1.0, including a borrowed matrix where the data set asks for one.</li>
+</ol>
+<p>Thirteen languages meet that bar. The bridge is not the same object in each of them.</p>
+<table>
+<thead>
+<tr>
+<th>Call style</th>
+<th>Languages</th>
+<th>How the runner enters the codec</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Direct C call</td>
+<td>C, C++, Rust, Swift, Zig</td>
+<td>Static link of <code>libkiln_asm_bench.a</code></td>
+</tr>
+<tr>
+<td>Fortran binding</td>
+<td>Fortran</td>
+<td><code>ISO_C_BINDING</code> into that same library</td>
+</tr>
+<tr>
+<td>Dynamic load</td>
+<td>Mojo</td>
+<td>Opens <code>libkiln_asm_bench.so</code></td>
+</tr>
+<tr>
+<td>Managed call</td>
+<td>C#</td>
+<td><code>LibraryImport</code>, with the GC transition suppressed</td>
+</tr>
+<tr>
+<td>JNI</td>
+<td>Java, Kotlin</td>
+<td>Shared <code>libkiln_asm_jni.so</code></td>
+</tr>
+<tr>
+<td>Language extension</td>
+<td>Python, JavaScript</td>
+<td>A CPython C extension, or a Node N-API addon</td>
+</tr>
+<tr>
+<td>cgo</td>
+<td>Go</td>
+<td>Flat pointers into the static library</td>
+</tr>
+</tbody>
+</table>
+<p>PHP is the feasibility counterexample. The PHP build used by this repository cannot load a native library and has no FFI extension, so there is no <code>gld-kiln-asm</code> row. A shared Assembly codec stops at the first language that cannot open the door.</p>
+<p>Coverage follows the data sets that language already measures, plus the Assembly row:</p>
+<ul>
+<li>Suite records (<code>message</code>, <code>document</code>, <code>telemetry</code>, <code>strings</code>, <code>event</code>) are published for twelve languages. Mojo's suite log exists, at fidelity 1.0, and is not in the published snapshot.</li>
+<li>Columnar types are measured for C, C++, C#, Go, Java, JavaScript, Kotlin, Mojo, Python, and Rust.</li>
+<li>Array types (<code>grid</code>, <code>grid_window</code>) are measured for C, C++, C#, Fortran, JavaScript, Mojo, Python, and Rust.</li>
+<li>Tensor types are measured for C, C++, C#, Go, Java, JavaScript, Mojo, Python, Rust, Swift, and Zig.</li>
+</ul>
+<p>Kotlin has no tensor data set in this suite, and Fortran has no tensor data set. Fortran and Kotlin also have no <code>gld-kiln</code> language port, so the Assembly row is the only Kiln row there.</p>
+<p>Two measured runs are not in the published snapshot this page uses. Mojo has no published suite rows for <code>gld-kiln-asm</code>. Python's published tensor rows are <code>tensor_view</code> and <code>request</code> only. The logs for the missing cells have fidelity 1.0 and 100 repetitions. The tables omit them, because a study number should be a number a reader can find on the Dashboard.</p>
+<p>C measures columnar types, and no other C serializer does. Those ten cells have a time and a size, and they have no peer, so they have no rank.</p>
+<h2 id="four-ideas-to-keep">Four ideas to keep<a class="headerlink" href="#four-ideas-to-keep" title="Permanent link">&para;</a></h2>
+<p><strong>The codec and the call are different costs.</strong> A few nanoseconds of Assembly disappear once the language has to pass pointers, cross a runtime, and build values on the way out. A short record measures the door. A large payload, or a read that only points at bytes, measures the codec.</p>
+<p><strong>"Fastest in the language" and "faster Kiln" are different questions.</strong> The fastest peer may be a private positional codec, a schema format, or JSON. That comparison answers which published row is fastest for this job, in this language. Comparing with <code>gld-kiln</code> holds the standard fixed and answers whether the shared library beat the language port. Both belong in a study. They are not interchangeable.</p>
+<p><strong>A borrowed read is a pointer. A write is still a copy.</strong> On <code>tensor_view</code>, deserialize must return a view of the encoded matrix and must not copy the 4 MiB payload. The read column is that view. The write column still places the matrix into the buffer. A fast read can sit next to a slow write, and the combined time follows the write.</p>
+<p><strong>One shared codec is one instruction set, and one place for a bug.</strong> The library is Linux x86-64 Assembly. An ARM host cannot use this row. A mistake in the codec is a mistake in every language that links it. A mistake in a bridge stays in that language. The <a href="../TIMING_HONESTY/">timing contract</a> is unchanged: the bridge work that a real caller pays stays inside the timer.</p>
+<h2 id="how-to-read-the-tables">How to read the tables<a class="headerlink" href="#how-to-read-the-tables" title="Permanent link">&para;</a></h2>
+<p>Every figure is an L1 result: one published session on one host, an Intel Core i7-12800H (20 logical cores, Linux, <code>powersave</code> governor), seed 42, 100 repetitions, warmup dropped, outlier policy <code>iqr_1.5</code>. The rule for what this evidence can support is in <a href="../CLAIMS_AND_REPLICATION/">Claims and replication</a>.</p>
+<p>Write and read are separate medians. <strong>Ratio</strong> is the Assembly row's median combined time divided by the peer's median combined time. It is not the sum of the write column and the read column. A ratio below 1.00 means the Assembly row is faster on that cell. A ratio near 1.00, on one session, is too close to treat as a decision. A ratio of about two or more is the kind of gap this evidence can carry.</p>
+<p>The peer rows are the other serializers already published for that language. They were measured on this machine model in their own sessions. Absolute times from two languages mix two runtimes, so use them as orientation. Ranks stay inside one language.</p>
+<p>Bytes are the median encoded size. On the five suite types, <code>gld-kiln-asm</code> and <code>gld-kiln</code> publish the same size, so that pair is two implementations of one record layout. On tensor types the Assembly row writes a <a href="https://leo-gan.github.io/gld-kiln/spec/">KLNT</a> version-2 directory: a 64-byte header plus 128 bytes for each tensor, with the payload on a 64-byte boundary. One 1024×1024 <code>float32</code> matrix is 4,194,304 payload bytes. The directory makes 4,194,496. The language-port row publishes 4,194,316. Both round-trip the same matrix at fidelity 1.0. The extra Assembly bytes are framing.</p>
+<p>Open a live slice from any language name below. The query is <code>data=message@n=1</code> or <code>data=tensor_view@n=1</code>, with <code>mode=bytes</code>.</p>
+<h2 id="one-short-record">One short record<a class="headerlink" href="#one-short-record" title="Permanent link">&para;</a></h2>
+<p><code>message</code> at <span class="arithmatex">\(N = 1\)</span> is one small mixed record. This is the door test. The fastest peer is often a positional codec written in that language. JSON wins this cell only in JavaScript, and it wins on time while using 168 bytes against 57.</p>
+<table>
+<thead>
+<tr>
+<th>Language</th>
+<th style="text-align: right;">Assembly write</th>
+<th style="text-align: right;">read</th>
+<th style="text-align: right;">bytes</th>
+<th>Fastest peer</th>
+<th style="text-align: right;">write</th>
+<th style="text-align: right;">read</th>
+<th style="text-align: right;">bytes</th>
+<th style="text-align: right;">÷ peer</th>
+<th style="text-align: right;">÷ <code>gld-kiln</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../dashboard/?lang=c&amp;data=message@n=1&amp;mode=bytes">C</a></td>
+<td style="text-align: right;">118 ns</td>
+<td style="text-align: right;">128 ns</td>
+<td style="text-align: right;">58</td>
+<td><code>custom-binary</code></td>
+<td style="text-align: right;">85 ns</td>
+<td style="text-align: right;">96 ns</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">1.34×</td>
+<td style="text-align: right;">0.97×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=cpp&amp;data=message@n=1&amp;mode=bytes">C++</a></td>
+<td style="text-align: right;">305 ns</td>
+<td style="text-align: right;">337 ns</td>
+<td style="text-align: right;">57</td>
+<td><code>gld-kiln</code></td>
+<td style="text-align: right;">291 ns</td>
+<td style="text-align: right;">324 ns</td>
+<td style="text-align: right;">57</td>
+<td style="text-align: right;">1.04×</td>
+<td style="text-align: right;">1.04×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=csharp&amp;data=message@n=1&amp;mode=bytes">C#</a></td>
+<td style="text-align: right;">3.05 µs</td>
+<td style="text-align: right;">1.86 µs</td>
+<td style="text-align: right;">57</td>
+<td><code>BinaryPack</code></td>
+<td style="text-align: right;">2.59 µs</td>
+<td style="text-align: right;">1.09 µs</td>
+<td style="text-align: right;">58</td>
+<td style="text-align: right;">1.30×</td>
+<td style="text-align: right;">1.08×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=fortran&amp;data=message@n=1&amp;mode=bytes">Fortran</a></td>
+<td style="text-align: right;">185 ns</td>
+<td style="text-align: right;">650 ns</td>
+<td style="text-align: right;">47</td>
+<td><code>custom-binary</code></td>
+<td style="text-align: right;">117 ns</td>
+<td style="text-align: right;">861 ns</td>
+<td style="text-align: right;">44</td>
+<td style="text-align: right;">0.85×</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=go&amp;data=message@n=1&amp;mode=bytes">Go</a></td>
+<td style="text-align: right;">672 ns</td>
+<td style="text-align: right;">588 ns</td>
+<td style="text-align: right;">57</td>
+<td><code>gld-kiln</code></td>
+<td style="text-align: right;">287 ns</td>
+<td style="text-align: right;">350 ns</td>
+<td style="text-align: right;">57</td>
+<td style="text-align: right;">2.04×</td>
+<td style="text-align: right;">2.04×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=java&amp;data=message@n=1&amp;mode=bytes">Java</a></td>
+<td style="text-align: right;">5.16 µs</td>
+<td style="text-align: right;">3.08 µs</td>
+<td style="text-align: right;">57</td>
+<td><code>gld-kiln</code></td>
+<td style="text-align: right;">7.88 µs</td>
+<td style="text-align: right;">9.29 µs</td>
+<td style="text-align: right;">57</td>
+<td style="text-align: right;">0.45×</td>
+<td style="text-align: right;">0.45×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=javascript&amp;data=message@n=1&amp;mode=bytes">JavaScript</a></td>
+<td style="text-align: right;">7.88 µs</td>
+<td style="text-align: right;">5.69 µs</td>
+<td style="text-align: right;">57</td>
+<td><code>JSON.stringify</code></td>
+<td style="text-align: right;">3.56 µs</td>
+<td style="text-align: right;">3.4 µs</td>
+<td style="text-align: right;">168</td>
+<td style="text-align: right;">2.01×</td>
+<td style="text-align: right;">1.82×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=kotlin&amp;data=message@n=1&amp;mode=bytes">Kotlin</a></td>
+<td style="text-align: right;">5.42 µs</td>
+<td style="text-align: right;">3.66 µs</td>
+<td style="text-align: right;">57</td>
+<td><code>thrift</code></td>
+<td style="text-align: right;">17.6 µs</td>
+<td style="text-align: right;">14.1 µs</td>
+<td style="text-align: right;">51</td>
+<td style="text-align: right;">0.28×</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=python&amp;data=message@n=1&amp;mode=bytes">Python</a></td>
+<td style="text-align: right;">1.71 µs</td>
+<td style="text-align: right;">1.56 µs</td>
+<td style="text-align: right;">57</td>
+<td><code>msgspec-msgpack</code></td>
+<td style="text-align: right;">1.07 µs</td>
+<td style="text-align: right;">1.13 µs</td>
+<td style="text-align: right;">52</td>
+<td style="text-align: right;">1.48×</td>
+<td style="text-align: right;">0.55×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=rust&amp;data=message@n=1&amp;mode=bytes">Rust</a></td>
+<td style="text-align: right;">203 ns</td>
+<td style="text-align: right;">307 ns</td>
+<td style="text-align: right;">60</td>
+<td><code>speedy</code></td>
+<td style="text-align: right;">111 ns</td>
+<td style="text-align: right;">169 ns</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">1.77×</td>
+<td style="text-align: right;">1.21×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=swift&amp;data=message@n=1&amp;mode=bytes">Swift</a></td>
+<td style="text-align: right;">1.78 µs</td>
+<td style="text-align: right;">669 ns</td>
+<td style="text-align: right;">57</td>
+<td><code>gld-kiln</code></td>
+<td style="text-align: right;">1.43 µs</td>
+<td style="text-align: right;">585 ns</td>
+<td style="text-align: right;">57</td>
+<td style="text-align: right;">1.21×</td>
+<td style="text-align: right;">1.21×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=zig&amp;data=message@n=1&amp;mode=bytes">Zig</a></td>
+<td style="text-align: right;">53 ns</td>
+<td style="text-align: right;">116 ns</td>
+<td style="text-align: right;">57</td>
+<td><code>comptime-bin</code></td>
+<td style="text-align: right;">52.5 ns</td>
+<td style="text-align: right;">97 ns</td>
+<td style="text-align: right;">57</td>
+<td style="text-align: right;">1.13×</td>
+<td style="text-align: right;">0.85×</td>
+</tr>
+</tbody>
+</table>
+<p>Mojo has no published suite row, so it is absent here.</p>
+<p>Read down the last two columns and the languages separate into three groups.</p>
+<ul>
+<li><strong>The bridge is the result.</strong> Go's cgo call makes the Assembly row 2.04× the Go Kiln port, on identical 57-byte records. JavaScript's addon is 1.82× its own Kiln port and 2.01× <code>JSON.stringify</code>. Rust's <code>speedy</code>, a compile-time codec in Rust, is 1.77× faster than the static Assembly call. On a record this small, a good in-language codec spends less than a trip out of the language.</li>
+<li><strong>The shared library matches the port.</strong> C, C++, C#, and Swift land between 0.97× and 1.21× their own <code>gld-kiln</code>. Zig is 0.85× its port and 1.13× <code>comptime-bin</code>, which is the same size. Those gaps are inside one session. Treat them as a tie between two serious positional codecs, and then choose on bytes, on the bridge you are willing to ship, and on who maintains the codec.</li>
+<li><strong>The shared library is the useful Kiln.</strong> Java's Assembly row is 0.45× the Java port, at the same 57 bytes. Python's row is 0.55× the Python port, and still 1.48× <code>msgspec-msgpack</code>, so it improves Kiln without becoming the fastest Python serializer. Fortran (0.85× <code>custom-binary</code>) and Kotlin (0.28× <code>thrift</code>, 57 bytes against 51) have no language port. For them the Assembly row is how Kiln shows up at all.</li>
+</ul>
+<p>JavaScript is the clean size-versus-time lesson. <code>JSON.stringify</code> is faster on this cell and about three times larger. If a person must read the bytes, or the payload is allowed to be 168 bytes, JSON is the reasonable row. If the budget is the 57-byte record, the Assembly row is the smaller one and the slower one.</p>
+<h2 id="a-hundred-of-those-records">A hundred of those records<a class="headerlink" href="#a-hundred-of-those-records" title="Permanent link">&para;</a></h2>
+<p><span class="arithmatex">\(N = 100\)</span> puts one hundred messages in one timed call. The per-call cost is paid once, and the codec does a hundred times as much work. Ratios move, and they do not all move the same way.</p>
+<table>
+<thead>
+<tr>
+<th>Language</th>
+<th style="text-align: right;">Assembly write</th>
+<th style="text-align: right;">read</th>
+<th style="text-align: right;">bytes</th>
+<th>Fastest peer</th>
+<th style="text-align: right;">write</th>
+<th style="text-align: right;">read</th>
+<th style="text-align: right;">bytes</th>
+<th style="text-align: right;">÷ peer</th>
+<th style="text-align: right;">÷ <code>gld-kiln</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../dashboard/?lang=c&amp;data=message@n=100&amp;mode=bytes">C</a></td>
+<td style="text-align: right;">2.12 µs</td>
+<td style="text-align: right;">25 µs</td>
+<td style="text-align: right;">5,243</td>
+<td><code>gld-kiln</code></td>
+<td style="text-align: right;">2.56 µs</td>
+<td style="text-align: right;">25.2 µs</td>
+<td style="text-align: right;">5,243</td>
+<td style="text-align: right;">0.98×</td>
+<td style="text-align: right;">0.98×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=cpp&amp;data=message@n=100&amp;mode=bytes">C++</a></td>
+<td style="text-align: right;">3.55 µs</td>
+<td style="text-align: right;">7.62 µs</td>
+<td style="text-align: right;">5,358</td>
+<td><code>capnproto</code></td>
+<td style="text-align: right;">2.03 µs</td>
+<td style="text-align: right;">2.25 µs</td>
+<td style="text-align: right;">7,600</td>
+<td style="text-align: right;">2.60×</td>
+<td style="text-align: right;">1.07×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=csharp&amp;data=message@n=100&amp;mode=bytes">C#</a></td>
+<td style="text-align: right;">28.4 µs</td>
+<td style="text-align: right;">23.9 µs</td>
+<td style="text-align: right;">5,358</td>
+<td><code>GroBuf</code></td>
+<td style="text-align: right;">13.9 µs</td>
+<td style="text-align: right;">19.5 µs</td>
+<td style="text-align: right;">15,030</td>
+<td style="text-align: right;">1.52×</td>
+<td style="text-align: right;">1.02×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=fortran&amp;data=message@n=100&amp;mode=bytes">Fortran</a></td>
+<td style="text-align: right;">3.36 µs</td>
+<td style="text-align: right;">31 µs</td>
+<td style="text-align: right;">5,256</td>
+<td><code>custom-binary</code></td>
+<td style="text-align: right;">4.88 µs</td>
+<td style="text-align: right;">60.3 µs</td>
+<td style="text-align: right;">4,956</td>
+<td style="text-align: right;">0.52×</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=go&amp;data=message@n=100&amp;mode=bytes">Go</a></td>
+<td style="text-align: right;">7.85 µs</td>
+<td style="text-align: right;">8.79 µs</td>
+<td style="text-align: right;">5,358</td>
+<td><code>gld-kiln</code></td>
+<td style="text-align: right;">4.71 µs</td>
+<td style="text-align: right;">5.8 µs</td>
+<td style="text-align: right;">5,358</td>
+<td style="text-align: right;">1.63×</td>
+<td style="text-align: right;">1.63×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=java&amp;data=message@n=100&amp;mode=bytes">Java</a></td>
+<td style="text-align: right;">32.2 µs</td>
+<td style="text-align: right;">25.6 µs</td>
+<td style="text-align: right;">5,358</td>
+<td><code>gld-kiln</code></td>
+<td style="text-align: right;">25.3 µs</td>
+<td style="text-align: right;">46.5 µs</td>
+<td style="text-align: right;">5,358</td>
+<td style="text-align: right;">0.78×</td>
+<td style="text-align: right;">0.78×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=javascript&amp;data=message@n=100&amp;mode=bytes">JavaScript</a></td>
+<td style="text-align: right;">60.5 µs</td>
+<td style="text-align: right;">110 µs</td>
+<td style="text-align: right;">5,358</td>
+<td><code>gld-kiln</code></td>
+<td style="text-align: right;">13.6 µs</td>
+<td style="text-align: right;">17.7 µs</td>
+<td style="text-align: right;">5,358</td>
+<td style="text-align: right;">5.41×</td>
+<td style="text-align: right;">5.41×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=kotlin&amp;data=message@n=100&amp;mode=bytes">Kotlin</a></td>
+<td style="text-align: right;">19.5 µs</td>
+<td style="text-align: right;">15.4 µs</td>
+<td style="text-align: right;">5,358</td>
+<td><code>thrift</code></td>
+<td style="text-align: right;">57.2 µs</td>
+<td style="text-align: right;">27.3 µs</td>
+<td style="text-align: right;">4,752</td>
+<td style="text-align: right;">0.40×</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=python&amp;data=message@n=100&amp;mode=bytes">Python</a></td>
+<td style="text-align: right;">17.6 µs</td>
+<td style="text-align: right;">21.6 µs</td>
+<td style="text-align: right;">5,358</td>
+<td><code>msgspec-msgpack</code></td>
+<td style="text-align: right;">12.8 µs</td>
+<td style="text-align: right;">19 µs</td>
+<td style="text-align: right;">4,831</td>
+<td style="text-align: right;">1.24×</td>
+<td style="text-align: right;">0.37×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=rust&amp;data=message@n=100&amp;mode=bytes">Rust</a></td>
+<td style="text-align: right;">2.41 µs</td>
+<td style="text-align: right;">10.6 µs</td>
+<td style="text-align: right;">5,398</td>
+<td><code>gld-kiln</code></td>
+<td style="text-align: right;">1.88 µs</td>
+<td style="text-align: right;">4.94 µs</td>
+<td style="text-align: right;">5,398</td>
+<td style="text-align: right;">1.89×</td>
+<td style="text-align: right;">1.89×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=swift&amp;data=message@n=100&amp;mode=bytes">Swift</a></td>
+<td style="text-align: right;">14.6 µs</td>
+<td style="text-align: right;">8.6 µs</td>
+<td style="text-align: right;">5,358</td>
+<td><code>gld-kiln</code></td>
+<td style="text-align: right;">20.7 µs</td>
+<td style="text-align: right;">8.34 µs</td>
+<td style="text-align: right;">5,358</td>
+<td style="text-align: right;">0.81×</td>
+<td style="text-align: right;">0.81×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=zig&amp;data=message@n=100&amp;mode=bytes">Zig</a></td>
+<td style="text-align: right;">1.38 µs</td>
+<td style="text-align: right;">4.27 µs</td>
+<td style="text-align: right;">5,358</td>
+<td><code>comptime-bin</code></td>
+<td style="text-align: right;">1.78 µs</td>
+<td style="text-align: right;">3.34 µs</td>
+<td style="text-align: right;">5,758</td>
+<td style="text-align: right;">1.10×</td>
+<td style="text-align: right;">1.04×</td>
+</tr>
+</tbody>
+</table>
+<p>Batching does not erase a bridge. It changes when the bridge matters.</p>
+<p>Python is the clearest benefit. At <span class="arithmatex">\(N = 100\)</span> the Assembly row is 0.37× the Python Kiln port, and 1.24× <code>msgspec-msgpack</code>. One native call that encodes the whole batch beats a port that does more work per record, and a highly tuned in-language codec still leads.</p>
+<p>JavaScript is the clearest cost. The batch is one addon call, and that call is 5.41× the JavaScript Kiln port on the same 5,358 bytes. Preparing a hundred messages for the native codec, and copying the results back, dominates the shared library. Go stays at 1.63× its port. The cgo tax shrinks from the single-record 2.04× and remains visible.</p>
+<p>C++ shows why the peer's standard matters. The Assembly row is 1.07× the C++ Kiln port, a tie on the same bytes, and 2.60× <code>capnproto</code>. Cap'n Proto is faster and larger (7,600 bytes against 5,358). The Assembly row is a competitive Kiln, and it is not the fastest C++ serializer on this batch.</p>
+<p>Fortran moves from a near tie at <span class="arithmatex">\(N = 1\)</span> to 0.52× <code>custom-binary</code> at <span class="arithmatex">\(N = 100\)</span>. The private Fortran layout is still a few hundred bytes smaller. The Assembly batch is faster. Kotlin stays ahead of Thrift (0.40×) at nearly the same size.</p>
+<p>C's read column is about 25 µs for both Kiln rows, and the writes are about 2 µs. The combined ratio of 0.98× is the two reads. There is nothing to choose on speed.</p>
+<h2 id="a-borrowed-matrix">A borrowed matrix<a class="headerlink" href="#a-borrowed-matrix" title="Permanent link">&para;</a></h2>
+<p><code>tensor_view</code> is the 1024×1024 <code>float32</code> matrix, and the timed read must borrow the encoded payload. See <a href="../tensor/">Tensor</a> and <a href="../../theory/201/zero-copy/">Zero-copy</a>. On every language that publishes this cell, the fastest peer is <code>gld-kiln</code>. Safetensors and Arrow are on some of these languages and are slower than that port, so the table is also the same-wire comparison.</p>
+<table>
+<thead>
+<tr>
+<th>Language</th>
+<th style="text-align: right;">Assembly write</th>
+<th style="text-align: right;">read</th>
+<th style="text-align: right;">bytes</th>
+<th style="text-align: right;"><code>gld-kiln</code> write</th>
+<th style="text-align: right;">read</th>
+<th style="text-align: right;">bytes</th>
+<th style="text-align: right;">÷ peer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../dashboard/?lang=c&amp;data=tensor_view@n=1&amp;mode=bytes">C</a></td>
+<td style="text-align: right;">289 µs</td>
+<td style="text-align: right;">1.71 µs</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">1.04 ms</td>
+<td style="text-align: right;">2.63 µs</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">0.28×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=cpp&amp;data=tensor_view@n=1&amp;mode=bytes">C++</a></td>
+<td style="text-align: right;">1.48 ms</td>
+<td style="text-align: right;">1.74 µs</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">694 µs</td>
+<td style="text-align: right;">455 ns</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">2.14×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=csharp&amp;data=tensor_view@n=1&amp;mode=bytes">C#</a></td>
+<td style="text-align: right;">1.16 ms</td>
+<td style="text-align: right;">1.96 µs</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">2.03 ms</td>
+<td style="text-align: right;">1.96 µs</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">0.57×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=go&amp;data=tensor_view@n=1&amp;mode=bytes">Go</a></td>
+<td style="text-align: right;">397 µs</td>
+<td style="text-align: right;">950 ns</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">490 µs</td>
+<td style="text-align: right;">972 ns</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">0.81×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=java&amp;data=tensor_view@n=1&amp;mode=bytes">Java</a></td>
+<td style="text-align: right;">522 µs</td>
+<td style="text-align: right;">1.67 µs</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">231 µs</td>
+<td style="text-align: right;">1.91 µs</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">2.25×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=javascript&amp;data=tensor_view@n=1&amp;mode=bytes">JavaScript</a></td>
+<td style="text-align: right;">374 µs</td>
+<td style="text-align: right;">14.7 µs</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">257 µs</td>
+<td style="text-align: right;">10.7 µs</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">1.45×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=mojo&amp;data=tensor_view@n=1&amp;mode=bytes">Mojo</a></td>
+<td style="text-align: right;">144 µs</td>
+<td style="text-align: right;">327 ns</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">325 µs</td>
+<td style="text-align: right;">277 ns</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">0.44×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=python&amp;data=tensor_view@n=1&amp;mode=bytes">Python</a></td>
+<td style="text-align: right;">618 µs</td>
+<td style="text-align: right;">8.17 µs</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">265 µs</td>
+<td style="text-align: right;">8.68 µs</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">2.29×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=rust&amp;data=tensor_view@n=1&amp;mode=bytes">Rust</a></td>
+<td style="text-align: right;">755 µs</td>
+<td style="text-align: right;">3.97 µs</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">513 µs</td>
+<td style="text-align: right;">1.77 µs</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">1.47×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=swift&amp;data=tensor_view@n=1&amp;mode=bytes">Swift</a></td>
+<td style="text-align: right;">606 µs</td>
+<td style="text-align: right;">2.06 µs</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">645 µs</td>
+<td style="text-align: right;">1.11 µs</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">0.94×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=zig&amp;data=tensor_view@n=1&amp;mode=bytes">Zig</a></td>
+<td style="text-align: right;">144 µs</td>
+<td style="text-align: right;">390 ns</td>
+<td style="text-align: right;">4,194,496</td>
+<td style="text-align: right;">789 µs</td>
+<td style="text-align: right;">14.4 µs</td>
+<td style="text-align: right;">4,194,316</td>
+<td style="text-align: right;">0.18×</td>
+</tr>
+</tbody>
+</table>
+<p>Look at the read column before the ratio.</p>
+<p>The Assembly read is under 2 µs in C, C++, C#, Java, and Swift, under 1 µs in Go, and 327 ns in Mojo and 390 ns in Zig. That is the borrowed view: validate the directory, then hand back a pointer to the matrix. JavaScript (14.7 µs), Python (8.17 µs), and Rust (3.97 µs) pay more to expose that pointer as a language value, and they are still far below the cost of copying 4 MiB.</p>
+<p>The combined ratio follows the write. Zig's Assembly write is 144 µs against the port's 789 µs, so the row is 0.18×. The port's read on that cell is 14.4 µs, beside the Assembly view at 390 ns. C and Mojo win on the write as well. C++ is at 2.14× because the Assembly write is 1.48 ms and the port writes the matrix in 694 µs, while both reads are a view. Java (2.25×) and Python (2.29×) lose on the write too: the port writes the matrix in 231 µs and 265 µs, and the Assembly write, bridge included, takes 522 µs and 618 µs.</p>
+<p>Go is the bridge story in miniature. On one small message, cgo made the Assembly row twice the port. On this matrix the copy dominates, the read is a view in both rows (950 ns and 972 ns), and the Assembly row is 0.81× the port.</p>
+<p>Swift is a tie on the combined time (0.94×). Both reads are a view. The writes are 606 µs and 645 µs.</p>
+<p>Usefulness follows the job. If the program writes a matrix once and then reads it many times as a view, the read column is the number that matters, and the Assembly view is cheap in every language here. If the program writes the matrix on the hot path, compare the write column with the language port before choosing the shared library. The 180 extra framing bytes do not decide a 4 MiB payload.</p>
+<h2 id="one-column-of-a-large-table">One column of a large table<a class="headerlink" href="#one-column-of-a-large-table" title="Permanent link">&para;</a></h2>
+<p><code>table_project</code> at <span class="arithmatex">\(N = 10000\)</span> writes a wide table and times a read that returns the first column. The Assembly adapter skips to that column in the directory instead of decoding the other columns. <code>gld-kiln</code> is not measured on columnar types, so every peer below is a different standard. C has this cell and no peer, so C is omitted.</p>
+<table>
+<thead>
+<tr>
+<th>Language</th>
+<th style="text-align: right;">Assembly write</th>
+<th style="text-align: right;">read</th>
+<th style="text-align: right;">bytes</th>
+<th>Fastest peer</th>
+<th style="text-align: right;">write</th>
+<th style="text-align: right;">read</th>
+<th style="text-align: right;">bytes</th>
+<th style="text-align: right;">÷ peer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../dashboard/?lang=cpp&amp;data=table_project@n=10000&amp;mode=bytes">C++</a></td>
+<td style="text-align: right;">991 µs</td>
+<td style="text-align: right;">24.6 µs</td>
+<td style="text-align: right;">1,869,761</td>
+<td><code>protobuf</code></td>
+<td style="text-align: right;">1.06 ms</td>
+<td style="text-align: right;">1.28 ms</td>
+<td style="text-align: right;">1,929,034</td>
+<td style="text-align: right;">0.42×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=csharp&amp;data=table_project@n=10000&amp;mode=bytes">C#</a></td>
+<td style="text-align: right;">1.14 ms</td>
+<td style="text-align: right;">8.28 µs</td>
+<td style="text-align: right;">1,869,761</td>
+<td><code>Google.Protobuf</code></td>
+<td style="text-align: right;">1.7 ms</td>
+<td style="text-align: right;">2.86 ms</td>
+<td style="text-align: right;">1,929,034</td>
+<td style="text-align: right;">0.24×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=go&amp;data=table_project@n=10000&amp;mode=bytes">Go</a></td>
+<td style="text-align: right;">501 µs</td>
+<td style="text-align: right;">30.9 µs</td>
+<td style="text-align: right;">1,869,761</td>
+<td><code>sbe</code></td>
+<td style="text-align: right;">963 µs</td>
+<td style="text-align: right;">154 µs</td>
+<td style="text-align: right;">1,949,673</td>
+<td style="text-align: right;">0.47×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=java&amp;data=table_project@n=10000&amp;mode=bytes">Java</a></td>
+<td style="text-align: right;">1.32 ms</td>
+<td style="text-align: right;">40.8 µs</td>
+<td style="text-align: right;">1,869,761</td>
+<td><code>sbe</code></td>
+<td style="text-align: right;">1.14 ms</td>
+<td style="text-align: right;">901 µs</td>
+<td style="text-align: right;">1,949,677</td>
+<td style="text-align: right;">0.67×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=javascript&amp;data=table_project@n=10000&amp;mode=bytes">JavaScript</a></td>
+<td style="text-align: right;">12.1 ms</td>
+<td style="text-align: right;">30 µs</td>
+<td style="text-align: right;">1,869,761</td>
+<td><code>avsc</code></td>
+<td style="text-align: right;">6.87 ms</td>
+<td style="text-align: right;">4.1 ms</td>
+<td style="text-align: right;">1,609,343</td>
+<td style="text-align: right;">1.11×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=kotlin&amp;data=table_project@n=10000&amp;mode=bytes">Kotlin</a></td>
+<td style="text-align: right;">1.31 ms</td>
+<td style="text-align: right;">41.2 µs</td>
+<td style="text-align: right;">1,869,761</td>
+<td><code>sbe</code></td>
+<td style="text-align: right;">1.13 ms</td>
+<td style="text-align: right;">958 µs</td>
+<td style="text-align: right;">1,949,677</td>
+<td style="text-align: right;">0.65×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=mojo&amp;data=table_project@n=10000&amp;mode=bytes">Mojo</a></td>
+<td style="text-align: right;">703 µs</td>
+<td style="text-align: right;">3.02 µs</td>
+<td style="text-align: right;">1,869,933</td>
+<td><code>arrow-ipc</code></td>
+<td style="text-align: right;">15.3 ms</td>
+<td style="text-align: right;">4.36 ms</td>
+<td style="text-align: right;">1,872,608</td>
+<td style="text-align: right;">0.04×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=python&amp;data=table_project@n=10000&amp;mode=bytes">Python</a></td>
+<td style="text-align: right;">2.14 ms</td>
+<td style="text-align: right;">52.2 µs</td>
+<td style="text-align: right;">1,869,761</td>
+<td><code>protobuf</code></td>
+<td style="text-align: right;">1.91 ms</td>
+<td style="text-align: right;">2.89 ms</td>
+<td style="text-align: right;">1,929,034</td>
+<td style="text-align: right;">0.45×</td>
+</tr>
+<tr>
+<td><a href="../../dashboard/?lang=rust&amp;data=table_project@n=10000&amp;mode=bytes">Rust</a></td>
+<td style="text-align: right;">389 µs</td>
+<td style="text-align: right;">6.42 µs</td>
+<td style="text-align: right;">1,863,037</td>
+<td><code>sbe</code></td>
+<td style="text-align: right;">230 µs</td>
+<td style="text-align: right;">958 µs</td>
+<td style="text-align: right;">1,942,949</td>
+<td style="text-align: right;">0.33×</td>
+</tr>
+</tbody>
+</table>
+<p>The read is the concept, and it is the same shape everywhere. The Assembly read stays between 3 µs and 52 µs. The peer read is 154 µs (Go <code>sbe</code>) up to 4.36 ms (Mojo <code>arrow-ipc</code>), because those readers still reconstruct much more of the table. A program that writes the table rarely and reads one column often is the job this layout is for.</p>
+<p>The write does not get that shortcut. JavaScript writes the table in 12.1 ms and reads one column in 30 µs, and the combined time is 1.11× <code>avsc</code> because the write lost. The cheap read is real, and it is not enough when the write is the hot path. Mojo's 0.04× is a real gap against <code>arrow-ipc</code> on this cell, and Arrow is doing a different job (a columnar file format with its own framing). Read the peer's standard before quoting the ratio as an implementation result.</p>
+<p>Rust's Assembly write (389 µs) is slower than <code>sbe</code>'s write (230 µs). The combined win (0.33×) is the read: 6.42 µs against 958 µs. That is the column skip, visible beside a write that did not win.</p>
+<p><code>grid_window</code> is the same idea on a numeric grid: the timed read copies a window, and the full <code>grid</code> read copies the array. In Fortran the full grid loses to <code>gld-arrow</code> (782 µs combined against 370 µs). The window flips it. The Assembly window read is 22.1 µs, the combined time is 207 µs, and Arrow's combined time is 218 µs (0.95×, essentially a tie, with the Assembly row first). In C the window read is 15.7 µs and the combined time is 151 µs against HDF5 at 1.95 ms. HDF5 is a file library, so that gap includes HDF5's own work. The pattern is still the one in the table above. A partial read is cheap when the layout allows it, and a full copy is a different measurement.</p>
+<h2 id="where-the-row-is-the-fastest-peer">Where the row is the fastest peer<a class="headerlink" href="#where-the-row-is-the-fastest-peer" title="Permanent link">&para;</a></h2>
+<p>Counting every published cell that has at least one other serializer, the Assembly row has the lowest combined median on:</p>
+<table>
+<thead>
+<tr>
+<th>Language</th>
+<th style="text-align: right;">Cells with a peer</th>
+<th style="text-align: right;">Times Assembly is fastest</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>C</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">8</td>
+</tr>
+<tr>
+<td>C++</td>
+<td style="text-align: right;">27</td>
+<td style="text-align: right;">15</td>
+</tr>
+<tr>
+<td>C#</td>
+<td style="text-align: right;">27</td>
+<td style="text-align: right;">17</td>
+</tr>
+<tr>
+<td>Fortran</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;">10</td>
+</tr>
+<tr>
+<td>Go</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">12</td>
+</tr>
+<tr>
+<td>Java</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">13</td>
+</tr>
+<tr>
+<td>JavaScript</td>
+<td style="text-align: right;">27</td>
+<td style="text-align: right;">4</td>
+</tr>
+<tr>
+<td>Kotlin</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">15</td>
+</tr>
+<tr>
+<td>Mojo</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">17</td>
+</tr>
+<tr>
+<td>Python</td>
+<td style="text-align: right;">24</td>
+<td style="text-align: right;">11</td>
+</tr>
+<tr>
+<td>Rust</td>
+<td style="text-align: right;">27</td>
+<td style="text-align: right;">9</td>
+</tr>
+<tr>
+<td>Swift</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">6</td>
+</tr>
+<tr>
+<td>Zig</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">5</td>
+</tr>
+</tbody>
+</table>
+<p>The count mixes suite, columnar, array, and tensor cells. A win over Arrow, Parquet, or HDF5 is in the count, and those libraries are carrying file structure this codec does not. Mojo is fastest on all 17 published cells, and several of those peers are file formats. JavaScript is fastest on 4 of 27, which matches the addon cost on small and medium records. Use the count as a map. Use the tables above to decide a job.</p>
+<h2 id="trade-offs">Trade-offs<a class="headerlink" href="#trade-offs" title="Permanent link">&para;</a></h2>
+<p><strong>Schema in the program, small records.</strong> Suite messages are 47 to 60 bytes. The JavaScript JSON text of the same record is 168 bytes. The reader must already know the field order. A public API meant for people, browsers, or untyped logs is a poor fit. An internal service that shares one schema is the fit. Schema evolution is a program change on both sides, coordinated together.</p>
+<p><strong>The bridge you ship.</strong> A direct C call (C, C++, Rust, Zig, Swift, Fortran) can sit next to the best in-language codec, especially once the batch or the payload grows. JNI and a CPython extension win against the slower language ports (Java, Python) and can still lose to a tuned in-language codec, or lose on a 4 MiB write the port already copies well. cgo (Go) and the Node addon (JavaScript) are the expensive doors. They remain visible at <span class="arithmatex">\(N = 100\)</span> messages. A team that already avoids cgo or native Node addons in production should treat that operational limit as part of the result.</p>
+<p><strong>Safety stays on the timed path.</strong> UTF-8 checking is enabled in every language. A hostile count fails before the library allocates. Those checks are inside the measured call. Turning them off would be a different row.</p>
+<p><strong>The borrowed view has a lifetime.</strong> <code>tensor_view</code> is fast because the matrix stays in the encoded buffer. The caller keeps that buffer alive for as long as the view is used. A view that outlives the buffer is a bug in the caller. Owned <code>tensor</code> pays the copy and does not have that lifetime.</p>
+<p><strong>One library, one CPU.</strong> Shipping <code>gld-kiln-asm</code> means shipping Linux x86-64 Assembly, plus the small bridge in each language. The language ports build with the language's normal toolchain and run on the architectures that toolchain supports. The shared codec is easier to audit once, and it does not travel to a machine the assembler does not target.</p>
+<p><strong>Framing on tensors.</strong> The KLNT directory costs 192 bytes on a single matrix and a few hundred bytes on <code>prompt</code>, <code>shard</code>, and <code>request</code>. Against a 4 MiB matrix that is noise. Against a 24 KB prompt it is a few percent. Suite records do not pay it: their sizes match the language port.</p>
+<p><strong>PHP, and any language with no native door.</strong> Feasibility is a property of the runtime you actually ship. A static PHP that cannot load a library does not become an Assembly language because the codec exists.</p>
+<h2 id="what-a-single-session-does-not-settle">What a single session does not settle<a class="headerlink" href="#what-a-single-session-does-not-settle" title="Permanent link">&para;</a></h2>
+<p>These ratios do not say that Assembly is the fastest serializer in general, or that a language port should be replaced everywhere.</p>
+<p>A ratio between about 0.85× and 1.20× on one session (C, C++, C#, Swift, and Zig on one message) needs a repeated session before anyone treats it as a lead. See <a href="../CLAIMS_AND_REPLICATION/">Claims and replication</a>.</p>
+<p>The fastest peer on a cell is the fastest published row for that job. It is often a different standard. Cap'n Proto, Thrift, SBE, Protobuf, MessagePack, JSON, and the private positional codecs in this suite are answers to different constraints. Bytes, schema ownership, and the bridge are part of the choice. The combined time is one column of it.</p>
+<p>The Assembly library's own 2.7 ns figure is a pinned-core measurement of a smaller message, with no language values to build. It explains the door. Treat it as that separate measurement when you set it next to these medians.</p>
+<h2 id="a-way-to-study-it">A way to study it<a class="headerlink" href="#a-way-to-study-it" title="Permanent link">&para;</a></h2>
+<p>Pick one language you ship.</p>
+<ol>
+<li>Open <code>message</code> at <span class="arithmatex">\(N = 1\)</span> from the link in the first table. Find <code>gld-kiln-asm</code> and the fastest peer. Decide whether the gap is the door or the bytes.</li>
+<li>Switch to <span class="arithmatex">\(N = 100\)</span>. See whether the ratio shrinks, grows, or stays.</li>
+<li>If the language has <code>tensor_view</code>, open that cell and read the read column and the write column separately.</li>
+<li>If the language has <code>table_project</code>, open <span class="arithmatex">\(N = 10000\)</span> and compare the read with the peer's read.</li>
+<li>Write down the job you actually have: a record a person will read, a short internal message, a column you project, or a matrix you can borrow. The useful row is the one that matches that job.</li>
+</ol>
+<p>The same method works on any later shared codec. Hold the language, the data type, and the batch size fixed. Name the bridge. Separate the write from the read. Compare once with the fastest peer, and once with the other implementation of the same standard. Keep the session, the host, and the fidelity next to the ratio.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../call-sites/zig-std-json-vs-serde-json/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Zig: std.json vs serde.json">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Zig: std.json vs serde.json
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../ADDING_A_SERIALIZER/" class="md-footer__link md-footer__link--next" aria-label="Next: Adding a serializer">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Adding a serializer
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.indexes", "navigation.path", "navigation.footer", "navigation.tracking", "navigation.instant", "navigation.top", "toc.follow", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../javascripts/languages-nav.js"></script>
+      
+        <script src="../../javascripts/katex.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+      
+    
+  </body>
+</html>
