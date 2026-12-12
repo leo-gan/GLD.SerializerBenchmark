@@ -75,7 +75,7 @@ function serveRepoLogs() {
   };
 }
 
-/** Strip unread `specifics` prose from the built docs copy of serializer-sources.json. */
+/** Publish source_url and version only. Origin text lives in serializer-specifics.json. */
 function stripPublishedSources() {
   return {
     name: 'strip-published-sources',

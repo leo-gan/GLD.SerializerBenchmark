@@ -32,7 +32,7 @@ Fourteen benchmark runners execute the same logical data sets ([Suite](../analys
 Each language page follows a uniform five-section specification:
 
 1. **Runtime & Environment** — execution model, authoritative language specification, toolchain pin, and runner entry point.
-2. **Registered Serializers** — uniform five-column roster (`Serializer`, `Standard`, `Data sets`, `Stream I/O`, `Timed call path & notes`) plus a collapsible provenance drawer generated from `config/serializer-sources.json`.
+2. **Registered Serializers** — uniform five-column roster (`Serializer`, `Standard`, `Data sets`, `Stream I/O`, `Timed call path & notes`) plus a collapsible provenance drawer. Links come from `config/serializer-sources.json`. Origin paragraphs come from `config/serializer-specifics.json`.
 3. **Measurement Caveats** — language-specific timing, fidelity, optional dependency, or framing constraints.
 4. **Results & Further Reading** — pre-filtered Dashboard link, compliance report, source-level call-site notes, and build instructions.
 

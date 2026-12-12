@@ -56,7 +56,7 @@ Use an existing mature runner (such as `rust/`, `zig/`, or `kotlin/`) as a struc
 
 ## 5. Author Language Documentation and Call-Site Note
 
-1. Create `docs/<lang>/index.md` following the uniform five-section specification (`Runtime & Environment`, `Registered Serializers`, `Measurement Caveats`, `Results & Further Reading`), populate `config/serializer-specifics.json`, and run `write-serializer-sources.py` + `apply-serializer-sources-to-docs.py`.
+1. Create `docs/<lang>/index.md` following the uniform five-section specification (`Runtime & Environment`, `Registered Serializers`, `Measurement Caveats`, `Results & Further Reading`), populate `config/compliance-catalog.json` and `config/serializer-specifics.json`, and run `write-compliance-catalog.py`, `write-serializer-sources.py`, and `apply-serializer-sources-to-docs.py`.
 2. Author at least one source-level call-site note under `docs/analysis/call-sites/<lang>-*.md` comparing two timed adapters on `document` ($n = 1$, `bytes`). Link it from `docs/analysis/call-sites/index.md`, `mkdocs.yml`, `docs/analysis/TIMING_HONESTY.md`, and `docs/<lang>/index.md`.
 3. Validate documentation and strict MkDocs build before opening a pull request:
    ```bash

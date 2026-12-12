@@ -39,7 +39,8 @@ def repo_root() -> Path:
 
 def catalog_formats(root: Path) -> dict[str, set[str]]:
     """format id → languages that register a serializer for it."""
-    rows = json.loads((root / "config" / "compliance-catalog.json").read_text(encoding="utf-8"))
+    raw = json.loads((root / "config" / "compliance-catalog.json").read_text(encoding="utf-8"))
+    rows = raw if isinstance(raw, list) else (raw.get("serializers") or [])
     out: dict[str, set[str]] = {}
     for row in rows:
         lang = str(row.get("language") or "")

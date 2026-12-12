@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { heatmapFromMatrix, parseRowIdentity } from '../compliance-matrix.js';
-import { CATALOG } from '../compliance-catalog.js';
+import { loadComplianceCatalog } from './load-catalog.js';
 import { catalogMissing, classifyByName, classifySerializer, registeredEntries } from '../compliance-classify.js';
 import { serializerDisplayName } from '../format.js';
 import { missingRegisteredRows } from '../dimension-labels.js';
@@ -30,6 +30,8 @@ import {
   standardMenuOptions,
   standardOptionIds,
 } from '../compliance-groups.js';
+
+const CATALOG = loadComplianceCatalog();
 
 function cell(language, serializer, format, standard = format, total = 4) {
   return {

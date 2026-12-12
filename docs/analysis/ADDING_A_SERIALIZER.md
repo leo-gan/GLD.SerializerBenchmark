@@ -62,9 +62,10 @@ Add the library to the language's manifest with a stable version pin and confirm
 ### 3. Update Metadata Catalog and Documentation
 
 1. Add a row to the `## Registered Serializers` table in `docs/<lang>/index.md` (`Serializer`, `Standard`, `Data sets`, `Stream I/O`, `Timed call path & notes`) and document any non-obvious caveat under `## Measurement Caveats`.
-2. Add the library's origin text and repository URL override (if needed) to **`config/serializer-specifics.json`** (`url_override`, `spec_key`, `specifics`, `extra`) and register its standard mapping in the compliance catalog if applicable.
-3. Regenerate catalog files and language provenance blocks:
+2. Add the library's origin text and repository URL override (if needed) to **`config/serializer-specifics.json`** (`url_override`, `spec_key`, `specifics`, `extra`). Register the row in **`config/compliance-catalog.json`**. Reuse a `libraries` entry when the docs URL and evidence are already there, and set `corpus` when the row is scored against `compliance/data/<format>/`. An empty `formats` list means there is no public spec.
+3. Regenerate the formats projection, the source-URL file, and language provenance blocks:
    ```bash
+   python3 dashboard/scripts/write-compliance-catalog.py
    python3 dashboard/scripts/write-serializer-sources.py
    python3 scripts/apply-serializer-sources-to-docs.py
    ```
@@ -89,7 +90,7 @@ python3 dashboard/scripts/sync-data.py
 
 ### 5. Required compliance rerun {#compliance-rerun}
 
-Every new serializer whose standard has a corpus must be scored before the change is published. `config/compliance-catalog.json` lists the formats. An empty `formats` list means there is no public spec and nothing to score (`marshal`, `ron`).
+Every new serializer whose standard has a corpus must be scored before the change is published. `config/compliance-catalog.json` lists the formats (`corpus` names the case directory). An empty `formats` list means there is no public spec and nothing to score (`marshal`, `ron`).
 
 Run the whole language, not a single serializer. A `--format` or `--serializer` filter rewrites `logs/compliance/latest-<lang>.json` with only the selected rows and leaves the Dashboard compliance payload unchanged.
 
