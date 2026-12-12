@@ -44,7 +44,6 @@ class CatalogGeneratorsTest(unittest.TestCase):
                     "orjson": {
                         "source_url": "https://github.com/ijl/orjson",
                         "version": "3.11.6",
-                        "specifics": "Fast JSON.",
                     }
                 }
             },
@@ -52,10 +51,25 @@ class CatalogGeneratorsTest(unittest.TestCase):
         text = wss.dumps_serializer_sources(sample)
         self.assertEqual(json.loads(text), sample)
         self.assertIn(
-            '"orjson": {"source_url":"https://github.com/ijl/orjson","version":"3.11.6","specifics":"Fast JSON."}',
+            '"orjson": {"source_url":"https://github.com/ijl/orjson","version":"3.11.6"}',
             text,
         )
+        self.assertNotIn("specifics", text)
         self.assertTrue((REPO / "dashboard/public/data/serializer-sources.json").is_symlink())
+
+    def test_shared_library_and_corpus_expand(self) -> None:
+        wcc = _load("wcc_expand", SCRIPTS_DIR / "write-compliance-catalog.py")
+        by_key = {(lang, name): (formats, docs, evidence) for lang, name, formats, docs, evidence in wcc.CATALOG}
+        dagr = [by_key[("python", name)] for name in (
+            "dagr-packed", "dagr-regular", "dagr-frozen", "dagr-frozen-packed",
+        )]
+        self.assertEqual(len({ev for _fmts, _docs, ev in dagr}), 1)
+        self.assertIn("Dagr", dagr[0][2])
+        _fmts, _docs, evidence = by_key[("python", "parquet")]
+        self.assertIn("Validity cases live in compliance/data/parquet/", evidence)
+        self.assertIn("This library's own reader decodes them.", evidence)
+        java_unc, kotlin_unc = by_key[("java", "parquet-uncompressed")], by_key[("kotlin", "parquet-uncompressed")]
+        self.assertEqual(java_unc[1:], kotlin_unc[1:])
 
 
 if __name__ == "__main__":

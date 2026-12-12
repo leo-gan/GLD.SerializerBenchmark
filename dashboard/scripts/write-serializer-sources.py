@@ -2,13 +2,14 @@
 """Author config/serializer-sources.json and the dashboard symlink.
 
 Each registered serializer gets a source URL (GitHub / stdlib tree / this
-repo for in-tree baselines), the last measured SerializerVersion from the
-latest bench JSON, and a short origin paragraph: why the library exists,
-what problem it solved, and how.
+repo for in-tree baselines) and the last measured SerializerVersion from
+the latest bench JSON. Origin paragraphs stay in
+config/serializer-specifics.json. This script checks that every row has
+one, and does not copy the paragraph into the generated file.
 
-The compliance catalog supplies the registered (language, name) list, and
-config/serializer-specifics.json supplies URL overrides and origin text.
-Versions are filled from dashboard/public/data/<lang>_latest.json.gz.
+The compliance catalog supplies the registered (language, name) list.
+URL overrides come from config/serializer-specifics.json. Versions are
+filled from dashboard/public/data/<lang>_latest.json.gz.
 
     python3 dashboard/scripts/write-serializer-sources.py
 """
@@ -23,6 +24,12 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS = Path(__file__).resolve().parent
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+
+from compliance_catalog import load_catalog  # noqa: E402
+
 CATALOG_JSON = ROOT / "config" / "compliance-catalog.json"
 SPECIFICS_JSON = ROOT / "config" / "serializer-specifics.json"
 CONFIG_OUT = ROOT / "config" / "serializer-sources.json"
@@ -54,20 +61,6 @@ def _load_specifics_config() -> tuple[
 
 
 URL_OVERRIDE, EXTRA_ROWS, SPEC_KEY, SPECIFICS, EXTRA = _load_specifics_config()
-
-
-def _load_compliance_catalog():
-    raw = json.loads(CATALOG_JSON.read_text(encoding="utf-8"))
-    return [
-        (
-            str(e["language"]),
-            str(e["name"]),
-            list(e.get("formats") or []),
-            str(e["docs"]),
-            str(e["evidence"]),
-        )
-        for e in raw
-    ]
 
 
 def _repo_root_from_url(url: str) -> str | None:
@@ -104,7 +97,14 @@ def load_measured_versions() -> dict[tuple[str, str], str]:
         except (OSError, json.JSONDecodeError) as exc:
             print(f"WARN skip versions in {path.name}: {exc}", file=sys.stderr)
             continue
-        items = ((payload.get("configs") or {}).get("serializers") or {}).get("items") or []
+        serializers = (payload.get("configs") or {}).get("serializers") or {}
+        # python_latest.json.gz stores serializers as a list. Other languages use {items: [...]}.
+        if isinstance(serializers, list):
+            items = serializers
+        elif isinstance(serializers, dict):
+            items = serializers.get("items") or []
+        else:
+            items = []
         for it in items:
             name = it.get("name")
             ver = it.get("version")
@@ -168,14 +168,13 @@ def _record(lang: str, name: str, docs: str, versions: dict[tuple[str, str], str
     ver = versions.get((lang, name))
     if ver:
         rec["version"] = ver
-    rec["specifics"] = specifics_text(lang, name)
     return rec
 
 
 def build() -> dict:
     versions = load_measured_versions()
     languages: dict[str, dict[str, dict[str, str]]] = defaultdict(dict)
-    for lang, name, _formats, docs, _evidence in _load_compliance_catalog():
+    for lang, name, _formats, docs, _evidence in load_catalog(CATALOG_JSON):
         languages[lang][name] = _record(lang, name, docs, versions)
     for lang, name, url in EXTRA_ROWS:
         languages[lang].setdefault(name, _record(lang, name, url, versions))
@@ -183,20 +182,24 @@ def build() -> dict:
     n_ver = 0
     for lang, items in languages.items():
         for name, rec in items.items():
-            if rec["specifics"].startswith(f"{name} is a registered"):
+            text = specifics_text(lang, name)
+            if text.startswith(f"{name} is a registered"):
                 missing_keys.append(f"{lang}/{name}")
             if rec.get("version"):
                 n_ver += 1
     if missing_keys:
-        print("WARN fallback specifics:", ", ".join(missing_keys), file=sys.stderr)
+        raise SystemExit(
+            "missing origin text in config/serializer-specifics.json: "
+            + ", ".join(missing_keys)
+        )
     print(f"attached SerializerVersion to {n_ver} / {sum(len(v) for v in languages.values())} rows")
     return {
         "version": 1,
         "description": (
-            "Source repository (or stdlib / in-tree path), last measured "
-            "SerializerVersion from the latest bench, and origin text for "
-            "every registered serializer. Dashboard name links and "
-            "docs/<lang>/index.md Specifics are generated from this file."
+            "Source repository (or stdlib / in-tree path) and last measured "
+            "SerializerVersion from the latest bench for every registered "
+            "serializer. Origin paragraphs live in config/serializer-specifics.json. "
+            "Dashboard name links use the URL in this file."
         ),
         "languages": {k: dict(sorted(v.items())) for k, v in sorted(languages.items())},
     }

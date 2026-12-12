@@ -580,7 +580,10 @@ regression:
 # -----------------------------------------------------------------------------
 # Language benchmark runners
 # -----------------------------------------------------------------------------
-# Canonical serializer metadata lives in config/serializer-sources.json and compliance/serializer-standards.json.
+# Canonical serializer metadata: config/compliance-catalog.json (authored),
+# compliance/serializer-standards.json (generated formats), and
+# config/serializer-sources.json (generated URLs and versions).
+# Origin paragraphs live in config/serializer-specifics.json.
 languages:
   csharp:
     display_name: "C# (.NET)"

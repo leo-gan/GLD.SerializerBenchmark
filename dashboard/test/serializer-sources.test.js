@@ -4,13 +4,15 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CATALOG } from '../compliance-catalog.js';
+import { loadComplianceCatalog } from './load-catalog.js';
 import {
   serializerNameHtml,
   serializerSourceUrl,
   serializerVersion,
   setSerializerSources,
 } from '../serializer-sources.js';
+
+const CATALOG = loadComplianceCatalog();
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const catalogPath = join(root, 'config', 'serializer-sources.json');
@@ -36,8 +38,10 @@ test('every compliance-catalog serializer has a source URL', () => {
   assert.deepEqual(missing, []);
 });
 
-test('source URLs are http(s) and specifics are non-empty', () => {
+test('source URLs are http(s) and origin text stays in serializer-specifics.json', () => {
   const data = loadCatalog();
+  const spec = JSON.parse(readFileSync(join(root, 'config', 'serializer-specifics.json'), 'utf8'));
+  const missing = [];
   for (const [lang, items] of Object.entries(data.languages || {})) {
     for (const [name, rec] of Object.entries(items)) {
       assert.match(
@@ -45,9 +49,16 @@ test('source URLs are http(s) and specifics are non-empty', () => {
         /^https?:\/\//,
         `${lang}/${name} source_url`,
       );
-      assert.ok((rec.specifics || '').length > 40, `${lang}/${name} specifics`);
+      assert.equal(rec.specifics, undefined, `${lang}/${name} specifics`);
+      const key = `${lang}/${name}`;
+      const sk = spec.spec_key?.[key];
+      const base = sk ? (spec.specifics?.[sk] || '') : '';
+      const extra = spec.extra?.[key] || '';
+      const text = [base, extra].filter(Boolean).join(' ');
+      if (text.length <= 40) missing.push(key);
     }
   }
+  assert.deepEqual(missing, []);
 });
 
 test('serializerNameHtml wraps known names in a source link', () => {
@@ -67,7 +78,7 @@ test('serializerNameHtml wraps known names in a source link', () => {
   assert.equal(serializerNameHtml('python', 'unknown', 'unknown'), 'unknown');
 });
 
-test('encoding/json/v2 links to the v2 tree, and catalog docs cover a stale sources file', () => {
+test('encoding/json/v2 links to the v2 tree, and a missing sources row has no link', () => {
   const data = loadCatalog();
   setSerializerSources(data);
   const v1 = serializerSourceUrl('go', 'encoding/json');
@@ -90,13 +101,10 @@ test('encoding/json/v2 links to the v2 tree, and catalog docs cover a stale sour
       },
     },
   });
+  assert.equal(serializerSourceUrl('go', 'encoding/json/v2'), '');
   assert.equal(
-    serializerSourceUrl('go', 'encoding/json/v2'),
-    'https://pkg.go.dev/encoding/json/v2',
-  );
-  assert.match(
     serializerNameHtml('go', 'encoding/json/v2', 'encoding/json/v2:1.27.1'),
-    /href="https:\/\/pkg.go.dev\/encoding\/json\/v2"/,
+    'encoding/json/v2:1.27.1',
   );
   assert.equal(
     serializerSourceUrl('go', 'encoding/json'),

@@ -68,7 +68,9 @@ run_lang() {
     fi
     echo -e "${BLUE}Running $id benchmarks...${NC}"
     cd "$PROJECT_ROOT/$dir"
-    if bash "$script" "$MODE"; then
+    # The language list is this loop's stdin. A runner that reads stdin
+    # (Maven does) would otherwise consume the remaining languages.
+    if bash "$script" "$MODE" </dev/null; then
         echo -e "${GREEN}✓ $id benchmarks completed${NC}"
     else
         echo -e "${YELLOW}⚠ $id benchmarks failed or partially completed${NC}"
