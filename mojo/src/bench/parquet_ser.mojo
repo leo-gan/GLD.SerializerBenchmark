@@ -1,8 +1,8 @@
 """gld-parquet on the columnar types.
 
 `encode_table` / `decode_table` read and write a whole PAR1 file.
-`parquet` sets Snappy, which is the suite page codec. The library default
-is uncompressed, so `parquet-uncompressed` leaves the codec off.
+`gld-parquet` sets Snappy, which is the suite page codec. The library default
+is uncompressed, so `gld-parquet-uncompressed` leaves the codec off.
 gld-parquet has no column projection, so `table_project` decodes the file
 and then materializes `f_float_0` only. Non-null suite fields are required
 leaves. Lists use the three-level optional group, repeated group, element.
@@ -504,8 +504,8 @@ struct ParquetSer:
 
 
 def parquet_ser() -> ParquetSer:
-    return ParquetSer("parquet", CODEC_SNAPPY)
+    return ParquetSer("gld-parquet", CODEC_SNAPPY)
 
 
 def parquet_uncompressed_ser() -> ParquetSer:
-    return ParquetSer("parquet-uncompressed", CODEC_NONE)
+    return ParquetSer("gld-parquet-uncompressed", CODEC_NONE)

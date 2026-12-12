@@ -148,9 +148,9 @@ _EXPECTED = {
         "safetensors": ("tensor",),
     },
     "mojo": {
-        "arrow-ipc": ("columnar",),
-        "parquet": ("columnar",),
-        "parquet-uncompressed": ("columnar",),
+        "gld-arrow": ("columnar",),
+        "gld-parquet": ("columnar",),
+        "gld-parquet-uncompressed": ("columnar",),
         "gld-kiln": ("suite", "tensor"),
         "gld-kiln-asm": ("suite", "columnar", "array", "tensor"),
         "dagr-regular": ("suite", "graph"),

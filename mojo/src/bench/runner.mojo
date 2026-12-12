@@ -256,7 +256,7 @@ def _columnar_id(type_id: String) -> Bool:
 
 
 def _columnar_name(name: String) -> Bool:
-    return name == "arrow-ipc" or name == "parquet" or name == "parquet-uncompressed"
+    return name == "gld-arrow" or name == "gld-parquet" or name == "gld-parquet-uncompressed"
 
 
 def _array_id(type_id: String) -> Bool:
@@ -424,8 +424,8 @@ def run() raises:
     var nc = NcSer()
     var adios = AdiosSer()
     var arrow = ArrowIpcSer()
-    var parquet = ParquetSer("parquet", CODEC_SNAPPY)
-    var parquet_raw = ParquetSer("parquet-uncompressed", CODEC_NONE)
+    var parquet = ParquetSer("gld-parquet", CODEC_SNAPPY)
+    var parquet_raw = ParquetSer("gld-parquet-uncompressed", CODEC_NONE)
     var names = List[String]()
     names.append(ember.name())
     names.append(ehsan.name())

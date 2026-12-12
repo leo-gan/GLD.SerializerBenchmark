@@ -305,13 +305,13 @@
     },
     "mojo": {
       "EmberJson": {"source_url":"https://github.com/bgreni/EmberJson","version":"0.3.4"},
-      "arrow-ipc": {"source_url":"https://github.com/leo-gan/gld-arrow","version":"0.2.0"},
       "dagr-frozen": {"source_url":"https://codeberg.org/mzaks/dagr","version":"2026.12.0"},
       "dagr-frozen-packed": {"source_url":"https://codeberg.org/mzaks/dagr","version":"2026.12.0"},
       "dagr-packed": {"source_url":"https://codeberg.org/mzaks/dagr","version":"2026.12.0"},
       "dagr-regular": {"source_url":"https://codeberg.org/mzaks/dagr","version":"2026.12.0"},
       "ehsanmok-json": {"source_url":"https://github.com/ehsanmok/json","version":"0.4.0"},
       "gld-adios2": {"source_url":"https://github.com/leo-gan/gld-hdf5","version":"0.2.0"},
+      "gld-arrow": {"source_url":"https://github.com/leo-gan/gld-arrow","version":"0.2.0"},
       "gld-avro": {"source_url":"https://github.com/leo-gan/gld-avro","version":"0.4.0"},
       "gld-bson": {"source_url":"https://github.com/leo-gan/gld-bson","version":"0.1.0"},
       "gld-cbor": {"source_url":"https://github.com/leo-gan/gld-cbor","version":"0.8.0"},
@@ -323,13 +323,13 @@
       "gld-kiln-asm": {"source_url":"https://github.com/leo-gan/gld-kiln-asm","version":"0.2.0"},
       "gld-messagepack": {"source_url":"https://github.com/leo-gan/gld-messagepack","version":"0.4.0"},
       "gld-netcdf": {"source_url":"https://github.com/leo-gan/gld-hdf5","version":"0.2.0"},
+      "gld-parquet": {"source_url":"https://github.com/leo-gan/gld-parquet","version":"0.2.0"},
+      "gld-parquet-uncompressed": {"source_url":"https://github.com/leo-gan/gld-parquet","version":"0.2.0"},
       "gld-protobuf": {"source_url":"https://github.com/leo-gan/gld-protobuf","version":"0.7.0"},
       "gld-smile": {"source_url":"https://github.com/leo-gan/gld-smile","version":"0.2.0"},
       "gld-toml": {"source_url":"https://github.com/leo-gan/gld-toml","version":"0.1.0"},
       "gld-yaml": {"source_url":"https://github.com/leo-gan/gld-yaml","version":"0.6.0"},
-      "mojo-toml": {"source_url":"https://github.com/DataBooth/mojo-toml","version":"0.9.1"},
-      "parquet": {"source_url":"https://github.com/leo-gan/gld-parquet","version":"0.2.0"},
-      "parquet-uncompressed": {"source_url":"https://github.com/leo-gan/gld-parquet","version":"0.2.0"}
+      "mojo-toml": {"source_url":"https://github.com/DataBooth/mojo-toml","version":"0.9.1"}
     },
     "php": {
       "avro": {"source_url":"https://github.com/flix-tech/avro-php","version":"5.2.0"},
