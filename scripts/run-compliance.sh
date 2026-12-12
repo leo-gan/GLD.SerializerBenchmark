@@ -431,7 +431,7 @@ if want_lang mojo && command -v pixi >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/moj
     rm -rf "$MOJO_PART"
     mkdir -p "$MOJO_PART"
     if [[ ! -x "$MOJO_BIN" || "$PROJECT_ROOT/mojo/src/compliance.mojo" -nt "$MOJO_BIN" ]]; then
-        (
+        if ! (
             cd "$PROJECT_ROOT/mojo"
             if [[ ! -d .pixi/envs/default ]]; then
                 pixi install
@@ -448,7 +448,12 @@ if want_lang mojo && command -v pixi >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/moj
                 -I vendor/arrow_src -I vendor/parquet_src -I vendor/hdf5_src \
                 -I vendor/kiln_src \
                 src/compliance.mojo -o "$MOJO_BIN"
-        ) || true
+        ); then
+            echo -e "${YELLOW}⚠ mojo compliance failed to build${NC}"
+            # A stale binary still emits the old mojo-* names, which the
+            # dashboard does not show on the gld-* rows.
+            rm -f "$MOJO_BIN"
+        fi
     fi
     if [[ -x "$MOJO_BIN" ]]; then
         python3 "$MERGE_PY" split-mojo "$PROJECT_ROOT/compliance/data" "$MOJO_PART" \
@@ -480,6 +485,9 @@ if want_lang mojo && command -v pixi >/dev/null 2>&1 && [[ -f "$PROJECT_ROOT/moj
             ) || true
         fi
         if [[ -x "$KILN_V2_BIN" ]]; then
+            # The binary looks up this path from the repo root. A relative
+            # ../build/... misses the library and drops every gld-kiln-asm row.
+            export GLD_KILN_ASM_BENCH_SO="$PROJECT_ROOT/build/kiln-asm/libkiln_asm_bench.so"
             "$KILN_V2_BIN" \
                 --catalog "$PROJECT_ROOT/compliance/data/kiln/v2.json" \
                 --json-out "$MOJO_PART/kiln-v2-out.json" \
