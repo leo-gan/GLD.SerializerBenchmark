@@ -2,19 +2,17 @@
 msgspec benchmark wrappers.
 
 The shared benchmark fixtures are stdlib dataclasses. For the msgspec entries we
-convert those fixtures to array-like msgspec.Struct models before timing,
-matching the documented high-performance usage pattern instead of measuring
-dataclass support.
+convert those fixtures to msgspec.Struct models before timing, matching the
+documented high-performance usage pattern instead of measuring dataclass support.
 
 The dataclass-to-Struct conversion is intentionally outside the timed loop. This
 models an application written with msgspec's recommended Struct types, while
 still letting the shared benchmark generator own the canonical input data.
 Struct types are generated from the canonical dataclasses in benchmark.data.models
 with msgspec.defstruct to keep the benchmark schema in sync with the shared models.
-Using array-like Structs also matches schema-oriented serializers in this suite
-that rely on field order/IDs rather than repeating field names in each payload.
-For example, protobuf writes numbered field tags and the Avro wrapper uses
-schemaless encoding with a shared schema.
+The Structs use msgspec's default object layout (not ``array_like``), so the JSON
+row writes the same documents as the other JSON rows, and the MessagePack row
+writes maps with field names like the other MessagePack rows.
 """
 
 from __future__ import annotations
@@ -126,7 +124,6 @@ def _build_struct_types() -> None:
             f"Msgspec{cls.__name__}",
             struct_fields,
             module=__name__,
-            array_like=True,
         )
 
 
