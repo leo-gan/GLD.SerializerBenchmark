@@ -66,7 +66,7 @@ Package: `python/src/compliance/`.
 
 ```text
 compliance.catalog     load the catalog
-compliance.adapters    json / orjson / msgspec / rapidjson / pydantic /
+compliance.adapters    json / orjson / msgspec / msgspec-object / rapidjson / pydantic /
                        mashumaro / serpyco-rs / yaml / tomllib / cbor2 /
                        msgpack / protobuf / fastavro / bson / flexbuffers /
                        amazon-ion / py-ubjson / newsmile / py3amf-amf0 /

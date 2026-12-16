@@ -59,7 +59,7 @@ files, MIT) plus original extras. RFC 8259 has 352 cases.
 
 ## Python adapters
 
-`json` (stdlib), `orjson`, `msgspec.json`, `python-rapidjson`.
+`json` (stdlib), `orjson`, `msgspec.json`, `python-rapidjson`. The `msgspec` and `msgspec-object` rows share this codec. They differ only in Struct layout on the benchmark path (`array_like` arrays versus JSON objects).
 
 Typical catalog pattern (report-only):
 

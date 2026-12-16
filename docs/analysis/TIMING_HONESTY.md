@@ -67,7 +67,7 @@ Before publishing results for any new or modified adapter, verify four invariant
 
 | Case Study | Timed Work Audited | Status |
 |---|---|---|
-| [4.8 Python: `msgspec-msgpack` vs. `orjson`](../theory/401/python-msgspec-vs-orjson.md) | Typed `Struct` vs. `dict` JSON; domain conversion untimed on both | Honest (different layouts, same boundary) |
+| [4.8 Python: `msgspec-msgpack` vs. `orjson`](../theory/401/python-msgspec-vs-orjson.md) | Typed `Struct` vs. `dict` JSON; domain conversion untimed on both | Honest (different layouts, same boundary). Same-document JSON is the `msgspec-object` row |
 | [4.9 Rust: `Speedy` vs. `Bincode`](../theory/401/rust-speedy-vs-bincode.md) | Direct `Document` vs. `Serde` `Fixture` enum wrapper | Documented wrapper asymmetry |
 | [4.10 Rust: `rkyv` vs. `Speedy`](../theory/401/rust-rkyv-vs-speedy.md) | Both materialize owned `Document`; `rkyv` does not time zero-copy `access` | Honest (eager decode disclosed) |
 | [4.11 JavaScript: three Protobufs](../theory/401/javascript-three-protobufs.md) | All three encode in `serialize` and decode to native message; `toDomain` untimed | Honest |

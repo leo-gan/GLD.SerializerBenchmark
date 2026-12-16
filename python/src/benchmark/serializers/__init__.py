@@ -8,7 +8,7 @@ from .columnar_arrow import (
 )
 from .json_orjson import OrjsonSerializer
 from .json_ujson import UjsonSerializer
-from .json_msgspec import MsgspecMessagePackSerializer, MsgspecSerializer
+from .json_msgspec import MsgspecMessagePackSerializer, MsgspecObjectSerializer, MsgspecSerializer
 from .json_rapidjson import RapidjsonSerializer
 from .json_stdlib import StdlibJsonSerializer
 from .json_pydantic import PydanticSerializer
@@ -46,6 +46,7 @@ __all__ = [
     "OrjsonSerializer",
     "UjsonSerializer",
     "MsgspecSerializer",
+    "MsgspecObjectSerializer",
     "MsgspecMessagePackSerializer",
     "RapidjsonSerializer",
     "StdlibJsonSerializer",

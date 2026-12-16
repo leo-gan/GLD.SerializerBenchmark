@@ -25,7 +25,11 @@ from benchmark.data_v2.models import Message
 from benchmark.serializers.binary_cbor2 import Cbor2Serializer
 from benchmark.serializers.binary_ion import AmazonIonSerializer
 from benchmark.serializers.binary_msgpack import MsgpackSerializer
-from benchmark.serializers.json_msgspec import MsgspecMessagePackSerializer, MsgspecSerializer
+from benchmark.serializers.json_msgspec import (
+    MsgspecMessagePackSerializer,
+    MsgspecObjectSerializer,
+    MsgspecSerializer,
+)
 from benchmark.serializers.json_orjson import OrjsonSerializer
 from benchmark.serializers.json_rapidjson import RapidjsonSerializer
 from benchmark.serializers.native_cloudpickle import CloudpickleSerializer
@@ -44,6 +48,7 @@ DICT_CODECS = [
 
 STRUCT_CODECS = [
     MsgspecSerializer(),
+    MsgspecObjectSerializer(),
     MsgspecMessagePackSerializer(),
 ]
 
@@ -87,6 +92,24 @@ def test_struct_codecs_roundtrip_message():
     msg = make_one("message", {}, 42)
     for ser in STRUCT_CODECS:
         _roundtrip_bytes(ser, msg, "message", Message)
+
+
+def test_msgspec_object_writes_named_json_and_array_like_does_not():
+    """Issue #344: the object row must match the other JSON documents."""
+    msg = make_one("message", {}, 42)
+    array_ser = MsgspecSerializer()
+    object_ser = MsgspecObjectSerializer()
+    array_ser.prepare("message", Message)
+    object_ser.prepare("message", Message)
+    array_bytes = array_ser.serialize_bytes(array_ser.prepare_data(msg, "message", Message))
+    object_bytes = object_ser.serialize_bytes(object_ser.prepare_data(msg, "message", Message))
+    assert array_bytes.startswith(b"[")
+    assert b"f_string" not in array_bytes
+    assert object_bytes.startswith(b"{")
+    assert b'"f_string"' in object_bytes
+    assert len(object_bytes) > len(array_bytes)
+    ok, err = compare(msg, object_ser.deserialize_bytes(object_bytes))
+    assert ok, err
 
 
 def test_native_codecs_roundtrip_message():
