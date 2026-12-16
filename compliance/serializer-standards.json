@@ -102,6 +102,9 @@
       "msgspec": [
         "json"
       ],
+      "msgspec-object": [
+        "json"
+      ],
       "msgspec-msgpack": [
         "msgpack"
       ],

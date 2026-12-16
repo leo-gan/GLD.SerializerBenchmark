@@ -53,6 +53,7 @@
     {"language":"python","name":"tomlkit","formats":["toml"],"docs":"https://github.com/python-poetry/tomlkit","evidence":"tomlkit: style-preserving TOML 1.0 reader and writer."},
     {"language":"python","name":"marshal","formats":[],"docs":"https://github.com/python/cpython/tree/main/Lib/marshal.py","evidence":"CPython marshal: a version-fragile dump of basic values, not a public interchange format."},
     {"language":"python","name":"msgspec","formats":["json"],"docs":"https://jcristharif.com/msgspec/","evidence":"Official docs: msgspec.json encode/decode (this row times the JSON path)."},
+    {"language":"python","name":"msgspec-object","formats":["json"],"docs":"https://jcristharif.com/msgspec/","evidence":"Same msgspec.json codec as msgspec. This benchmark row times default Structs, so the payload is a JSON object with field names."},
     {"language":"python","name":"msgspec-msgpack","formats":["msgpack"],"docs":"https://jcristharif.com/msgspec/api.html#msgspec.msgpack","evidence":"Official API: msgspec.msgpack.Encoder/Decoder — MessagePack."},
     {"language":"python","name":"rapidjson","formats":["json"],"docs":"https://python-rapidjson.readthedocs.io/","evidence":"python-rapidjson: Python wrapper of RapidJSON (JSON)."},
     {"language":"python","name":"pydantic","formats":["json"],"docs":"https://docs.pydantic.dev/latest/concepts/json/","evidence":"Pydantic docs: JSON serialization via TypeAdapter / model_dump_json."},

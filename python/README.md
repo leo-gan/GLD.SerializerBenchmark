@@ -8,7 +8,7 @@ Serializer inventory: [docs/python/index.md](../docs/python/index.md).
 
 | Group | Serializers | Notes |
 | :--- | :--- | :--- |
-| **JSON** | `json`, `orjson`, `msgspec`, `rapidjson`, `pydantic`, `mashumaro`, `serpyco-rs` | Text-based; typed stacks use prepare/prepare_data. |
+| **JSON** | `json`, `orjson`, `msgspec`, `msgspec-object`, `rapidjson`, `pydantic`, `mashumaro`, `serpyco-rs` | Text-based; typed stacks use prepare/prepare_data. `msgspec` is positional (`array_like=True`). `msgspec-object` writes JSON objects. |
 | **Binary** | `msgpack`, `msgspec-msgpack`, `cbor2`, `amazon-ion`, `fory` | Compact binary, schema-optional. Ion is the official `amazon-ion` binary dump/load. Fory registers dataclasses before timing. |
 | **Text** | `yaml`, `toon-format`, `toons`, `ctoon` | PyYAML, and three TOON codecs. TOON size is UTF-8 bytes. |
 | **Schema** | `protobuf`, `avro`, `flatbuffers`, `dagr-packed`, `dagr-regular`, `dagr-frozen`, `dagr-frozen-packed` | Requires schemas / codegen (flatc for FlatBuffers, `dagr build` for Dagr — output committed under `generated/dagr/`). The four `dagr*` rows are one serializer over four node layouts: `packed`, regular (vtable), `frozen`, `frozen`+`packed`. |

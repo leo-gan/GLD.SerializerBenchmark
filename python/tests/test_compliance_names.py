@@ -20,7 +20,11 @@ def test_python_adapter_names_match_bench_when_both_exist():
     from benchmark.serializers.binary_msgpack import MsgpackSerializer
     from benchmark.serializers.human_yaml import PyYamlSerializer
     from benchmark.serializers.json_mashumaro import MashumaroSerializer
-    from benchmark.serializers.json_msgspec import MsgspecMessagePackSerializer, MsgspecSerializer
+    from benchmark.serializers.json_msgspec import (
+        MsgspecMessagePackSerializer,
+        MsgspecObjectSerializer,
+        MsgspecSerializer,
+    )
     from benchmark.serializers.json_orjson import OrjsonSerializer
     from benchmark.serializers.json_pydantic import PydanticSerializer
     from benchmark.serializers.json_rapidjson import RapidjsonSerializer
@@ -34,6 +38,7 @@ def test_python_adapter_names_match_bench_when_both_exist():
         StdlibJsonSerializer().name,
         OrjsonSerializer().name,
         MsgspecSerializer().name,
+        MsgspecObjectSerializer().name,
         RapidjsonSerializer().name,
         PydanticSerializer().name,
         MashumaroSerializer().name,

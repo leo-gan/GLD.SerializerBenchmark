@@ -11,7 +11,11 @@ sys.path.insert(0, str(ROOT))
 
 def test_core_serializers_constructible_without_optional_schema_deps():
     from benchmark.serializers.json_orjson import OrjsonSerializer
-    from benchmark.serializers.json_msgspec import MsgspecSerializer, MsgspecMessagePackSerializer
+    from benchmark.serializers.json_msgspec import (
+        MsgspecMessagePackSerializer,
+        MsgspecObjectSerializer,
+        MsgspecSerializer,
+    )
     from benchmark.serializers.json_rapidjson import RapidjsonSerializer
     from benchmark.serializers.json_stdlib import StdlibJsonSerializer
     from benchmark.serializers.binary_msgpack import MsgpackSerializer
@@ -25,6 +29,7 @@ def test_core_serializers_constructible_without_optional_schema_deps():
         StdlibJsonSerializer(),
         OrjsonSerializer(),
         MsgspecSerializer(),
+        MsgspecObjectSerializer(),
         RapidjsonSerializer(),
         MsgspecMessagePackSerializer(),
         MsgpackSerializer(),
@@ -45,7 +50,7 @@ def test_v2_types_supported_by_schemaless_serializers():
 
     v2_types = ("message", "document", "telemetry", "strings", "event")
     schemaless = {
-        "json", "orjson", "ujson", "msgspec", "rapidjson", "msgpack", "ormsgpack",
+        "json", "orjson", "ujson", "msgspec", "msgspec-object", "rapidjson", "msgpack", "ormsgpack",
         "bson", "py-ubjson", "newsmile", "flexbuffers", "plistlib", "tomlkit", "marshal",
         "cbor2", "amazon-ion",
         "pickle", "cloudpickle", "dill", "pydantic", "mashumaro",
@@ -63,7 +68,7 @@ def test_full_runner_registry_size():
     assert len(ALL_SERIALIZERS) >= 16
     names = {s.name for s in ALL_SERIALIZERS}
     for required in (
-        "json", "orjson", "ujson", "msgspec", "pydantic", "mashumaro", "serpyco-rs",
+        "json", "orjson", "ujson", "msgspec", "msgspec-object", "pydantic", "mashumaro", "serpyco-rs",
         "msgpack", "ormsgpack", "bson", "py-ubjson", "newsmile", "flexbuffers",
         "cbor2", "protobuf", "avro", "flatbuffers", "yaml", "plistlib", "tomlkit", "marshal",
         "pickle", "cloudpickle", "dill",

@@ -2,19 +2,19 @@
 msgspec benchmark wrappers.
 
 The shared benchmark fixtures are stdlib dataclasses. For the msgspec entries we
-convert those fixtures to array-like msgspec.Struct models before timing,
-matching the documented high-performance usage pattern instead of measuring
-dataclass support.
+convert those fixtures to msgspec.Struct models before timing, matching the
+documented Struct usage pattern instead of measuring dataclass support.
 
 The dataclass-to-Struct conversion is intentionally outside the timed loop. This
 models an application written with msgspec's recommended Struct types, while
 still letting the shared benchmark generator own the canonical input data.
 Struct types are generated from the canonical dataclasses in benchmark.data.models
 with msgspec.defstruct to keep the benchmark schema in sync with the shared models.
-Using array-like Structs also matches schema-oriented serializers in this suite
-that rely on field order/IDs rather than repeating field names in each payload.
-For example, protobuf writes numbered field tags and the Avro wrapper uses
-schemaless encoding with a shared schema.
+
+``msgspec`` and ``msgspec-msgpack`` use ``array_like=True`` (positional arrays,
+field names off the wire). ``msgspec-object`` uses the default Struct layout, so
+the JSON row writes objects with field names, the same document shape as the
+other JSON rows.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ _UNSUPPORTED_STRUCT_TYPES: set[type[Any]] = {
     models_v2.Person,
     models_v2.Region,
 }
-_STRUCT_TYPES: dict[type[Any], type[msgspec.Struct]] = {}
+StructTypes = dict[type[Any], type[msgspec.Struct]]
 
 
 def _model_dataclasses() -> set[type[Any]]:
@@ -92,19 +92,19 @@ def _ordered_model_dataclasses(candidates: set[type[Any]]) -> list[type[Any]]:
     return ordered
 
 
-def _translate_type(typ: Any) -> Any:
+def _translate_type(typ: Any, struct_types: StructTypes) -> Any:
     """Translate dataclass annotations to their generated Struct equivalents."""
-    if typ in _STRUCT_TYPES:
-        return _STRUCT_TYPES[typ]
+    if typ in struct_types:
+        return struct_types[typ]
 
     origin = get_origin(typ)
     args = get_args(typ)
 
     if origin is list:
-        return list[_translate_type(args[0])]
+        return list[_translate_type(args[0], struct_types)]
 
     if origin in (Union, UnionType):
-        return Union[tuple(_translate_type(arg) for arg in args)]
+        return Union[tuple(_translate_type(arg, struct_types) for arg in args)]
 
     if is_dataclass(typ):
         raise TypeError(
@@ -115,22 +115,27 @@ def _translate_type(typ: Any) -> Any:
     return typ
 
 
-def _build_struct_types() -> None:
+def _build_struct_types(*, array_like: bool, name_prefix: str) -> StructTypes:
+    struct_types: StructTypes = {}
     for cls in _ordered_model_dataclasses(_model_dataclasses()):
         hints = get_type_hints(cls)
         struct_fields = [
-            (field.name, _translate_type(hints[field.name]))
+            (field.name, _translate_type(hints[field.name], struct_types))
             for field in fields(cls)
         ]
-        _STRUCT_TYPES[cls] = msgspec.defstruct(
-            f"Msgspec{cls.__name__}",
+        struct_types[cls] = msgspec.defstruct(
+            f"{name_prefix}{cls.__name__}",
             struct_fields,
             module=__name__,
-            array_like=True,
+            array_like=array_like,
         )
+    return struct_types
 
 
-_build_struct_types()
+# Positional layout shared by msgspec and msgspec-msgpack. The object layout
+# is a separate type family so the two JSON rows do not share a wire shape.
+_ARRAY_STRUCT_TYPES = _build_struct_types(array_like=True, name_prefix="Msgspec")
+_OBJECT_STRUCT_TYPES = _build_struct_types(array_like=False, name_prefix="MsgspecObject")
 
 
 class _MsgspecStructSerializer(Serializer):
@@ -138,6 +143,7 @@ class _MsgspecStructSerializer(Serializer):
     package_name = "msgspec"
     native_kind = "struct"
     stream_mode = "adapted"
+    struct_types: StructTypes = _ARRAY_STRUCT_TYPES
 
     def __init__(self) -> None:
         super().__init__()
@@ -152,11 +158,11 @@ class _MsgspecStructSerializer(Serializer):
 
     def prepare(self, test_data_name: str, test_data_type: type) -> None:
         super().prepare(test_data_name, test_data_type)
-        self._decoder = self._decoder_for(_msgspec_type_for(test_data_type))
+        self._decoder = self._decoder_for(_msgspec_type_for(test_data_type, self.struct_types))
         self._buffer = bytearray()
 
     def prepare_data(self, obj: Any, test_data_name: str, test_data_type: type) -> Any:
-        return _to_msgspec_struct(obj)
+        return _to_msgspec_struct(obj, self.struct_types)
 
     def serialize_bytes(self, obj: Any) -> bytes:
         return self._encoder.encode(obj)
@@ -199,6 +205,7 @@ class _MsgspecStructSerializer(Serializer):
 
 class MsgspecSerializer(_MsgspecStructSerializer):
     codec_name = "msgspec"
+    struct_types = _ARRAY_STRUCT_TYPES
 
     def _make_encoder(self) -> msgspec.json.Encoder:
         return msgspec.json.Encoder()
@@ -207,8 +214,16 @@ class MsgspecSerializer(_MsgspecStructSerializer):
         return msgspec.json.Decoder(type=typ)
 
 
+class MsgspecObjectSerializer(MsgspecSerializer):
+    """Default Struct JSON: objects with field names, same document as other JSON rows."""
+
+    codec_name = "msgspec-object"
+    struct_types = _OBJECT_STRUCT_TYPES
+
+
 class MsgspecMessagePackSerializer(_MsgspecStructSerializer):
     codec_name = "msgspec-msgpack"
+    struct_types = _ARRAY_STRUCT_TYPES
 
     def _make_encoder(self) -> msgspec.msgpack.Encoder:
         return msgspec.msgpack.Encoder()
@@ -217,26 +232,26 @@ class MsgspecMessagePackSerializer(_MsgspecStructSerializer):
         return msgspec.msgpack.Decoder(type=typ)
 
 
-def _msgspec_type_for(typ: Any) -> Any:
-    if typ in _STRUCT_TYPES:
-        return _STRUCT_TYPES[typ]
+def _msgspec_type_for(typ: Any, struct_types: StructTypes) -> Any:
+    if typ in struct_types:
+        return struct_types[typ]
     if get_origin(typ) is list:
         args = get_args(typ)
         if args:
-            return list[_msgspec_type_for(args[0])]
+            return list[_msgspec_type_for(args[0], struct_types)]
     return typ
 
 
-def _to_msgspec_struct(obj: Any) -> Any:
+def _to_msgspec_struct(obj: Any, struct_types: StructTypes) -> Any:
     if isinstance(obj, list):
-        return [_to_msgspec_struct(item) for item in obj]
+        return [_to_msgspec_struct(item, struct_types) for item in obj]
 
     if is_dataclass(obj) and not isinstance(obj, type):
-        typ = _msgspec_type_for(type(obj))
+        typ = _msgspec_type_for(type(obj), struct_types)
         if typ is type(obj):
             raise TypeError(f"Unsupported type for msgspec Struct conversion: {type(obj)}")
         return typ(*(
-            _to_msgspec_struct(getattr(obj, field.name))
+            _to_msgspec_struct(getattr(obj, field.name), struct_types)
             for field in fields(obj)
         ))
 

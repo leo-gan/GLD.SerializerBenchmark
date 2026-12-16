@@ -377,6 +377,7 @@
       "msgpack": {"source_url":"https://github.com/msgpack/msgpack-python","version":"1.2.4"},
       "msgspec": {"source_url":"https://github.com/jcrist/msgspec","version":"0.21.1"},
       "msgspec-msgpack": {"source_url":"https://github.com/jcrist/msgspec","version":"0.21.1"},
+      "msgspec-object": {"source_url":"https://github.com/jcrist/msgspec","version":"0.21.1"},
       "netCDF4": {"source_url":"https://unidata.github.io/netcdf4-python/","version":"1.7.5.1.post1"},
       "newsmile": {"source_url":"https://github.com/FasterXML/smile-format-specification","version":"1.1"},
       "orc": {"source_url":"https://arrow.apache.org/docs/python/orc.html","version":"25.0.1"},

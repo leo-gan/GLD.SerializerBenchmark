@@ -33,7 +33,7 @@ The catalog covers every standard in this table.
 | FlatBuffers | FlexBuffers, tables, file-id | `flexbuffers` |
 | HDF5 | superblock 0, superblock 2 | `h5py` |
 | HOCON | 1 | (catalog) |
-| JSON | RFC 4627, RFC 7159, RFC 8259, plus I-JSON (RFC 7493) | `json`, `orjson`, `msgspec`, `rapidjson` |
+| JSON | RFC 4627, RFC 7159, RFC 8259, plus I-JSON (RFC 7493) | `json`, `orjson`, `msgspec`, `msgspec-object`, `rapidjson` |
 | Kiln | wire v2 | (no Python adapter; Mojo `gld-kiln`) |
 | MessagePack | pre-2013 raw, 2013 str/bin/ext, 2017 timestamp | `msgpack`, `msgspec-msgpack` |
 | NetCDF | classic, 64-bit offset, NetCDF-4 | `netCDF4` |

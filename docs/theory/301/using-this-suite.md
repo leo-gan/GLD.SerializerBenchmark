@@ -52,7 +52,7 @@ Before citing any Dashboard number in an architecture decision record (ADR), ver
 
 ## Implementation Variance Within a Standard {#implementation-variance}
 
-Holding $\mathcal{C}$ constant isolates **pure implementation engineering quality**—for example, comparing `yyjson`, `simdjson`, and `nlohmann/json` in C++ on JSON, or `msgspec`, `orjson`, and stdlib `json` in Python. Large intra-standard spreads arise from five concrete engineering mechanisms:
+Holding $\mathcal{C}$ constant isolates **pure implementation engineering quality**—for example, comparing `yyjson`, `simdjson`, and `nlohmann/json` in C++ on JSON, or `msgspec-object`, `orjson`, and stdlib `json` in Python. The Python `msgspec` row is a different JSON layout (`array_like=True`: positional arrays, no field names). Large intra-standard spreads arise from five concrete engineering mechanisms:
 
 | Source of Variance | Engineering Contrast | Typical Impact |
 |---|---|---|
@@ -99,7 +99,7 @@ When selecting a library for a production service:
 
 ??? note "Solution"
     1. **Cross-language comparison:** Comparing Rust against Python conflates runtime/compiler speed with wire-format cost.
-    2. **Implementation variance ignored:** Comparing against Python's stdlib `json` ignores faster C/Rust-backed Python JSON implementations (`orjson`, `msgspec`) within the *same* JSON standard.
+    2. **Implementation variance ignored:** Comparing against Python's stdlib `json` ignores faster C/Rust-backed Python JSON implementations (`orjson`, `msgspec-object`) within the *same* JSON document. The `msgspec` row writes positional arrays, so it is not that document.
     3. **Product constraints ignored:** Public REST APIs require external JSON ergonomics and inspectability; FlatBuffers on untrusted inputs also requires verifier overhead and changes the API contract.
 
 2. **Warmup vs. serverless cold starts:** Why does this suite drop `RepetitionIndex == 0` by default in published steady-state summaries, and when should an engineer inspect cold-start measurements instead?

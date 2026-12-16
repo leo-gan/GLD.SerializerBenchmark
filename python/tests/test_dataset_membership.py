@@ -35,3 +35,5 @@ def test_python_membership_is_exact():
     assert dataset_allows("protobuf", "request") is False
     assert dataset_allows("msgspec", "document") is True
     assert dataset_allows("msgspec", "table") is False
+    assert dataset_allows("msgspec-object", "document") is True
+    assert dataset_allows("msgspec-object", "table") is False
