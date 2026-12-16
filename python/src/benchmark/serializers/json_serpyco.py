@@ -1,17 +1,18 @@
 """
 serpyco-rs benchmark wrapper.
 
-serpyco-rs converts dataclasses ↔ dict; wire JSON uses orjson (common production
-pairing). prepare builds the typed Serializer (``T`` or ``list[T]`` for batch
-cells). Timed path:
-  dump + orjson.dumps  /  orjson.loads + load
+prepare builds one typed Serializer (``T`` or ``list[T]`` for batch cells) bound
+to the JSON codec, so ``dump`` writes JSON bytes and ``load`` parses bytes straight
+into dataclasses, with no intermediate dict and no second JSON library.
+Timed path:
+  dump  /  load
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-import orjson
+from serpyco_rs import JSON
 from serpyco_rs import Serializer as SerpycoCodec
 
 from .base import Serializer
@@ -31,11 +32,10 @@ class SerpycoSerializer(Serializer):
 
     def prepare(self, test_data_name: str, test_data_type: type) -> None:
         super().prepare(test_data_name, test_data_type)
-        self._codec = SerpycoCodec(test_data_type)
+        self._codec = SerpycoCodec(test_data_type, codec=JSON)
 
     def serialize_bytes(self, obj: Any) -> bytes:
-        return orjson.dumps(self._codec.dump(obj))
+        return self._codec.dump(obj)
 
     def deserialize_bytes(self, data: bytes) -> Any:
-        return self._codec.load(orjson.loads(data))
-
+        return self._codec.load(data)

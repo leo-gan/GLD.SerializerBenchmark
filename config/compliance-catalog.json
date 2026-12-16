@@ -58,7 +58,7 @@
     {"language":"python","name":"rapidjson","formats":["json"],"docs":"https://python-rapidjson.readthedocs.io/","evidence":"python-rapidjson: Python wrapper of RapidJSON (JSON)."},
     {"language":"python","name":"pydantic","formats":["json"],"docs":"https://docs.pydantic.dev/latest/concepts/json/","evidence":"Pydantic docs: JSON serialization via TypeAdapter / model_dump_json."},
     {"language":"python","name":"mashumaro","formats":["json"],"docs":"https://github.com/Fatal1ty/mashumaro","evidence":"mashumaro: dataclass JSON (and other) codecs; this row times ORJSON JSON."},
-    {"language":"python","name":"serpyco-rs","formats":["json"],"docs":"https://github.com/opengovsg/serpyco-rs","evidence":"serpyco-rs: fast Python dataclass JSON serialization."},
+    {"language":"python","name":"serpyco-rs","formats":["json"],"docs":"https://github.com/ermakov-oleg/serpyco-rs","evidence":"serpyco-rs: fast Python dataclass JSON serialization."},
     {"language":"python","name":"yaml","formats":["yaml"],"docs":"https://pyyaml.org/wiki/PyYAMLDocumentation","evidence":"PyYAML: YAML 1.1 processor."},
     {"language":"python","name":"cbor2","formats":["cbor"],"docs":"https://cbor2.readthedocs.io/","evidence":"cbor2: pure-Python CBOR (RFC 8949) implementation."},
     {"language":"python","name":"py3amf-amf0","formats":["amf0"],"docs":"https://pypi.org/project/Py3AMF/","evidence":"Py3AMF encode/decode with encoding AMF0."},

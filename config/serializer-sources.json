@@ -395,7 +395,7 @@
       "pydantic": {"source_url":"https://github.com/pydantic/pydantic","version":"2.14.4"},
       "rapidjson": {"source_url":"https://github.com/python-rapidjson/python-rapidjson","version":"1.26"},
       "safetensors": {"source_url":"https://github.com/huggingface/safetensors","version":"0.8.0"},
-      "serpyco-rs": {"source_url":"https://github.com/opengovsg/serpyco-rs","version":"1.23.0"},
+      "serpyco-rs": {"source_url":"https://github.com/ermakov-oleg/serpyco-rs","version":"1.23.0"},
       "tomlkit": {"source_url":"https://github.com/python-poetry/tomlkit","version":"0.15.3"},
       "tomllib": {"source_url":"https://github.com/python/cpython/tree/main/Lib/tomllib"},
       "toon-format": {"source_url":"https://github.com/toon-format/toon-python","version":"1.2.0"},
