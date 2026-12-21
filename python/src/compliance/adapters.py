@@ -70,6 +70,17 @@ def _serpyco_decode(data: bytes) -> Any:
     return _serpyco_any().load(data)
 
 
+@lru_cache(maxsize=1)
+def _serpyco_msgpack_any() -> Any:
+    from serpyco_rs import MSGPACK, Serializer
+
+    return Serializer(Any, codec=MSGPACK)
+
+
+def _serpyco_msgpack_decode(data: bytes) -> Any:
+    return _serpyco_msgpack_any().load(data)
+
+
 def _plist_decode(data: bytes) -> Any:
     import plistlib
 
@@ -540,6 +551,14 @@ def builtin_adapters() -> list[Adapter]:
             _msgspec_msgpack_encode,
             "msgspec.msgpack",
             "msgspec",
+        ),
+        (
+            "serpyco-rs-msgpack",
+            "msgpack",
+            _serpyco_msgpack_decode,
+            None,
+            "serpyco-rs Serializer(Any, codec=MSGPACK)",
+            "serpyco-rs",
         ),
         ("protobuf", "protobuf", _protobuf_decode, None, "google.protobuf wire / JSON mapping", "protobuf"),
         ("avro", "avro", _avro_decode, None, "fastavro schemaless binary", "fastavro"),

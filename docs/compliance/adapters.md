@@ -68,7 +68,8 @@ Package: `python/src/compliance/`.
 compliance.catalog     load the catalog
 compliance.adapters    json / orjson / msgspec / msgspec-object / rapidjson / pydantic /
                        mashumaro / serpyco-rs / yaml / tomllib / cbor2 /
-                       msgpack / protobuf / fastavro / bson / flexbuffers /
+                       msgpack / serpyco-rs-msgpack / protobuf / fastavro /
+                       bson / flexbuffers /
                        amazon-ion / py-ubjson / newsmile / py3amf-amf0 /
                        py3amf-amf3 / toon-format / toons / ctoon / plistlib /
                        pyarrow (Arrow IPC, Parquet, ORC) /

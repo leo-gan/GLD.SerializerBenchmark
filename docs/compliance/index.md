@@ -35,7 +35,7 @@ The catalog covers every standard in this table.
 | HOCON | 1 | (catalog) |
 | JSON | RFC 4627, RFC 7159, RFC 8259, plus I-JSON (RFC 7493) | `json`, `orjson`, `msgspec`, `msgspec-object`, `rapidjson` |
 | Kiln | wire v2 | (no Python adapter; Mojo `gld-kiln`) |
-| MessagePack | pre-2013 raw, 2013 str/bin/ext, 2017 timestamp | `msgpack`, `msgspec-msgpack` |
+| MessagePack | pre-2013 raw, 2013 str/bin/ext, 2017 timestamp | `msgpack`, `msgspec-msgpack`, `serpyco-rs-msgpack` |
 | NetCDF | classic, 64-bit offset, NetCDF-4 | `netCDF4` |
 | ORC | v1 | `orc`, `orc-uncompressed` |
 | Parquet | file format | `parquet`, `parquet-uncompressed` |

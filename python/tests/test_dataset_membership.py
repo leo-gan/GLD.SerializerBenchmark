@@ -37,3 +37,5 @@ def test_python_membership_is_exact():
     assert dataset_allows("msgspec", "table") is False
     assert dataset_allows("msgspec-object", "document") is True
     assert dataset_allows("msgspec-object", "table") is False
+    assert dataset_allows("serpyco-rs-msgpack", "document") is True
+    assert dataset_allows("serpyco-rs-msgpack", "table") is False
