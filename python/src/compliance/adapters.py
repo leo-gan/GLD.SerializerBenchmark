@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Callable
 
 DecodeFn = Callable[[bytes], Any]
@@ -58,14 +59,26 @@ def _mashumaro_decode(data: bytes) -> Any:
     return ORJSONDecoder(TypingAny).decode(data)
 
 
-def _serpyco_decode(data: bytes) -> Any:
-    import orjson
-    from serpyco_rs import Serializer
+@lru_cache(maxsize=1)
+def _serpyco_any() -> Any:
+    from serpyco_rs import JSON, Serializer
 
-    obj = orjson.loads(data)
-    if isinstance(obj, dict):
-        return Serializer(dict).load(obj)
-    return obj
+    return Serializer(Any, codec=JSON)
+
+
+def _serpyco_decode(data: bytes) -> Any:
+    return _serpyco_any().load(data)
+
+
+@lru_cache(maxsize=1)
+def _serpyco_msgpack_any() -> Any:
+    from serpyco_rs import MSGPACK, Serializer
+
+    return Serializer(Any, codec=MSGPACK)
+
+
+def _serpyco_msgpack_decode(data: bytes) -> Any:
+    return _serpyco_msgpack_any().load(data)
 
 
 def _plist_decode(data: bytes) -> Any:
@@ -521,7 +534,7 @@ def builtin_adapters() -> list[Adapter]:
         ("rapidjson", "json", _rapidjson_decode, _rapidjson_encode, "python-rapidjson", "python-rapidjson"),
         ("pydantic", "json", _pydantic_decode, None, "pydantic TypeAdapter(Any).validate_json", "pydantic"),
         ("mashumaro", "json", _mashumaro_decode, None, "mashumaro ORJSONDecoder(Any)", "mashumaro"),
-        ("serpyco-rs", "json", _serpyco_decode, None, "orjson wire + serpyco-rs Serializer(dict)", "serpyco-rs"),
+        ("serpyco-rs", "json", _serpyco_decode, None, "serpyco-rs Serializer(Any, codec=JSON)", "serpyco-rs"),
         ("yaml", "yaml", _yaml_decode, _yaml_encode, "PyYAML safe_load (YAML 1.1)", "PyYAML"),
         ("toon-format", "toon", _toon_format_decode, None, "toon_format.decode", "toon-format"),
         ("toons", "toon", _toons_decode, None, "toons.loads", "toons"),
@@ -538,6 +551,14 @@ def builtin_adapters() -> list[Adapter]:
             _msgspec_msgpack_encode,
             "msgspec.msgpack",
             "msgspec",
+        ),
+        (
+            "serpyco-rs-msgpack",
+            "msgpack",
+            _serpyco_msgpack_decode,
+            None,
+            "serpyco-rs Serializer(Any, codec=MSGPACK)",
+            "serpyco-rs",
         ),
         ("protobuf", "protobuf", _protobuf_decode, None, "google.protobuf wire / JSON mapping", "protobuf"),
         ("avro", "avro", _avro_decode, None, "fastavro schemaless binary", "fastavro"),

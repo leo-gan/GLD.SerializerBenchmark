@@ -1,17 +1,20 @@
 """
-serpyco-rs benchmark wrapper.
+serpyco-rs benchmark wrappers.
 
-serpyco-rs converts dataclasses ↔ dict; wire JSON uses orjson (common production
-pairing). prepare builds the typed Serializer (``T`` or ``list[T]`` for batch
-cells). Timed path:
-  dump + orjson.dumps  /  orjson.loads + load
+prepare builds one typed Serializer (``T`` or ``list[T]`` for batch cells) bound
+to a codec, so ``dump`` writes bytes and ``load`` parses bytes straight into
+dataclasses, with no intermediate dict and no second library.
+``serpyco-rs`` uses the JSON codec. ``serpyco-rs-msgpack`` uses the MessagePack
+codec on the same types (maps with field names, like ``msgpack`` and ``ormsgpack``).
+Timed path:
+  dump  /  load
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-import orjson
+from serpyco_rs import JSON, MSGPACK
 from serpyco_rs import Serializer as SerpycoCodec
 
 from .base import Serializer
@@ -20,6 +23,8 @@ from .base import Serializer
 class SerpycoSerializer(Serializer):
     native_kind = "dataclass"
     stream_mode = "adapted"
+    package_name = "serpyco-rs"
+    codec: Any = JSON
 
     def __init__(self) -> None:
         super().__init__()
@@ -31,11 +36,18 @@ class SerpycoSerializer(Serializer):
 
     def prepare(self, test_data_name: str, test_data_type: type) -> None:
         super().prepare(test_data_name, test_data_type)
-        self._codec = SerpycoCodec(test_data_type)
+        self._codec = SerpycoCodec(test_data_type, codec=self.codec)
 
     def serialize_bytes(self, obj: Any) -> bytes:
-        return orjson.dumps(self._codec.dump(obj))
+        return self._codec.dump(obj)
 
     def deserialize_bytes(self, data: bytes) -> Any:
-        return self._codec.load(orjson.loads(data))
+        return self._codec.load(data)
 
+
+class SerpycoMsgpackSerializer(SerpycoSerializer):
+    codec = MSGPACK
+
+    @property
+    def name(self) -> str:
+        return "serpyco-rs-msgpack"

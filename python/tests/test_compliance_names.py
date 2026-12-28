@@ -28,7 +28,7 @@ def test_python_adapter_names_match_bench_when_both_exist():
     from benchmark.serializers.json_orjson import OrjsonSerializer
     from benchmark.serializers.json_pydantic import PydanticSerializer
     from benchmark.serializers.json_rapidjson import RapidjsonSerializer
-    from benchmark.serializers.json_serpyco import SerpycoSerializer
+    from benchmark.serializers.json_serpyco import SerpycoMsgpackSerializer, SerpycoSerializer
     from benchmark.serializers.json_stdlib import StdlibJsonSerializer
     from benchmark.serializers.schema_avro import AvroSerializer
     from benchmark.serializers.schema_protobuf import ProtobufSerializer
@@ -43,6 +43,7 @@ def test_python_adapter_names_match_bench_when_both_exist():
         PydanticSerializer().name,
         MashumaroSerializer().name,
         SerpycoSerializer().name,
+        SerpycoMsgpackSerializer().name,
         PyYamlSerializer().name,
         Cbor2Serializer().name,
         MsgpackSerializer().name,

@@ -120,6 +120,9 @@
       "serpyco-rs": [
         "json"
       ],
+      "serpyco-rs-msgpack": [
+        "msgpack"
+      ],
       "yaml": [
         "yaml"
       ],

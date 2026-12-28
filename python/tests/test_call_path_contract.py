@@ -32,6 +32,7 @@ from benchmark.serializers.json_msgspec import (
 )
 from benchmark.serializers.json_orjson import OrjsonSerializer
 from benchmark.serializers.json_rapidjson import RapidjsonSerializer
+from benchmark.serializers.json_serpyco import SerpycoMsgpackSerializer, SerpycoSerializer
 from benchmark.serializers.native_cloudpickle import CloudpickleSerializer
 from benchmark.serializers.native_pickle import PickleSerializer
 from benchmark.serializers.schema_avro import AvroSerializer
@@ -110,6 +111,20 @@ def test_msgspec_object_writes_named_json_and_array_like_does_not():
     assert len(object_bytes) > len(array_bytes)
     ok, err = compare(msg, object_ser.deserialize_bytes(object_bytes))
     assert ok, err
+
+
+def test_serpyco_codecs_write_the_same_bytes_as_dict_codecs():
+    """Both serpyco-rs rows time the typed codec and write the same document as orjson / msgpack."""
+    msg = make_one("message", {}, 42)
+    for ser, reference in (
+        (SerpycoSerializer(), OrjsonSerializer()),
+        (SerpycoMsgpackSerializer(), MsgpackSerializer()),
+    ):
+        native, _ = _roundtrip_bytes(ser, msg, "message", Message)
+        assert is_dataclass(native)
+        reference.prepare("message", Message)
+        expected = reference.serialize_bytes(reference.prepare_data(msg, "message", Message))
+        assert ser.serialize_bytes(native) == expected, ser.name
 
 
 def test_native_codecs_roundtrip_message():

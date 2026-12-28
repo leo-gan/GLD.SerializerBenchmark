@@ -21,7 +21,7 @@ from benchmark.serializers.json_mashumaro import MashumaroSerializer
 from benchmark.serializers.json_orjson import OrjsonSerializer
 from benchmark.serializers.json_pydantic import PydanticSerializer
 from benchmark.serializers.json_rapidjson import RapidjsonSerializer
-from benchmark.serializers.json_serpyco import SerpycoSerializer
+from benchmark.serializers.json_serpyco import SerpycoMsgpackSerializer, SerpycoSerializer
 from benchmark.serializers.json_stdlib import StdlibJsonSerializer
 from benchmark.serializers.schema_avro import AvroSerializer
 from benchmark.serializers.schema_flatbuffers import FlatBuffersSerializer
@@ -38,6 +38,7 @@ ADAPTED = (
     PydanticSerializer,
     RapidjsonSerializer,
     SerpycoSerializer,
+    SerpycoMsgpackSerializer,
     StdlibJsonSerializer,
     AvroSerializer,
     FlatBuffersSerializer,

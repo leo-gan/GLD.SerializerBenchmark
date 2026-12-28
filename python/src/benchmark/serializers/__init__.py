@@ -13,7 +13,7 @@ from .json_rapidjson import RapidjsonSerializer
 from .json_stdlib import StdlibJsonSerializer
 from .json_pydantic import PydanticSerializer
 from .json_mashumaro import MashumaroSerializer
-from .json_serpyco import SerpycoSerializer
+from .json_serpyco import SerpycoMsgpackSerializer, SerpycoSerializer
 from .binary_msgpack import MsgpackSerializer
 from .binary_ormsgpack import OrmsgpackSerializer
 from .binary_bson import BsonSerializer
@@ -53,6 +53,7 @@ __all__ = [
     "PydanticSerializer",
     "MashumaroSerializer",
     "SerpycoSerializer",
+    "SerpycoMsgpackSerializer",
     "MsgpackSerializer",
     "OrmsgpackSerializer",
     "BsonSerializer",
