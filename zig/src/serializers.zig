@@ -98,13 +98,13 @@ fn supportAll(_: []const u8) bool {
 }
 
 fn yamlSupports(type_id: []const u8) bool {
-    // serde.zig 1.2.4 YAML still loses the fields of a struct nested in a list
-    // (document items, event attrs). `telemetry` round-trips at the suite's
-    // configured sizes and is measured; see zig/src/serde_ser.zig for the
-    // round-trip test that pins which shapes fail and how.
+    // serde.zig 1.3.1 round-trips the five suite shapes, including nested
+    // document items and event attributes. See zig/src/serde_ser.zig.
     return std.mem.eql(u8, type_id, "message") or
+        std.mem.eql(u8, type_id, "document") or
+        std.mem.eql(u8, type_id, "telemetry") or
         std.mem.eql(u8, type_id, "strings") or
-        std.mem.eql(u8, type_id, "telemetry");
+        std.mem.eql(u8, type_id, "event");
 }
 
 fn xmlSupports(type_id: []const u8) bool {
@@ -441,7 +441,7 @@ pub fn allSerializers() [25]Serializer {
         },
         .{
             .name = "serde.json",
-            .version = "1.2.4",
+            .version = "1.3.1",
             .stream_mode = .text_on_stream,
             .native_kind = .comptime_map,
             .ctx = @ptrCast(&serde_json_state),
@@ -449,7 +449,7 @@ pub fn allSerializers() [25]Serializer {
         },
         .{
             .name = "serde.msgpack",
-            .version = "1.2.4",
+            .version = "1.3.1",
             .stream_mode = .adapted,
             .native_kind = .comptime_map,
             .ctx = @ptrCast(&serde_msgpack_state),
@@ -457,7 +457,7 @@ pub fn allSerializers() [25]Serializer {
         },
         .{
             .name = "serde.yaml",
-            .version = "1.2.4",
+            .version = "1.3.1",
             .stream_mode = .text_on_stream,
             .native_kind = .comptime_map,
             .ctx = @ptrCast(&serde_yaml_state),
@@ -465,7 +465,7 @@ pub fn allSerializers() [25]Serializer {
         },
         .{
             .name = "serde.toml",
-            .version = "1.2.4",
+            .version = "1.3.1",
             .stream_mode = .text_on_stream,
             .native_kind = .comptime_map,
             .ctx = @ptrCast(&serde_toml_state),
@@ -473,7 +473,7 @@ pub fn allSerializers() [25]Serializer {
         },
         .{
             .name = "serde.zon",
-            .version = "1.2.4",
+            .version = "1.3.1",
             .stream_mode = .text_on_stream,
             .native_kind = .comptime_map,
             .ctx = @ptrCast(&serde_zon_state),
@@ -481,7 +481,7 @@ pub fn allSerializers() [25]Serializer {
         },
         .{
             .name = "serde.xml",
-            .version = "1.2.4",
+            .version = "1.3.1",
             .stream_mode = .text_on_stream,
             .native_kind = .comptime_map,
             .ctx = @ptrCast(&serde_xml_state),
@@ -569,7 +569,7 @@ pub fn allSerializers() [25]Serializer {
         },
         .{
             .name = "serde.json.borrowed",
-            .version = "1.2.4",
+            .version = "1.3.1",
             .stream_mode = .text_on_stream,
             .native_kind = .comptime_map,
             .ctx = @ptrCast(&serde_json_state),
