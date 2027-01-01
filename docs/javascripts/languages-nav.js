@@ -10,6 +10,7 @@
  */
 (function () {
   const DOCS_DIR_TO_LANG = {
+    blood: "blood",
     "c-sharp": "csharp",
     c: "c",
     cpp: "cpp",
@@ -21,6 +22,7 @@
     mojo: "mojo",
     php: "php",
     python: "python",
+    rattle: "rattle",
     rust: "rust",
     swift: "swift",
     zig: "zig",

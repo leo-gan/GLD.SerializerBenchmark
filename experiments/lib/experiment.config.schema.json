@@ -115,7 +115,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "enum": ["python", "go", "java", "javascript", "rust", "c", "cpp", "csharp", "swift", "kotlin", "php", "zig", "mojo", "fortran"]
+            "enum": ["python", "go", "java", "javascript", "rust", "c", "cpp", "csharp", "swift", "kotlin", "php", "zig", "mojo", "fortran", "blood", "rattle"]
           },
           "enabled": { "type": "boolean" },
           "libraries": {

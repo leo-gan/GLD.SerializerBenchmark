@@ -77,6 +77,7 @@ Before publishing results for any new or modified adapter, verify four invariant
 
 | Call-Site Note | Timed Work Audited | Status |
 |---|---|---|
+| [Blood: `Writer` vs. `Value`](call-sites/blood-writer-vs-value.md) | The timed row writes scalars into one `Writer` | Honest (`Value` is not on the clock) |
 | [C: `custom-binary` vs. `ubj`](call-sites/c-custom-binary-vs-ubj.md) | `ubj` encodes `custom-binary` plus UBJSON envelope | Honest (envelope disclosed) |
 | [C#: `BinaryPack` vs. `MS Bond Fast`](call-sites/csharp-binarypack-vs-bond.md) | Both time native `bytes` encode/decode on domain POCOs | Honest |
 | [C++: `Bitsery` vs. `YAS`](call-sites/cpp-bitsery-vs-yas.md) | Both serialize C++ domain structs | Honest |
@@ -91,6 +92,7 @@ Before publishing results for any new or modified adapter, verify four invariant
 | [PHP: `json` vs. `protobuf`](call-sites/php-json-vs-protobuf.md) | Both time suite arrays ↔ bytes (`protobuf` maps message internally) | Honest (symmetric suite boundary) |
 | [Python: `msgspec` JSON vs. MessagePack](call-sites/python-msgspec-json-vs-msgpack.md) | Same `msgspec.Struct`, two wire encoders | Honest |
 | [Python: `orjson` vs. stdlib `json`](call-sites/python-orjson-vs-json.md) | Both dump/load prepared `dict` (stdlib note flags uncached `JSONEncoder`) | Honest (caveat disclosed) |
+| [Rattle: `tensor` vs. `tensor_view`](call-sites/rattle-tensor-vs-tensor-view.md) | Same bytes; one decode copies f32s and one borrows them | Honest |
 | [Rust: `Speedy` vs. `Postcard`](call-sites/rust-speedy-vs-postcard.md) | Direct `Document` vs. `Serde` `Fixture` enum wrapper | Documented wrapper asymmetry |
 | [Swift: `FlatBuffers` vs. `SwiftProtobuf`](call-sites/swift-flatbuffers-vs-protobuf.md) | Both time suite `Document` → bytes → suite `Document` | Honest (symmetric suite boundary) |
 | [Zig: `std.json` vs. `serde.json`](call-sites/zig-std-json-vs-serde-json.md) | Both time suite structs ↔ compact JSON into reused buffer | Honest |

@@ -1,0 +1,86 @@
+namespace kiln
+
+const FNV_OFFSET: u64 = 14695981039346656037
+const FNV_PRIME: u64 = 1099511628211
+
+fn mix(h: u64, data: [u8]) -> u64 {
+    let out = h
+    for b in data {
+        out = std.u64.wrapping_mul(out ^ b.to_u64(), FNV_PRIME)
+    }
+    std.u64.wrapping_mul(out, FNV_PRIME)
+}
+
+fn kind_token(kind: Kind) -> str {
+    match kind {
+        .Bool => "bool"
+        .I8 => "i8"
+        .I16 => "i16"
+        .I32 => "i32"
+        .I64 => "i64"
+        .Int => "int"
+        .U8 => "u8"
+        .U16 => "u16"
+        .U32 => "u32"
+        .U64 => "u64"
+        .Uint => "uint"
+        .F32 => "f32"
+        .F64 => "f64"
+        .Str => "str"
+        .Bytes => "bytes"
+        .Tensors => "tensors"
+        .List => "list"
+        .Opt => "opt"
+        .Dict => "dict"
+        .Structure => "struct"
+    }
+}
+
+fn hash_node(s: Schemas, h: u64, id: u32) -> u64 {
+    let node = s.nodes[id.to_u64()]
+    match node.kind {
+        .List => {
+            let hashed = hash_node(s, mix(h, "list<"), node.child)
+            return mix(hashed, ">")
+        }
+        .Opt => {
+            let hashed = hash_node(s, mix(h, "opt<"), node.child)
+            return mix(hashed, ">")
+        }
+        .Dict => {
+            let hashed = hash_node(s, mix(h, "dict<str,"), node.child)
+            return mix(hashed, ">")
+        }
+        .Structure => {
+            let acc = mix(h, "struct{")
+            let n = node.fields_n
+            let at = node.fields_at
+            let folded = loop (i: u32 = 0, cur: u64 = acc) {
+                if i >= n { break cur }
+                let f = s.fields[(at + i).to_u64()]
+                let named = mix(mix(cur, f.name), ":")
+                let hashed = hash_node(s, named, f.schema)
+                continue(i + 1, mix(hashed, ","))
+            }
+            mix(folded, "}")
+        }
+        _ => mix(h, kind_token(node.kind))
+    }
+}
+
+pub fn type_hash(s: Schemas, id: u32) -> u64 fails { Error } {
+    if id.to_u64() >= s.nodes.len() { fail .Schema }
+    s.nodes[id.to_u64()].hash
+}
+
+test "point hash" {
+    let s = Schemas.empty()
+    let id = s.parse("struct{x:i32,y:i32}")?
+    assert type_hash(s, id)? == 0xe66ac0386103c72f
+}
+
+test "tensors frame hash" {
+    let s = Schemas.empty()
+    let id = s.parse("struct{id:i64,batch:tensors}")?
+    assert type_hash(s, id)? == 0xe58aadc7552f0d82
+}

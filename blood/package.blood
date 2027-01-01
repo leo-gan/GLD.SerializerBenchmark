@@ -1,0 +1,9 @@
+Package {
+    name: "bench"
+    version: "0.1.0"
+    entry: "bench.main"
+    caps: [.Fs, .Stdio, .Clock, .Env]
+    deps: [
+        Dep { name: "kiln", caps: [] }
+    ]
+}

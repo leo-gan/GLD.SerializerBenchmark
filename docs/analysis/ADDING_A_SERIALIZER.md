@@ -51,6 +51,8 @@ Add the library to the language's manifest with a stable version pin and confirm
 | Rust | `rust/Cargo.toml` (`cargo build --release`) | `rust/src/serializers/` |
 | Swift | `swift/Package.swift` (`swift build -c release`) | `swift/Sources/SerializerBenchmarkCore/Serializers/` |
 | Zig | `zig/build.zig.zon` (`zig build`) | `zig/src/` |
+| Blood | `blood/package.blood` (`blood build bench.main --release --opt=3`) | `blood/` |
+| Rattle | `rattle/scripts/rattle-build.sh` | `rattle/src/` |
 
 ### 2. Implement Adapter, Register, and Wire Version Metadata
 

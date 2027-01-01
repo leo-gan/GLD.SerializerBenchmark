@@ -1,0 +1,601 @@
+namespace kiln
+
+const FLAG_NAME: u8 = 1
+const FLAG_LE: u8 = 2
+const DESC_LEN: u64 = 128
+const OPAQUE_MIN: u16 = 4096
+const OPAQUE_MAX: u16 = 32767
+const TENSOR_MAGIC: u32 = 0x544e4c4b
+const ZERO_SCHEME_LO: u64 = 0x00000000ffff0000
+const ZERO_SCHEME_HI: u64 = 0xffffffffffffffff
+
+@derive(Copy)
+struct Header {
+    flags: u8
+    count: u32
+    name_bytes: u32
+    payload_bytes: u64
+    directory_bytes: u64
+    directory_end: u64
+    payload_base: u64
+    block_end: u64
+}
+
+@overflow(wrap)
+fn all_zero(buf: [u8], from: u64, to: u64) -> bool {
+    let i = from
+    loop (pos: u64 = i) {
+        if pos + 32 > to {
+            loop (p8: u64 = pos) {
+                if p8 + 8 > to {
+                    loop (j: u64 = p8) {
+                        if j >= to { return true }
+                        if buf[j] != 0 { return false }
+                        continue(j + 1)
+                    }
+                }
+                if load_u64(buf, p8) != 0 { return false }
+                continue(p8 + 8)
+            }
+        }
+        if (load_u64(buf, pos) | load_u64(buf, pos + 8) | load_u64(buf, pos + 16) | load_u64(buf, pos + 24)) != 0 {
+            return false
+        }
+        continue(pos + 32)
+    }
+    true
+}
+
+@overflow(wrap)
+fn check_bool_bytes(data: [u8]) -> bool {
+    let n = data.len()
+    let acc = std.simd.u8x32.splat(0)
+    loop (i: u64 = 0) {
+        if i + 32 > n { break }
+        acc = std.simd.u8x32.max(acc, std.simd.u8x32.load(data, i))
+        continue(i + 32)
+    }
+    if !std.simd.boolx32.all(std.simd.u8x32.in_range(acc, 0, 1)) { return false }
+    let done = (n / 32) * 32
+    loop (j: u64 = done) {
+        if j >= n { break }
+        if data[j] > 1 { return false }
+        continue(j + 1)
+    }
+    true
+}
+
+fn read_header(buf: [u8], cap: u64) -> Header fails { Error } {
+    if buf.len() < 4 { fail .Eof }
+    if load_u32(buf, 0) != TENSOR_MAGIC { fail .Frame }
+    if buf.len() < 64 { fail .Eof }
+    let version = buf[4]
+    let flags = buf[5]
+    let reserved = load_u16(buf, 6)
+    let count = load_u32(buf, 8)
+    let name_bytes = load_u32(buf, 12)
+    let payload_bytes = load_u64(buf, 16)
+    let directory_bytes = load_u64(buf, 24)
+    if version != 2 || (flags & 252) != 0 || (flags & FLAG_LE) == 0 { fail .Frame }
+    if reserved != 0 || (load_u64(buf, 32) | load_u64(buf, 40) | load_u64(buf, 48) | load_u64(buf, 56)) != 0 { fail .Frame }
+    if count.to_u64() > cap || name_bytes.to_u64() > cap { fail .Limit }
+    let expect_dir = add_u64(mul_u64(count.to_u64(), DESC_LEN)?, name_bytes.to_u64())?
+    if directory_bytes != expect_dir { fail .Type }
+    let directory_end = add_u64(64, directory_bytes)?
+    if directory_end > buf.len() { fail .Eof }
+    let payload_base = align64(directory_end)?
+    let block_end = add_u64(payload_base, payload_bytes)?
+    if block_end > buf.len() { fail .Eof }
+    if !all_zero(buf, directory_end, payload_base) { fail .Type }
+    Header { flags, count, name_bytes, payload_bytes, directory_bytes, directory_end, payload_base, block_end }
+}
+
+fn element_count_at(buf: [u8], desc: u64, rank: u8) -> u64 fails { Error } {
+    if rank == 0 { return 1 }
+    let shape_at = desc + 48
+    loop (i: u64 = 0, acc: u64 = 1) {
+        if i >= rank.to_u64() { break acc }
+        continue(i + 1, mul_u64(acc, load_u64(buf, shape_at + i * 8))?)
+    }
+}
+
+@inline(always)
+fn ceil_div(n: u64, d: u64) -> u64 fails { Error } {
+    let q = n / d
+    if n % d == 0 { return q }
+    add_u64(q, 1)?
+}
+
+fn expected_bytes(dtype: u16, count: u64) -> u64 fails { Error } {
+    if dtype == 1 || dtype == 14 || dtype == 15 { return mul_u64(count, 8)? }
+    if dtype == 2 || dtype == 12 || dtype == 13 { return mul_u64(count, 4)? }
+    if dtype == 3 || dtype == 4 || dtype == 10 || dtype == 11 { return mul_u64(count, 2)? }
+    if dtype == 5 || dtype == 6 || dtype == 7 || dtype == 8 || dtype == 9 || dtype == 19 { return count }
+    if dtype == 16 || dtype == 17 || dtype == 18 { return ceil_div(count, 2)? }
+    fail .Type
+}
+
+fn check_tensor_at(buf: [u8], desc: u64, dtype: u16, rank: u8, layout_len: u16, block_size: u32, byte_length: u64) -> u64 fails { Error } {
+    if rank > 8 { fail .Type }
+    let shape_at = desc + 48
+    loop (i: u64 = rank.to_u64()) {
+        if i >= 8 { break }
+        if load_u64(buf, shape_at + i * 8) != 0 { fail .Type }
+        continue(i + 1)
+    }
+    if dtype == 0 || (dtype >= 20 && dtype < OPAQUE_MIN) || dtype > OPAQUE_MAX { fail .Type }
+    let count = element_count_at(buf, desc, rank)?
+    if dtype >= OPAQUE_MIN {
+        if layout_len == 0 || block_size == 0 { fail .Type }
+        if byte_length % block_size.to_u64() != 0 { fail .Type }
+        return count
+    }
+    if layout_len != 0 || block_size != 0 { fail .Type }
+    if byte_length != expected_bytes(dtype, count)? { fail .Type }
+    count
+}
+
+@inline(always)
+fn desc_at(index: u64) -> u64 { 64 + index * DESC_LEN }
+
+fn shape_of(buf: [u8], desc: u64) -> Vec<u64> {
+    let s = desc + 48
+    [
+        load_u64(buf, s)
+        load_u64(buf, s + 8)
+        load_u64(buf, s + 16)
+        load_u64(buf, s + 24)
+        load_u64(buf, s + 32)
+        load_u64(buf, s + 40)
+        load_u64(buf, s + 48)
+        load_u64(buf, s + 56)
+    ]
+}
+
+fn slice_copy(buf: [u8], off: u64, len: u64) -> Vec<u8> fails { Error } {
+    let end = add_u64(off, len)?
+    if end > buf.len() { fail .Type }
+    if len == 0 { return [] }
+    let v = Vec.with_capacity_u8(len)
+    v.push_bytes(buf[off..end])
+    v
+}
+
+fn check_unique_names(buf: [u8], heap_at: u64, count: u64) -> () fails { Error } {
+    if count <= 16 {
+        loop (index: u64 = 0) {
+            if index >= count { break }
+            let desc = desc_at(index)
+            let name_len = load_u16(buf, desc + 6)
+            if name_len != 0 {
+                let name_at = heap_at + load_u16(buf, desc + 4).to_u64()
+                let name_end = name_at + name_len.to_u64()
+                let needle = buf[name_at..name_end]
+                loop (prev: u64 = 0) {
+                    if prev >= index { break }
+                    let older = desc_at(prev)
+                    let older_len = load_u16(buf, older + 6)
+                    if older_len == name_len {
+                        let prev_at = heap_at + load_u16(buf, older + 4).to_u64()
+                        if std.bytes.eq(needle, buf[prev_at..prev_at + older_len.to_u64()]) { fail .Type }
+                    }
+                    continue(prev + 1)
+                }
+            }
+            continue(index + 1)
+        }
+        return
+    }
+    let spans = Vec.with_capacity<u32>(count)
+    loop (index: u64 = 0) {
+        if index >= count { break }
+        let desc = desc_at(index)
+        let name_len = load_u16(buf, desc + 6)
+        if name_len != 0 {
+            let name_off = load_u16(buf, desc + 4)
+            spans.push((name_off.to_u32() << 16) | name_len.to_u32())
+        }
+        continue(index + 1)
+    }
+    if spans.len() <= 1 { return }
+    spans.sort_unstable_by { a, b =>
+        let a_off = heap_at + (a >> 16).to_u64()
+        let a_len = (a & 65535).to_u64()
+        let b_off = heap_at + (b >> 16).to_u64()
+        let b_len = (b & 65535).to_u64()
+        std.bytes.cmp(buf[a_off..a_off + a_len], buf[b_off..b_off + b_len])
+    }
+    let m = spans.len()
+    loop (i: u64 = 1) {
+        if i >= m { break }
+        let pa = spans[i - 1]
+        let pb = spans[i]
+        let a_len = (pa & 65535).to_u64()
+        let b_len = (pb & 65535).to_u64()
+        if a_len == b_len {
+            let a_off = heap_at + (pa >> 16).to_u64()
+            let b_off = heap_at + (pb >> 16).to_u64()
+            if std.bytes.eq(buf[a_off..a_off + a_len], buf[b_off..b_off + b_len]) { fail .Type }
+        }
+        continue(i + 1)
+    }
+}
+
+fn validate(buf: [u8], info: Header, opts: Options) -> () fails { Error } {
+    let count = info.count.to_u64()
+    let named = (info.flags & FLAG_NAME) != 0
+    let has_name = false
+    let missing_name = false
+    loop (index: u64 = 0) {
+        if index >= count { break }
+        let desc = desc_at(index)
+        if (load_u64(buf, desc + 112) | load_u64(buf, desc + 120)) != 0 { fail .Frame }
+        if load_u16(buf, desc + 6) != 0 { has_name = true } else { missing_name = true }
+        continue(index + 1)
+    }
+    if named != has_name || (named && missing_name) { fail .Type }
+
+    // Pass 2: names, layouts, packed heap, uniqueness
+    let heap_at = 64 + count * DESC_LEN
+    let name_cur: u64 = 0
+    loop (index: u64 = 0) {
+        if index >= count { break }
+        let desc = desc_at(index)
+        if buf[desc + 3] != 0 { fail .Frame }
+        let name_off = load_u16(buf, desc + 4)
+        let name_len = load_u16(buf, desc + 6)
+        if name_len == 0 {
+            if name_off != 65535 { fail .Type }
+        } else {
+            if name_off == 65535 { fail .Type }
+            let name_at = add_u64(heap_at, name_off.to_u64())?
+            let name_end = add_u64(name_at, name_len.to_u64())?
+            if name_end > buf.len() { fail .Type }
+            if opts.check_utf8 && !std.bytes.is_valid_utf8(buf[name_at..name_end]) { fail .Utf8 }
+            if name_off.to_u64() != name_cur { fail .Type }
+            name_cur = add_u64(name_cur, name_len.to_u64())?
+        }
+        let layout_off = load_u16(buf, desc + 8)
+        let layout_len = load_u16(buf, desc + 10)
+        if layout_len == 0 {
+            if layout_off != 65535 { fail .Type }
+        } else {
+            if layout_off == 65535 { fail .Type }
+            let layout_at = add_u64(heap_at, layout_off.to_u64())?
+            let layout_end = add_u64(layout_at, layout_len.to_u64())?
+            if layout_end > buf.len() { fail .Type }
+            if opts.check_utf8 && !std.bytes.is_valid_utf8(buf[layout_at..layout_end]) { fail .Utf8 }
+        }
+        continue(index + 1)
+    }
+    if named { check_unique_names(buf, heap_at, count)? }
+    let layout_cur: u64 = name_cur
+    loop (index: u64 = 0) {
+        if index >= count { break }
+        let desc = desc_at(index)
+        let layout_len = load_u16(buf, desc + 10)
+        if layout_len != 0 {
+            if load_u16(buf, desc + 8).to_u64() != layout_cur { fail .Type }
+            layout_cur = add_u64(layout_cur, layout_len.to_u64())?
+        }
+        continue(index + 1)
+    }
+    if layout_cur != info.name_bytes.to_u64() { fail .Type }
+
+    // Pass 3: merged ranges + alignment/non-overlap + gap zeros + payload byte checks
+    let cur: u64 = 0
+    loop (index: u64 = 0) {
+        if index >= count { break }
+        let desc = desc_at(index)
+        let dtype = load_u16(buf, desc)
+        let rank = buf[desc + 2]
+        let layout_len = load_u16(buf, desc + 10)
+        let block_size = load_u32(buf, desc + 12)
+        let off = load_u64(buf, desc + 32)
+        let len = load_u64(buf, desc + 40)
+        let end = add_u64(off, len)?
+        if end > info.payload_bytes { fail .Type }
+        let elem_count = check_tensor_at(buf, desc, dtype, rank, layout_len, block_size, len)?
+        if off != align64(cur)? { fail .Type }
+        if off > cur && !all_zero(buf, info.payload_base + cur, info.payload_base + off) { fail .Type }
+        let region_at = info.payload_base + off
+        if dtype >= 16 && dtype <= 18 {
+            if elem_count % 2 == 1 && len != 0 && (buf[region_at + len - 1] >> 4) != 0 { fail .Type }
+        } else if dtype == 7 {
+            if !check_bool_bytes(buf[region_at..region_at + len]) { fail .Type }
+        }
+        cur = end
+        continue(index + 1)
+    }
+    if cur != info.payload_bytes { fail .Type }
+
+    if opts.check_quant { quants(buf, info)? }
+}
+
+fn quants(buf: [u8], info: Header) -> () fails { Error } {
+    let count = info.count.to_u64()
+    loop (index: u64 = 0) {
+        if index >= count { break }
+        let desc = desc_at(index)
+        if load_u64(buf, desc + 16) == ZERO_SCHEME_LO && load_u64(buf, desc + 24) == ZERO_SCHEME_HI {
+            continue(index + 1)
+        }
+        let scheme = load_u16(buf, desc + 16)
+        let axis = load_u16(buf, desc + 18)
+        let group = load_u32(buf, desc + 20)
+        let scale = load_u32(buf, desc + 24)
+        let outer = load_u32(buf, desc + 28)
+        if scheme == 0 { fail .Type }
+        if scheme != 1 && scheme != 2 { fail .Type }
+        let rank = buf[desc + 2]
+        if rank == 0 || axis.to_u64() >= rank.to_u64() || group == 0 { fail .Type }
+        if scale.to_u64() == index || scale.to_u64() >= count { fail .Type }
+        let scale_desc = desc_at(scale.to_u64())
+        if load_u16(buf, scale_desc + 16) != 0 { fail .Type }
+        let shape_at = desc + 48
+        let groups = ceil_div(load_u64(buf, shape_at + axis.to_u64() * 8), group.to_u64())?
+        let other = loop (dim: u64 = 0, acc: u64 = 1) {
+            if dim >= rank.to_u64() { break acc }
+            if dim == axis.to_u64() { continue(dim + 1, acc) }
+            continue(dim + 1, mul_u64(acc, load_u64(buf, shape_at + dim * 8))?)
+        }
+        let have = element_count_at(buf, scale_desc, buf[scale_desc + 2])?
+        if have != mul_u64(groups, other)? { fail .Type }
+        if scheme == 1 {
+            if outer != 4294967295 { fail .Type }
+            continue(index + 1)
+        }
+        if outer.to_u64() == index || outer == scale || outer.to_u64() >= count { fail .Type }
+        let outer_desc = desc_at(outer.to_u64())
+        if load_u16(buf, outer_desc + 16) != 0 || load_u16(buf, outer_desc) != 2 { fail .Type }
+        if element_count_at(buf, outer_desc, buf[outer_desc + 2])? != 1 { fail .Type }
+        continue(index + 1)
+    }
+}
+
+@inline
+fn text_at(buf: [u8], heap_at: u64, off: u16, len: u16, check_utf8: bool) -> str fails { Error } {
+    if len == 0 { return "" }
+    let start = add_u64(heap_at, off.to_u64())?
+    let end = add_u64(start, len.to_u64())?
+    if end > buf.len() { fail .Type }
+    let slice = buf[start..end]
+    if !check_utf8 { return std.text.from_utf8_lossy(slice) }
+    std.bytes.to_str(slice) catch { std.Malformed { .. } => fail .Utf8 }
+}
+
+fn fill(buf: [u8], info: Header, check_utf8: bool) -> Vec<Tensor> fails { Error } {
+    let count = info.count.to_u64()
+    let heap_at = 64 + count * DESC_LEN
+    let out = Vec.with_capacity<Tensor>(count)
+    loop (index: u64 = 0) {
+        if index >= count { break }
+        let desc = desc_at(index)
+        let name_len = load_u16(buf, desc + 6)
+        let layout_len = load_u16(buf, desc + 10)
+        let off = load_u64(buf, desc + 32)
+        let len = load_u64(buf, desc + 40)
+        let name: Option<str> = if name_len == 0 { .None } else { .Some(text_at(buf, heap_at, load_u16(buf, desc + 4), name_len, check_utf8)?) }
+        let layout: Option<str> = if layout_len == 0 { .None } else { .Some(text_at(buf, heap_at, load_u16(buf, desc + 8), layout_len, check_utf8)?) }
+        out.push(Tensor {
+            name: name
+            dtype: load_u16(buf, desc)
+            rank: buf[desc + 2]
+            shape: shape_of(buf, desc)
+            data: slice_copy(buf, info.payload_base + off, len)?
+            layout: layout
+            block_size: load_u32(buf, desc + 12)
+            quant_scheme: load_u16(buf, desc + 16)
+            quant_axis: load_u16(buf, desc + 18)
+            group_size: load_u32(buf, desc + 20)
+            scale_index: load_u32(buf, desc + 24)
+            outer_index: load_u32(buf, desc + 28)
+        })
+        continue(index + 1)
+    }
+    out
+}
+
+pub fn decode_tensors(buf: [u8], opts: Options) -> TensorDirectory fails { Error } {
+    let info = read_header(buf, opts.cap)?
+    validate(buf, info, opts)?
+    if opts.standalone && info.block_end != buf.len() { fail .Trailing }
+    TensorDirectory { version: 2, flags: info.flags, tensors: fill(buf, info, opts.check_utf8)?, block_length: info.block_end }
+}
+
+@derive(Copy)
+struct Built {
+    dtype: u16
+    rank: u8
+    name_off: u16
+    name_len: u16
+    layout_off: u16
+    layout_len: u16
+    block_size: u32
+    quant_scheme: u16
+    quant_axis: u16
+    group_size: u32
+    scale_index: u32
+    outer_index: u32
+    off: u64
+    len: u64
+    index: u64
+}
+
+fn push_zeros(mut buf: Vec<u8>, n: u64) {
+    if n == 0 { return }
+    buf.resize_u8(buf.len() + n, 0)
+}
+
+@inline(always)
+fn opt_len(text: Option<str>) -> u64 {
+    match text {
+        .Some(s) => s.len()
+        .None => 0
+    }
+}
+
+pub fn write_tensors(mut w: Writer, tensors: Vec<Tensor>) -> () fails { Error } {
+    let count = tensors.len()
+    if count > 4294967295 { fail .Limit }
+    let built = Vec.with_capacity<Built>(count)
+    let names_len: u64 = 0
+    let layouts_len: u64 = 0
+    let any_name = false
+    loop (index: u64 = 0) {
+        if index >= count { break }
+        let t = tensors[index]
+        let name_len = opt_len(t.name)
+        let layout_len = opt_len(t.layout)
+        if name_len != 0 {
+            any_name = true
+            names_len = add_u64(names_len, name_len)?
+        }
+        if layout_len != 0 { layouts_len = add_u64(layouts_len, layout_len)? }
+        built.push(Built {
+            dtype: t.dtype
+            rank: t.rank
+            name_off: 65535
+            name_len: 0
+            layout_off: 65535
+            layout_len: 0
+            block_size: t.block_size
+            quant_scheme: t.quant_scheme
+            quant_axis: t.quant_axis
+            group_size: t.group_size
+            scale_index: t.scale_index
+            outer_index: t.outer_index
+            off: 0
+            len: t.data.len()
+            index: index
+        })
+        continue(index + 1)
+    }
+    let name_bytes = add_u64(names_len, layouts_len)?
+    if name_bytes > 4294967295 || names_len > 65535 { fail .Limit }
+    let name_cursor: u64 = 0
+    let layout_cursor: u64 = names_len
+    let payload_cursor: u64 = 0
+    for item in mut built {
+        let name_len = opt_len(tensors[item.index].name)
+        let layout_len = opt_len(tensors[item.index].layout)
+        if name_len != 0 {
+            if name_cursor > 65535 { fail .Limit }
+            item.name_off = name_cursor.to_u16()
+            item.name_len = name_len.to_u16()
+            name_cursor = add_u64(name_cursor, name_len)?
+        }
+        if layout_len != 0 {
+            if layout_cursor > 65535 { fail .Limit }
+            item.layout_off = layout_cursor.to_u16()
+            item.layout_len = layout_len.to_u16()
+            layout_cursor = add_u64(layout_cursor, layout_len)?
+        }
+        let off = align64(payload_cursor)?
+        item.off = off
+        payload_cursor = add_u64(off, item.len)?
+    }
+    let directory_bytes = add_u64(mul_u64(count, DESC_LEN)?, name_bytes)?
+    let directory_end = add_u64(64, directory_bytes)?
+    let payload_base = align64(directory_end)?
+    w.buf.reserve_u8(add_u64(payload_base, payload_cursor)?)
+    let flags = FLAG_LE | if any_name { FLAG_NAME } else { 0 }
+    let hdr0 = TENSOR_MAGIC.to_u64() | (2u64 << 32) | (flags.to_u64() << 40)
+    w.buf.push_u64_le(hdr0)
+    w.buf.push_u64_le(count | (name_bytes << 32))
+    w.buf.push_u64_le(payload_cursor)
+    w.buf.push_u64_le(directory_bytes)
+    w.buf.push_u64_le(0)
+    w.buf.push_u64_le(0)
+    w.buf.push_u64_le(0)
+    w.buf.push_u64_le(0)
+    for item in built {
+        let w0 = item.dtype.to_u64()
+            | (item.rank.to_u64() << 16)
+            | (item.name_off.to_u64() << 32)
+            | (item.name_len.to_u64() << 48)
+        let w1 = item.layout_off.to_u64()
+            | (item.layout_len.to_u64() << 16)
+            | (item.block_size.to_u64() << 32)
+        let w2 = item.quant_scheme.to_u64()
+            | (item.quant_axis.to_u64() << 16)
+            | (item.group_size.to_u64() << 32)
+        let w3 = item.scale_index.to_u64()
+            | (item.outer_index.to_u64() << 32)
+        w.buf.push_u64_le(w0)
+        w.buf.push_u64_le(w1)
+        w.buf.push_u64_le(w2)
+        w.buf.push_u64_le(w3)
+        w.buf.push_u64_le(item.off)
+        w.buf.push_u64_le(item.len)
+        let shape = tensors[item.index].shape
+        let slen = shape.len()
+        loop (d: u64 = 0) {
+            if d >= 8 { break }
+            w.buf.push_u64_le(if d >= slen { 0 } else { shape[d] })
+            continue(d + 1)
+        }
+        w.buf.push_u64_le(0)
+        w.buf.push_u64_le(0)
+    }
+    if any_name {
+        for item in built {
+            if item.name_len != 0 {
+                if tensors[item.index].name is .Some(text) { w.buf.push_str(text) }
+            }
+        }
+    }
+    if layouts_len != 0 {
+        for item in built {
+            if item.layout_len != 0 {
+                if tensors[item.index].layout is .Some(text) { w.buf.push_str(text) }
+            }
+        }
+    }
+    push_zeros(mut w.buf, payload_base - directory_end)
+    let cursor: u64 = 0
+    for item in built {
+        let gap = item.off - cursor
+        if gap != 0 { push_zeros(mut w.buf, gap) }
+        w.buf.push_bytes(tensors[item.index].data.view_of())
+        cursor = item.off + item.len
+    }
+}
+
+pub fn encode_tensors(tensors: Vec<Tensor>) -> Vec<u8> fails { Error } {
+    let w = Writer.new()
+    write_tensors(mut w, tensors)?
+    w.buf
+}
+
+pub fn dtype_code(name: str) -> Option<u16> {
+    if name == "f64" { return .Some(1) }
+    if name == "f32" { return .Some(2) }
+    if name == "f16" { return .Some(3) }
+    if name == "bf16" { return .Some(4) }
+    if name == "f8e4m3" { return .Some(5) }
+    if name == "f8e5m2" { return .Some(6) }
+    if name == "bool" { return .Some(7) }
+    if name == "i8" { return .Some(8) }
+    if name == "u8" { return .Some(9) }
+    if name == "i16" { return .Some(10) }
+    if name == "u16" { return .Some(11) }
+    if name == "i32" { return .Some(12) }
+    if name == "u32" { return .Some(13) }
+    if name == "i64" { return .Some(14) }
+    if name == "u64" { return .Some(15) }
+    if name == "i4" { return .Some(16) }
+    if name == "u4" { return .Some(17) }
+    if name == "e2m1" { return .Some(18) }
+    if name == "e8m0" { return .Some(19) }
+    .None
+}
+
+test "empty directory" {
+    let raw = encode_tensors([])?
+    assert raw.len() == 64
+    assert raw[0] == 0x4b && raw[4] == 2 && raw[5] == 2
+    let back = decode_tensors(raw.view_of(), Options {})?
+    assert back.tensors.len() == 0
+    assert back.block_length == 64
+}

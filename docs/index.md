@@ -6,7 +6,7 @@ hide:
   - title
 ---
 
-Compare **400+** serialization libraries across **14 languages** with fair
+Compare **400+** serialization libraries across **16 languages** with fair
 within-language rankings—not marketing microbenchmarks.
 
 [Open live Dashboard](dashboard/index.html){ .md-button .md-button--primary }
@@ -47,10 +47,11 @@ indexes list the roster and caveats.
 
 ## Languages
 
-Fourteen benchmark runners share the same data types and analysis rules. Each language **Overview** lists the registered serializers and caveats; measured numbers live on the **Dashboard**.
+Sixteen benchmark runners share the same data types and analysis rules. Each language **Overview** lists the registered serializers and caveats; measured numbers live on the **Dashboard**.
 
 | Language | Overview | Live numbers |
 |----------|----------|--------------|
+| Blood | [Overview](blood/index.md) | [Dashboard](dashboard/index.html?lang=blood) |
 | C | [Overview](c/index.md) | [Dashboard](dashboard/index.html?lang=c) |
 | C# | [Overview](c-sharp/index.md) | [Dashboard](dashboard/index.html?lang=csharp) |
 | C++ | [Overview](cpp/index.md) | [Dashboard](dashboard/index.html?lang=cpp) |
@@ -62,6 +63,7 @@ Fourteen benchmark runners share the same data types and analysis rules. Each la
 | Mojo | [Overview](mojo/index.md) | [Dashboard](dashboard/index.html?lang=mojo) |
 | PHP | [Overview](php/index.md) | [Dashboard](dashboard/index.html?lang=php) |
 | Python | [Overview](python/index.md) | [Dashboard](dashboard/index.html?lang=python) |
+| Rattle | [Overview](rattle/index.md) | [Dashboard](dashboard/index.html?lang=rattle) |
 | Rust | [Overview](rust/index.md) | [Dashboard](dashboard/index.html?lang=rust) |
 | Swift | [Overview](swift/index.md) | [Dashboard](dashboard/index.html?lang=swift) |
 | Zig | [Overview](zig/index.md) | [Dashboard](dashboard/index.html?lang=zig) |

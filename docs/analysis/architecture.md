@@ -10,7 +10,7 @@ This specification describes the repository structure, measurement lifecycle, co
 | `config/dimensions.yaml` | Primary standard disambiguation and optional I/O folding rules |
 | `config/library/*.yaml` | Run configurations selecting `(data_type, type_config, batch_size)` matrices |
 | `schemas/` | Shared logical catalog (`data_catalog_v2.yaml`) and wire IDLs (`schemas/v2/`) |
-| `c/`, `c-sharp/`, `cpp/`, `fortran/`, `go/`, `java/`, `javascript/`, `kotlin/`, `mojo/`, `php/`, `python/`, `rust/`, `swift/`, `zig/` | Standalone benchmark runners, one per language |
+| `blood/`, `c/`, `c-sharp/`, `cpp/`, `fortran/`, `go/`, `java/`, `javascript/`, `kotlin/`, `mojo/`, `php/`, `python/`, `rattle/`, `rust/`, `swift/`, `zig/` | Standalone benchmark runners, one per language |
 | `logs/<lang>/` | Raw timestamped CSVs and `*.configs.json` sidecars (gitignored) |
 | `analysis/` | Python package implementing `analyze-benchmarks` |
 | `dashboard/` | Static web Dashboard and packing scripts (`sync-data.py`, `sync-experiments.py`) |

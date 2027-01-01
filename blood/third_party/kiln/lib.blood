@@ -1,0 +1,8 @@
+namespace kiln
+
+/// Library version. The wire is Kiln version 2.
+pub const VERSION: str = "0.3.0"
+
+test "version is set" {
+    assert VERSION.len() > 0
+}

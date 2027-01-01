@@ -8,7 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Languages](https://img.shields.io/badge/languages-14-informational?style=flat-square)](#supported-languages)
 
-Compare 400+ serialization libraries across **14 languages**.
+Compare 400+ serialization libraries across **16 languages**.
 
 <p align="center">
   <a href="https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/">
@@ -32,10 +32,11 @@ Compare 400+ serialization libraries across **14 languages**.
 
 ## Supported languages
 
-Fourteen benchmark runners share the same data types and analysis rules. Each language **Overview** lists the registered serializers and caveats; measured numbers live on the **Dashboard**.
+Sixteen benchmark runners share the same data types and analysis rules. Each language **Overview** lists the registered serializers and caveats; measured numbers live on the **Dashboard**.
 
 | Language | Overview | Live numbers |
 |----------|----------|--------------|
+| Blood | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/blood/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=blood) |
 | C | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/c/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=c) |
 | C# | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/c-sharp/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=csharp) |
 | C++ | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/cpp/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=cpp) |
@@ -47,6 +48,7 @@ Fourteen benchmark runners share the same data types and analysis rules. Each la
 | Mojo | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/mojo/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=mojo) |
 | PHP | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/php/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=php) |
 | Python | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/python/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=python) |
+| Rattle | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/rattle/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=rattle) |
 | Rust | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/rust/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=rust) |
 | Swift | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/swift/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=swift) |
 | Zig | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/zig/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=zig) |

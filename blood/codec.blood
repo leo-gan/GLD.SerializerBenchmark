@@ -1,0 +1,544 @@
+namespace bench
+
+fn write_strs(mut w: kiln.Writer, items: Vec<str>) -> () fails { kiln.Error } {
+    w.write_count(items.len(), 0)?
+    for item in items.view_of() { w.write_str(item)? }
+}
+
+fn write_message(mut w: kiln.Writer, value: Message) -> () fails { kiln.Error } {
+    w.write_bool(value.f_bool)
+    w.write_i32(value.f_int32)
+    w.write_i64(value.f_int64)
+    w.write_f64(value.f_float64)
+    w.write_str(value.f_string)?
+    w.write_bool(value.f_bool_2)
+    w.write_i32(value.f_int32_2)
+    w.write_str(value.f_string_2)?
+}
+
+fn write_document(mut w: kiln.Writer, value: Document) -> () fails { kiln.Error } {
+    w.write_str(value.id)?
+    w.write_i32(value.status)
+    w.write_str(value.region_name)?
+    w.write_i32(value.version)
+    w.write_count(value.items.len(), 0)?
+    for item in value.items.view_of() {
+        w.write_str(item.sku)?
+        w.write_i32(item.qty)
+        w.write_i64(item.price_minor)
+    }
+}
+
+fn write_telemetry(mut w: kiln.Writer, value: Telemetry) -> () fails { kiln.Error } {
+    w.write_str(value.source)?
+    w.write_i64(value.ts)
+    write_strs(mut w, value.tags)?
+    w.write_f64s(value.values, 0)?
+}
+
+fn write_strings(mut w: kiln.Writer, value: Strings) -> () fails { kiln.Error } {
+    write_strs(mut w, value.items)?
+}
+
+fn write_event(mut w: kiln.Writer, value: Event) -> () fails { kiln.Error } {
+    w.write_str(value.event_id)?
+    w.write_str(value.event_type)?
+    w.write_i64(value.occurred_at)
+    w.write_str(value.producer)?
+    w.write_count(value.attrs.len(), 0)?
+    for attr in value.attrs.view_of() {
+        w.write_str(attr.key)?
+        w.write_str(attr.value)?
+    }
+}
+
+fn write_prompt(mut w: kiln.Writer, value: Prompt) -> () fails { kiln.Error } {
+    w.write_i32(value.batch)
+    w.write_i32(value.seq)
+    w.write_i64s(value.input_ids, 0)?
+    w.write_i64s(value.attention_mask, 0)?
+    w.write_i64s(value.position_ids, 0)?
+}
+
+fn write_shard(mut w: kiln.Writer, value: Shard) -> () fails { kiln.Error } {
+    w.write_i32(value.vocab)
+    w.write_i32(value.hidden)
+    w.write_i32(value.ffn)
+    w.write_f32s(value.tok_emb, 0)?
+    w.write_f32s(value.attn, 0)?
+    w.write_f32s(value.ffn_weight, 0)?
+    w.write_f32s(value.norm, 0)?
+}
+
+fn write_request(mut w: kiln.Writer, value: InferenceRequest) -> () fails { kiln.Error } {
+    w.write_i64(value.request_id)
+    w.write_str(value.model)?
+    w.write_f32(value.temperature)
+    write_prompt(mut w, value.inputs)?
+}
+
+fn write_tensor(mut w: kiln.Writer, value: TensorMatrix) -> () fails { kiln.Error } {
+    w.write_i32(value.rows)
+    w.write_i32(value.cols)
+    w.write_f32s(value.values, 0)?
+}
+
+pub fn encode_payload(mut w: kiln.Writer, payload: Payload) -> () fails { kiln.Error } {
+    w.reset()
+    if payload is .Messages { items } {
+        if items.len() != 1 { w.write_count(items.len(), 0)? }
+        for item in items.view_of() { write_message(mut w, item)? }
+        return
+    }
+    if payload is .Documents { items } {
+        if items.len() != 1 { w.write_count(items.len(), 0)? }
+        for item in items.view_of() { write_document(mut w, item)? }
+        return
+    }
+    if payload is .Telemetries { items } {
+        if items.len() != 1 { w.write_count(items.len(), 0)? }
+        for item in items.view_of() { write_telemetry(mut w, item)? }
+        return
+    }
+    if payload is .Strings { items } {
+        if items.len() != 1 { w.write_count(items.len(), 0)? }
+        for item in items.view_of() { write_strings(mut w, item)? }
+        return
+    }
+    if payload is .Events { items } {
+        if items.len() != 1 { w.write_count(items.len(), 0)? }
+        for item in items.view_of() { write_event(mut w, item)? }
+        return
+    }
+    if payload is .Tensors { items } {
+        if items.len() != 1 { w.write_count(items.len(), 0)? }
+        for item in items.view_of() { write_tensor(mut w, item)? }
+        return
+    }
+    if payload is .Prompts { items } {
+        if items.len() != 1 { w.write_count(items.len(), 0)? }
+        for item in items.view_of() { write_prompt(mut w, item)? }
+        return
+    }
+    if payload is .Shards { items } {
+        if items.len() != 1 { w.write_count(items.len(), 0)? }
+        for item in items.view_of() { write_shard(mut w, item)? }
+        return
+    }
+    if payload is .Requests { items } {
+        if items.len() != 1 { w.write_count(items.len(), 0)? }
+        for item in items.view_of() { write_request(mut w, item)? }
+        return
+    }
+    fail kiln.Error.Type
+}
+
+fn read_strs(mut c: kiln.Cursor) -> Vec<str> fails { kiln.Error } {
+    let n = c.read_count(4, 0)?
+    let items: Vec<str> = []
+    items.reserve(n.to_u64())
+    loop (i: u32 = 0) {
+        if i >= n { break }
+        items.push(c.read_str()?.clone())
+        continue(i + 1)
+    }
+    items
+}
+
+fn read_message(mut c: kiln.Cursor) -> Message fails { kiln.Error } {
+    Message {
+        f_bool: c.read_bool()?
+        f_int32: c.read_i32()?
+        f_int64: c.read_i64()?
+        f_float64: c.read_f64()?
+        f_string: c.read_str()?.clone()
+        f_bool_2: c.read_bool()?
+        f_int32_2: c.read_i32()?
+        f_string_2: c.read_str()?.clone()
+    }
+}
+
+fn read_document(mut c: kiln.Cursor) -> Document fails { kiln.Error } {
+    let id = c.read_str()?.clone()
+    let status = c.read_i32()?
+    let region_name = c.read_str()?.clone()
+    let version = c.read_i32()?
+    let n = c.read_count(4, 0)?
+    let items: Vec<DocumentItem> = []
+    loop (i: u32 = 0) {
+        if i >= n { break }
+        items.push(DocumentItem {
+            sku: c.read_str()?.clone()
+            qty: c.read_i32()?
+            price_minor: c.read_i64()?
+        })
+        continue(i + 1)
+    }
+    Document { id: id, status: status, region_name: region_name, version: version, items: items }
+}
+
+fn read_telemetry(mut c: kiln.Cursor) -> Telemetry fails { kiln.Error } {
+    Telemetry {
+        source: c.read_str()?.clone()
+        ts: c.read_i64()?
+        tags: read_strs(mut c)?
+        values: c.read_f64s(0)?
+    }
+}
+
+fn read_strings(mut c: kiln.Cursor) -> Strings fails { kiln.Error } {
+    Strings { items: read_strs(mut c)? }
+}
+
+fn read_event(mut c: kiln.Cursor) -> Event fails { kiln.Error } {
+    let event_id = c.read_str()?.clone()
+    let event_type = c.read_str()?.clone()
+    let occurred_at = c.read_i64()?
+    let producer = c.read_str()?.clone()
+    let n = c.read_count(4, 0)?
+    let attrs: Vec<EventAttr> = []
+    loop (i: u32 = 0) {
+        if i >= n { break }
+        attrs.push(EventAttr { key: c.read_str()?.clone(), value: c.read_str()?.clone() })
+        continue(i + 1)
+    }
+    Event { event_id: event_id, event_type: event_type, occurred_at: occurred_at, producer: producer, attrs: attrs }
+}
+
+fn read_prompt(mut c: kiln.Cursor) -> Prompt fails { kiln.Error } {
+    Prompt {
+        batch: c.read_i32()?
+        seq: c.read_i32()?
+        input_ids: c.read_i64s(0)?
+        attention_mask: c.read_i64s(0)?
+        position_ids: c.read_i64s(0)?
+    }
+}
+
+fn read_shard(mut c: kiln.Cursor) -> Shard fails { kiln.Error } {
+    Shard {
+        vocab: c.read_i32()?
+        hidden: c.read_i32()?
+        ffn: c.read_i32()?
+        tok_emb: c.read_f32s(0)?
+        attn: c.read_f32s(0)?
+        ffn_weight: c.read_f32s(0)?
+        norm: c.read_f32s(0)?
+    }
+}
+
+fn read_request(mut c: kiln.Cursor) -> InferenceRequest fails { kiln.Error } {
+    InferenceRequest {
+        request_id: c.read_i64()?
+        model: c.read_str()?.clone()
+        temperature: c.read_f32()?
+        inputs: read_prompt(mut c)?
+    }
+}
+
+fn read_tensor(mut c: kiln.Cursor) -> TensorMatrix fails { kiln.Error } {
+    TensorMatrix {
+        rows: c.read_i32()?
+        cols: c.read_i32()?
+        values: c.read_f32s(0)?
+    }
+}
+
+fn read_n(mut c: kiln.Cursor, many: bool) -> u32 fails { kiln.Error } {
+    if many { c.read_count(1, 0)? } else { 1 }
+}
+
+pub fn decode_payload(bytes: [u8], payload: Payload) -> Payload fails { kiln.Error } {
+    let c = kiln.Cursor.new(bytes, kiln.Options {})
+    if payload is .Messages { items } {
+        let n = read_n(mut c, items.len() != 1)?
+        let got: Vec<Message> = []
+        loop (i: u32 = 0) {
+            if i >= n { break }
+            got.push(read_message(mut c)?)
+            continue(i + 1)
+        }
+        c.finish()?
+        return .Messages { items: got }
+    }
+    if payload is .Documents { items } {
+        let n = read_n(mut c, items.len() != 1)?
+        let got: Vec<Document> = []
+        loop (i: u32 = 0) {
+            if i >= n { break }
+            got.push(read_document(mut c)?)
+            continue(i + 1)
+        }
+        c.finish()?
+        return .Documents { items: got }
+    }
+    if payload is .Telemetries { items } {
+        let n = read_n(mut c, items.len() != 1)?
+        let got: Vec<Telemetry> = []
+        loop (i: u32 = 0) {
+            if i >= n { break }
+            got.push(read_telemetry(mut c)?)
+            continue(i + 1)
+        }
+        c.finish()?
+        return .Telemetries { items: got }
+    }
+    if payload is .Strings { items } {
+        let n = read_n(mut c, items.len() != 1)?
+        let got: Vec<Strings> = []
+        loop (i: u32 = 0) {
+            if i >= n { break }
+            got.push(read_strings(mut c)?)
+            continue(i + 1)
+        }
+        c.finish()?
+        return .Strings { items: got }
+    }
+    if payload is .Events { items } {
+        let n = read_n(mut c, items.len() != 1)?
+        let got: Vec<Event> = []
+        loop (i: u32 = 0) {
+            if i >= n { break }
+            got.push(read_event(mut c)?)
+            continue(i + 1)
+        }
+        c.finish()?
+        return .Events { items: got }
+    }
+    if payload is .Tensors { items } {
+        let n = read_n(mut c, items.len() != 1)?
+        let got: Vec<TensorMatrix> = []
+        loop (i: u32 = 0) {
+            if i >= n { break }
+            got.push(read_tensor(mut c)?)
+            continue(i + 1)
+        }
+        c.finish()?
+        return .Tensors { items: got }
+    }
+    if payload is .Prompts { items } {
+        let n = read_n(mut c, items.len() != 1)?
+        let got: Vec<Prompt> = []
+        loop (i: u32 = 0) {
+            if i >= n { break }
+            got.push(read_prompt(mut c)?)
+            continue(i + 1)
+        }
+        c.finish()?
+        return .Prompts { items: got }
+    }
+    if payload is .Shards { items } {
+        let n = read_n(mut c, items.len() != 1)?
+        let got: Vec<Shard> = []
+        loop (i: u32 = 0) {
+            if i >= n { break }
+            got.push(read_shard(mut c)?)
+            continue(i + 1)
+        }
+        c.finish()?
+        return .Shards { items: got }
+    }
+    if payload is .Requests { items } {
+        let n = read_n(mut c, items.len() != 1)?
+        let got: Vec<InferenceRequest> = []
+        loop (i: u32 = 0) {
+            if i >= n { break }
+            got.push(read_request(mut c)?)
+            continue(i + 1)
+        }
+        c.finish()?
+        return .Requests { items: got }
+    }
+    fail kiln.Error.Type
+}
+
+fn f64_eq(a: f64, b: f64) -> bool { std.f64.to_bits(a) == std.f64.to_bits(b) }
+fn f32_eq(a: f32, b: f32) -> bool { std.f32.to_bits(a) == std.f32.to_bits(b) }
+
+fn f32s_eq(a: Vec<f32>, b: Vec<f32>) -> bool {
+    if a.len() != b.len() { return false }
+    loop (i: u64 = 0) {
+        if i >= a.len() { break }
+        if !f32_eq(a[i], b[i]) { return false }
+        continue(i + 1)
+    }
+    true
+}
+
+fn f64s_eq(a: Vec<f64>, b: Vec<f64>) -> bool {
+    if a.len() != b.len() { return false }
+    loop (i: u64 = 0) {
+        if i >= a.len() { break }
+        if !f64_eq(a[i], b[i]) { return false }
+        continue(i + 1)
+    }
+    true
+}
+
+fn i64s_eq(a: Vec<i64>, b: Vec<i64>) -> bool {
+    if a.len() != b.len() { return false }
+    loop (i: u64 = 0) {
+        if i >= a.len() { break }
+        if a[i] != b[i] { return false }
+        continue(i + 1)
+    }
+    true
+}
+
+fn strs_eq(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() { return false }
+    loop (i: u64 = 0) {
+        if i >= a.len() { break }
+        if a[i] != b[i] { return false }
+        continue(i + 1)
+    }
+    true
+}
+
+fn prompt_eq(a: Prompt, b: Prompt) -> bool {
+    a.batch == b.batch && a.seq == b.seq && i64s_eq(a.input_ids, b.input_ids) && i64s_eq(a.attention_mask, b.attention_mask) && i64s_eq(a.position_ids, b.position_ids)
+}
+
+pub fn payload_eq(left: Payload, right: Payload) -> bool {
+    if left is .Messages { items: a } {
+        if right is .Messages { items: b } {
+            if a.len() != b.len() { return false }
+            loop (i: u64 = 0) {
+                if i >= a.len() { break }
+                let x = a[i]
+                let y = b[i]
+                if x.f_bool != y.f_bool || x.f_int32 != y.f_int32 || x.f_int64 != y.f_int64 || !f64_eq(x.f_float64, y.f_float64) || x.f_string != y.f_string || x.f_bool_2 != y.f_bool_2 || x.f_int32_2 != y.f_int32_2 || x.f_string_2 != y.f_string_2 {
+                    return false
+                }
+                continue(i + 1)
+            }
+            return true
+        }
+        return false
+    }
+    if left is .Documents { items: a } {
+        if right is .Documents { items: b } {
+            if a.len() != b.len() { return false }
+            loop (i: u64 = 0) {
+                if i >= a.len() { break }
+                let x = a[i]
+                let y = b[i]
+                if x.id != y.id || x.status != y.status || x.region_name != y.region_name || x.version != y.version || x.items.len() != y.items.len() { return false }
+                loop (j: u64 = 0) {
+                    if j >= x.items.len() { break }
+                    if x.items[j].sku != y.items[j].sku || x.items[j].qty != y.items[j].qty || x.items[j].price_minor != y.items[j].price_minor { return false }
+                    continue(j + 1)
+                }
+                continue(i + 1)
+            }
+            return true
+        }
+        return false
+    }
+    if left is .Telemetries { items: a } {
+        if right is .Telemetries { items: b } {
+            if a.len() != b.len() { return false }
+            loop (i: u64 = 0) {
+                if i >= a.len() { break }
+                let x = a[i]
+                let y = b[i]
+                if x.source != y.source || x.ts != y.ts || !strs_eq(x.tags, y.tags) || !f64s_eq(x.values, y.values) { return false }
+                continue(i + 1)
+            }
+            return true
+        }
+        return false
+    }
+    if left is .Strings { items: a } {
+        if right is .Strings { items: b } {
+            if a.len() != b.len() { return false }
+            loop (i: u64 = 0) {
+                if i >= a.len() { break }
+                if !strs_eq(a[i].items, b[i].items) { return false }
+                continue(i + 1)
+            }
+            return true
+        }
+        return false
+    }
+    if left is .Events { items: a } {
+        if right is .Events { items: b } {
+            if a.len() != b.len() { return false }
+            loop (i: u64 = 0) {
+                if i >= a.len() { break }
+                let x = a[i]
+                let y = b[i]
+                if x.event_id != y.event_id || x.event_type != y.event_type || x.occurred_at != y.occurred_at || x.producer != y.producer || x.attrs.len() != y.attrs.len() { return false }
+                loop (j: u64 = 0) {
+                    if j >= x.attrs.len() { break }
+                    if x.attrs[j].key != y.attrs[j].key || x.attrs[j].value != y.attrs[j].value { return false }
+                    continue(j + 1)
+                }
+                continue(i + 1)
+            }
+            return true
+        }
+        return false
+    }
+    if left is .Tensors { items: a } {
+        if right is .Tensors { items: b } {
+            if a.len() != b.len() { return false }
+            loop (i: u64 = 0) {
+                if i >= a.len() { break }
+                if a[i].rows != b[i].rows || a[i].cols != b[i].cols || !f32s_eq(a[i].values, b[i].values) { return false }
+                continue(i + 1)
+            }
+            return true
+        }
+        return false
+    }
+    if left is .Prompts { items: a } {
+        if right is .Prompts { items: b } {
+            if a.len() != b.len() { return false }
+            loop (i: u64 = 0) {
+                if i >= a.len() { break }
+                if !prompt_eq(a[i], b[i]) { return false }
+                continue(i + 1)
+            }
+            return true
+        }
+        return false
+    }
+    if left is .Shards { items: a } {
+        if right is .Shards { items: b } {
+            if a.len() != b.len() { return false }
+            loop (i: u64 = 0) {
+                if i >= a.len() { break }
+                let x = a[i]
+                let y = b[i]
+                if x.vocab != y.vocab || x.hidden != y.hidden || x.ffn != y.ffn || !f32s_eq(x.tok_emb, y.tok_emb) || !f32s_eq(x.attn, y.attn) || !f32s_eq(x.ffn_weight, y.ffn_weight) || !f32s_eq(x.norm, y.norm) { return false }
+                continue(i + 1)
+            }
+            return true
+        }
+        return false
+    }
+    if left is .Requests { items: a } {
+        if right is .Requests { items: b } {
+            if a.len() != b.len() { return false }
+            loop (i: u64 = 0) {
+                if i >= a.len() { break }
+                let x = a[i]
+                let y = b[i]
+                if x.request_id != y.request_id || x.model != y.model || !f32_eq(x.temperature, y.temperature) || !prompt_eq(x.inputs, y.inputs) { return false }
+                continue(i + 1)
+            }
+            return true
+        }
+        return false
+    }
+    false
+}
+
+test "message round trip" {
+    let payload = make_payload("message", 42, 1, gen_default())?
+    let w = kiln.Writer.with_capacity(kiln.DEFAULT_CAP, 256)
+    encode_payload(mut w, payload)?
+    let back = decode_payload(w.buf.view_of(), payload)?
+    assert payload_eq(payload, back)
+}

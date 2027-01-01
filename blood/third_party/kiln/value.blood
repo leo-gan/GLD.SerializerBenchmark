@@ -1,0 +1,69 @@
+namespace kiln
+
+pub struct FieldValue {
+    pub name: str
+    pub value: Value
+}
+
+pub struct DictEntry {
+    pub key: str
+    pub value: Value
+}
+
+pub struct Tensor {
+    pub name: Option<str> = .None
+    pub dtype: u16
+    pub rank: u8 = 0
+    pub shape: Vec<u64> = []
+    pub data: Vec<u8> = []
+    pub layout: Option<str> = .None
+    pub block_size: u32 = 0
+    pub quant_scheme: u16 = 0
+    pub quant_axis: u16 = 65535
+    pub group_size: u32 = 0
+    pub scale_index: u32 = 4294967295
+    pub outer_index: u32 = 4294967295
+}
+
+pub struct TensorDirectory {
+    pub version: u8
+    pub flags: u8
+    pub tensors: Vec<Tensor>
+    pub block_length: u64
+}
+
+pub enum Value {
+    Bool { value: bool }
+    Int { value: i64 }
+    Uint { value: u64 }
+    F32 { value: f32 }
+    F64 { value: f64 }
+    Str { text: str }
+    Bytes { data: Vec<u8> }
+    List { items: Vec<Value> }
+    F32s { items: Vec<f32> }
+    F64s { items: Vec<f64> }
+    I32s { items: Vec<i32> }
+    I64s { items: Vec<i64> }
+    U32s { items: Vec<u32> }
+    U64s { items: Vec<u64> }
+    Dict { items: Vec<DictEntry> }
+    None
+    Structure { fields: Vec<FieldValue> }
+    Tensors { dir: TensorDirectory }
+}
+
+pub fn shape8(rank_vals: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = [0, 0, 0, 0, 0, 0, 0, 0]
+    let n = rank_vals.len()
+    loop (i: u64 = 0) {
+        if i >= 8 || i >= n { break }
+        out[i] = rank_vals[i]
+        continue(i + 1)
+    }
+    out
+}
+
+pub fn tensor_dim(t: Tensor, i: u64) -> u64 {
+    if i >= t.shape.len() { 0 } else { t.shape[i] }
+}

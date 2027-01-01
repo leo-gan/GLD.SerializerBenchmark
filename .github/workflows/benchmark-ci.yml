@@ -98,6 +98,8 @@ jobs:
       zig: ${{ steps.filter.outputs.zig }}
       mojo: ${{ steps.filter.outputs.mojo }}
       fortran: ${{ steps.filter.outputs.fortran }}
+      blood: ${{ steps.filter.outputs.blood }}
+      rattle: ${{ steps.filter.outputs.rattle }}
       analysis: ${{ steps.filter.outputs.analysis }}
     steps:
       - uses: actions/checkout@v4
@@ -144,6 +146,10 @@ jobs:
               - 'mojo/**'
             fortran:
               - 'fortran/**'
+            blood:
+              - 'blood/**'
+            rattle:
+              - 'rattle/**'
             analysis:
               - 'analysis/**'
               - 'config/benchmark_config.yaml'
@@ -867,8 +873,45 @@ jobs:
           set -euo pipefail
           PY=analysis/.venv/bin/python
           enabled="$($PY scripts/read-config.py --enabled-langs)"
-          for lang in go java kotlin php cpp swift zig mojo fortran; do
+          for lang in go java kotlin php cpp swift zig mojo fortran blood rattle; do
             echo "$enabled" | grep -qw "$lang"
           done
-          $PY scripts/read-config.py --lang-runners | grep -E '^(csharp|python|rust|c|javascript|go|java|kotlin|php|cpp|swift|zig|mojo|fortran)\|'
+          $PY scripts/read-config.py --lang-runners | grep -E '^(csharp|python|rust|c|javascript|go|java|kotlin|php|cpp|swift|zig|mojo|fortran|blood|rattle)\|'
           test "$($PY scripts/read-config.py --mode-reps smoke)" = "2"
+
+  blood-benchmark:
+    needs: changes
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      needs.changes.outputs.blood == 'true' ||
+      needs.changes.outputs.shared == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke when Blood 0.0.28 is installed
+        run: |
+          if [[ ! -x "${HOME}/.blood/blood" ]]; then
+            echo "Blood 0.0.28 is not on this runner. The smoke step is skipped."
+            exit 0
+          fi
+          export PATH="${HOME}/.blood:${PATH}"
+          ./scripts/check-host-requirements.sh blood
+          ./blood/scripts/run-benchmarks.sh "${{ github.event.inputs.mode || 'smoke' }}"
+
+  rattle-benchmark:
+    needs: changes
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      needs.changes.outputs.rattle == 'true' ||
+      needs.changes.outputs.shared == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke when the Rattle pin is installed
+        run: |
+          if [[ ! -x "${HOME}/.local/rattle/bin/rattle" ]]; then
+            echo "The Rattle compiler pin is not on this runner. The smoke step is skipped."
+            exit 0
+          fi
+          ./scripts/check-host-requirements.sh rattle
+          ./rattle/scripts/run-benchmarks.sh "${{ github.event.inputs.mode || 'smoke' }}"

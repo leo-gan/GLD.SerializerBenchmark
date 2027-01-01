@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/lib/config.sh and the 14 language run-benchmarks.sh scripts."""
+"""Unit tests for scripts/lib/config.sh and the language run-benchmarks.sh scripts."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 CONFIG_SH = REPO / "scripts" / "lib" / "config.sh"
 RUNNERS = [
+    REPO / "blood" / "scripts" / "run-benchmarks.sh",
     REPO / "c" / "scripts" / "run-benchmarks.sh",
     REPO / "c-sharp" / "scripts" / "run-benchmarks.sh",
     REPO / "cpp" / "scripts" / "run-benchmarks.sh",
@@ -22,6 +23,7 @@ RUNNERS = [
     REPO / "mojo" / "scripts" / "run-benchmarks.sh",
     REPO / "php" / "scripts" / "run-benchmarks.sh",
     REPO / "python" / "scripts" / "run-benchmarks.sh",
+    REPO / "rattle" / "scripts" / "run-benchmarks.sh",
     REPO / "rust" / "scripts" / "run-benchmarks.sh",
     REPO / "swift" / "scripts" / "run-benchmarks.sh",
     REPO / "zig" / "scripts" / "run-benchmarks.sh",
@@ -143,7 +145,7 @@ class RunnerConfigTest(unittest.TestCase):
             text=True,
             check=True,
         )
-        self.assertEqual(res_default.stdout.strip(), "COUNT:15 FIRST:analysis")
+        self.assertEqual(res_default.stdout.strip(), "COUNT:17 FIRST:analysis")
 
 
 if __name__ == "__main__":

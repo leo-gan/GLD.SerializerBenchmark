@@ -198,6 +198,8 @@ nav:
       - languages/index.md
       # Alphabetical by display name. One-child nest so languages-nav.js
       # injects a compact "Lang · Dashboard" row.
+      - Blood:
+          - Overview: blood/index.md
       - C:
           - Overview: c/index.md
       - C#:
@@ -220,6 +222,8 @@ nav:
           - Overview: php/index.md
       - Python:
           - Overview: python/index.md
+      - Rattle:
+          - Overview: rattle/index.md
       - Rust:
           - Overview: rust/index.md
       - Swift:
@@ -248,6 +252,7 @@ nav:
           - Claims & replication: analysis/CLAIMS_AND_REPLICATION.md
       - Call-Site Notes:
           - analysis/call-sites/index.md
+          - "Blood: Writer vs Value": analysis/call-sites/blood-writer-vs-value.md
           - "C: custom-binary vs ubj": analysis/call-sites/c-custom-binary-vs-ubj.md
           - "C#: BinaryPack vs Bond": analysis/call-sites/csharp-binarypack-vs-bond.md
           - "C++: Bitsery vs YAS": analysis/call-sites/cpp-bitsery-vs-yas.md
@@ -262,6 +267,7 @@ nav:
           - "PHP: JSON vs protobuf": analysis/call-sites/php-json-vs-protobuf.md
           - "Python: msgspec JSON vs MessagePack": analysis/call-sites/python-msgspec-json-vs-msgpack.md
           - "Python: orjson vs json": analysis/call-sites/python-orjson-vs-json.md
+          - "Rattle: owned tensor vs borrowed view": analysis/call-sites/rattle-tensor-vs-tensor-view.md
           - "Rust: Speedy vs Postcard": analysis/call-sites/rust-speedy-vs-postcard.md
           - "Swift: FlatBuffers vs protobuf": analysis/call-sites/swift-flatbuffers-vs-protobuf.md
           - "Zig: std.json vs serde.json": analysis/call-sites/zig-std-json-vs-serde-json.md

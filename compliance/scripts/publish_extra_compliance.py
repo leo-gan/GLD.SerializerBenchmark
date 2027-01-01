@@ -123,6 +123,7 @@ def _counts(results: list[dict]) -> dict[str, int]:
 # line in that language's report would contradict the new rows. PHP has no
 # Kiln library, so its miss stays.
 _SCORED_KILN = {
+    "blood",
     "c",
     "cpp",
     "csharp",
@@ -130,10 +131,14 @@ _SCORED_KILN = {
     "java",
     "javascript",
     "python",
+    "rattle",
     "rust",
     "swift",
     "zig",
 }
+# These languages have no compliance runner besides the Kiln cases in this
+# directory. A missing latest file is created so the dashboard still scores them.
+_KILN_ONLY = {"blood", "rattle"}
 _KILN_MISS = {
     "no adapter registered for format kiln",
     "no adapter registered for format kiln (kiln wire v2 (v2))",
@@ -157,12 +162,34 @@ def _clean_errors(errors: list, language: str) -> list:
     return kept
 
 
+def _empty_report(language: str) -> dict:
+    return {
+        "schema": "gld.dashboard.compliance/1",
+        "generated_at": "",
+        "language": language,
+        "languages": [language],
+        "policy": "report-only",
+        "scope": {"formats": []},
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0,
+        "errors": 0,
+        "catalog_errors": [],
+        "serializer_errors": [],
+        "results": [],
+    }
+
+
 def _patch_latest(language: str, rows: list[dict], targets: set[tuple[str, str, str]]) -> None:
     path = LOG_DIR / f"latest-{language}.json"
     if not path.is_file():
-        print(f"no {path.name}; skip latest patch")
-        return
-    raw = json.loads(path.read_bytes().decode("utf-8", errors="surrogatepass"))
+        if language not in _KILN_ONLY:
+            print(f"no {path.name}; skip latest patch")
+            return
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        raw = _empty_report(language)
+    else:
+        raw = json.loads(path.read_bytes().decode("utf-8", errors="surrogatepass"))
     results = raw.get("results") if isinstance(raw.get("results"), list) else []
     lang_rows = [row for row in rows if row["language"] == language]
     lang_targets = {key for key in targets if key[0] == language}

@@ -1242,6 +1242,16 @@
       "gld-kiln-asm": [
         "kiln"
       ]
+    },
+    "blood": {
+      "gld-kiln": [
+        "kiln"
+      ]
+    },
+    "rattle": {
+      "gld-kiln": [
+        "kiln"
+      ]
     }
   }
 }

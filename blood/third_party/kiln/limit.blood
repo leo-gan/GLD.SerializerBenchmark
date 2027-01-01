@@ -1,0 +1,27 @@
+namespace kiln
+
+pub const DEFAULT_CAP: u64 = 16777216
+pub const MAX_DEPTH: u64 = 64
+pub const TENSOR_HEADER: u64 = 64
+
+pub fn add_u64(a: u64, b: u64) -> u64 fails { Error } {
+    try { std.u64.checked_add(a, b)? } catch { std.Overflow { .. } => fail .Limit }
+}
+
+pub fn mul_u64(a: u64, b: u64) -> u64 fails { Error } {
+    try { std.u64.checked_mul(a, b)? } catch { std.Overflow { .. } => fail .Limit }
+}
+
+pub fn align64(n: u64) -> u64 fails { Error } {
+    let rem = n & 63
+    if rem == 0 { return n }
+    add_u64(n, 64 - rem)?
+}
+
+/// `each == 0` skips the byte check. The cap still bounds the count.
+pub fn fit(count: u64, each: u64, unread: u64, cap: u64) -> () fails { Error } {
+    if count > cap { fail .Limit }
+    if each == 0 { return }
+    let need = mul_u64(count, each)?
+    if need > unread { fail .Eof }
+}

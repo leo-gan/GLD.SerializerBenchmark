@@ -2,6 +2,9 @@
   "version": 1,
   "description": "Source repository (or stdlib / in-tree path) and last measured SerializerVersion from the latest bench for every registered serializer. Origin paragraphs live in config/serializer-specifics.json. Dashboard name links use the URL in this file.",
   "languages": {
+    "blood": {
+      "gld-kiln": {"source_url":"https://github.com/leo-gan/gld-kiln-blood"}
+    },
     "c": {
       "avro-c": {"source_url":"https://github.com/apache/avro","version":"1.12.2"},
       "cJSON": {"source_url":"https://github.com/DaveGamble/cJSON","version":"1.7.19"},
@@ -403,6 +406,9 @@
       "toons": {"source_url":"https://github.com/alesanfra/toons","version":"0.9.0"},
       "ujson": {"source_url":"https://github.com/ultrajson/ultrajson","version":"6.1.0"},
       "yaml": {"source_url":"https://github.com/yaml/pyyaml","version":"6.0.4"}
+    },
+    "rattle": {
+      "gld-kiln": {"source_url":"https://github.com/leo-gan/gld-kiln-rattle"}
     },
     "rust": {
       "arrow-ipc": {"source_url":"https://docs.rs/arrow","version":"60.2.0"},

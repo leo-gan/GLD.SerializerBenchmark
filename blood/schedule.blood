@@ -1,0 +1,184 @@
+namespace bench
+
+const SHA_K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]
+
+fn rotr32(x: u32, n: u32) -> u32 {
+    let s = n % 32
+    if s == 0 { return x }
+    (x >> s) | (x << (32 - s))
+}
+
+fn sha256(data: [u8]) -> [u8; 32] {
+    let h0: u32 = 0x6a09e667
+    let h1: u32 = 0xbb67ae85
+    let h2: u32 = 0x3c6ef372
+    let h3: u32 = 0xa54ff53a
+    let h4: u32 = 0x510e527f
+    let h5: u32 = 0x9b05688c
+    let h6: u32 = 0x1f83d9ab
+    let h7: u32 = 0x5be0cd19
+    let bit_len = data.len() * 8
+    let padded: Vec<u8> = []
+    for b in data { padded.push(b) }
+    padded.push(0x80)
+    while (padded.len() % 64) != 56 { padded.push(0) }
+    loop (shift: u64 = 0) {
+        if shift >= 8 { break }
+        let piece = (bit_len >> ((7 - shift) * 8)) & 0xff
+        padded.push(piece.to_u8())
+        continue(shift + 1)
+    }
+    let blocks = padded.len() / 64
+    loop (block: u64 = 0) {
+        if block >= blocks { break }
+        let w: Vec<u32> = Vec.filled<u32>(64, 0)
+        loop (i: u64 = 0) {
+            if i >= 16 { break }
+            let o = block * 64 + i * 4
+            let word = padded[o].to_u32() << 24
+            word = word | (padded[o + 1].to_u32() << 16)
+            word = word | (padded[o + 2].to_u32() << 8)
+            word = word | padded[o + 3].to_u32()
+            w[i] = word
+            continue(i + 1)
+        }
+        loop (i: u64 = 16) {
+            if i >= 64 { break }
+            let s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3)
+            let s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10)
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1)
+            continue(i + 1)
+        }
+        let a = h0
+        let b = h1
+        let c = h2
+        let d = h3
+        let e = h4
+        let f = h5
+        let g = h6
+        let hh = h7
+        loop (i: u64 = 0) {
+            if i >= 64 { break }
+            let s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
+            let ch = (e & f) ^ ((e ^ 0xffffffff) & g)
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(SHA_K[i]).wrapping_add(w[i])
+            let s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
+            let maj = (a & b) ^ (a & c) ^ (b & c)
+            let t2 = s0.wrapping_add(maj)
+            hh = g
+            g = f
+            f = e
+            e = d.wrapping_add(t1)
+            d = c
+            c = b
+            b = a
+            a = t1.wrapping_add(t2)
+            continue(i + 1)
+        }
+        h0 = h0.wrapping_add(a)
+        h1 = h1.wrapping_add(b)
+        h2 = h2.wrapping_add(c)
+        h3 = h3.wrapping_add(d)
+        h4 = h4.wrapping_add(e)
+        h5 = h5.wrapping_add(f)
+        h6 = h6.wrapping_add(g)
+        h7 = h7.wrapping_add(hh)
+        continue(block + 1)
+    }
+    let out: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let words = [h0, h1, h2, h3, h4, h5, h6, h7]
+    loop (i: u64 = 0) {
+        if i >= 8 { break }
+        let word = words[i]
+        out[i * 4] = (word >> 24).to_u8()
+        out[i * 4 + 1] = (word >> 16).to_u8()
+        out[i * 4 + 2] = (word >> 8).to_u8()
+        out[i * 4 + 3] = word.to_u8()
+        continue(i + 1)
+    }
+    out
+}
+
+fn normalize_mode(mode: str) -> str {
+    if mode == "string" || mode == "buffer" || mode == "String" || mode == "Buffer" { return "bytes" }
+    if mode == "stream" || mode == "Stream" { return "stream" }
+    mode.clone()
+}
+
+pub fn derive_schedule_seed(base_seed: u64, type_id: str, instance_count: i64, type_config_hash: str, mode: str, rep: u64) -> u64 {
+    let key = ""
+    std.text.push_u64(mut key, base_seed)
+    key.push("|")
+    key.push(type_id)
+    key.push("|")
+    if instance_count < 0 {
+        key.push("-")
+        std.text.push_u64(mut key, (-instance_count).to_u64())
+    } else {
+        std.text.push_u64(mut key, instance_count.to_u64())
+    }
+    key.push("|")
+    key.push(type_config_hash)
+    key.push("|")
+    key.push(normalize_mode(mode))
+    key.push("|")
+    std.text.push_u64(mut key, rep)
+    let digest = sha256(key)
+    let mut_acc: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= 8 { break }
+        mut_acc = mut_acc | (digest[i].to_u64() << (i * 8))
+        continue(i + 1)
+    }
+    mut_acc
+}
+
+fn splitmix(mut state: u64) -> u64 {
+    state = state.wrapping_add(0x9E3779B97F4A7C15)
+    let z = state
+    z = std.u64.wrapping_mul(z ^ (z >> 30), 0xBF58476D1CE4E5B9)
+    z = std.u64.wrapping_mul(z ^ (z >> 27), 0x94D049BB133111EB)
+    z ^ (z >> 31)
+}
+
+pub fn fisher_yates(mut items: Vec<u64>, seed: u64) {
+    if items.len() < 2 { return }
+    let state = seed
+    let i = items.len()
+    while i > 1 {
+        i = i - 1
+        let j = splitmix(mut state) % (i + 1)
+        let tmp = items[i]
+        items[i] = items[j]
+        items[j] = tmp
+    }
+}
+
+test "sha256 empty" {
+    let digest = sha256("")
+    assert digest[0] == 0xe3
+    assert digest[1] == 0xb0
+    assert digest[2] == 0xc4
+    assert digest[31] == 0x55
+}
+
+test "golden schedule seed and order" {
+    let seed = derive_schedule_seed(42, "message", 1, "abc", "bytes", 0)
+    assert seed == 15992650003647724414
+    let names: Vec<u64> = [0, 1, 2]
+    fisher_yates(mut names, seed)
+    assert names[0] == 2
+    assert names[1] == 1
+    assert names[2] == 0
+    let alias = derive_schedule_seed(42, "message", 1, "abc", "string", 0)
+    assert alias == seed
+}

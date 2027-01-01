@@ -481,6 +481,22 @@ for t in "${TARGETS[@]}"; do
     fortran)
       install_fortran
       ;;
+    blood)
+      if [[ -x "${HOME}/.blood/blood" ]]; then
+        echo "[OK] blood is already at ${HOME}/.blood/blood"
+      else
+        echo "[ERROR] Install Blood 0.0.28 and put ${HOME}/.blood on PATH." >&2
+        exit 1
+      fi
+      ;;
+    rattle)
+      if [[ -x "${HOME}/.local/rattle/bin/rattle" ]]; then
+        echo "[OK] rattle is already at ${HOME}/.local/rattle/bin/rattle"
+      else
+        echo "[ERROR] Install the Rattle pin used by gld-kiln-rattle (scripts/ci-setup.sh)." >&2
+        exit 1
+      fi
+      ;;
     *)
       echo "[ERROR] Unknown target: $t" >&2
       exit 1

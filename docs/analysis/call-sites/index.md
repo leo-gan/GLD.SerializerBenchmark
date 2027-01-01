@@ -8,6 +8,7 @@ For the five canonical conceptual codec labs with exercises and primary referenc
 
 | Language | Call-Site Note | Standard(s) | Primary Mechanism Isolated |
 |---|---|---|---|
+| **Blood** | [`Writer` vs. `Value`](blood-writer-vs-value.md) | `kiln` | Reused `Writer` on the clock; the `Value` tree is not timed |
 | **C** | [`custom-binary` vs. `ubj`](c-custom-binary-vs-ubj.md) | `custom` & `ubjson` | Identical 196 B packed record plus 37 B UBJSON envelope and extra copy |
 | **C#** | [`BinaryPack` vs. `MS Bond Fast`](csharp-binarypack-vs-bond.md) | `custom` & `bond` | Positional IL stores (224 B) vs. per-field type-and-ID prefixes (282 B) |
 | **C++** | [`Bitsery` vs. `YAS`](cpp-bitsery-vs-yas.md) | `custom` | 1-byte varint lengths & reused buffer (190 B) vs. 8-byte lengths, 7 B header & fresh stream (274 B) |
@@ -22,6 +23,7 @@ For the five canonical conceptual codec labs with exercises and primary referenc
 | **PHP** | [`json` vs. `google/protobuf`](php-json-vs-protobuf.md) | `json` & `protobuf` | Built-in C `ext-json` engine (454 B) vs. userland PHP Protobuf runtime (160 B) |
 | **Python** | [`msgspec` JSON vs. MessagePack](python-msgspec-json-vs-msgpack.md) | `json` & `msgpack` | Holding the C library and `array_like` Struct constant (192 B vs. 129 B) |
 | **Python** | [`orjson` vs. stdlib `json`](python-orjson-vs-json.md) | `json` | Identical 448 B JSON: direct Rust UTF-8 vs. CPython `str` round trip and uncached `JSONEncoder` |
+| **Rattle** | [`tensor` vs. `tensor_view`](rattle-tensor-vs-tensor-view.md) | `kiln` | Same matrix bytes; `f32_vec` copies and `Reader.raw` borrows |
 | **Rust** | [`Speedy` vs. `Postcard`](rust-speedy-vs-postcard.md) | `custom` | Fixed-width direct traits (214 B) vs. `serde` + compact varints (114 B) |
 | **Swift** | [`FlatBuffers` vs. `SwiftProtobuf`](swift-flatbuffers-vs-protobuf.md) | `flatbuffers` & `protobuf` | Vtable layout with `FixtureRoot` (440 B) vs. tag stream (155 B) under domain materialization |
 | **Zig** | [`std.json` vs. `serde.json`](zig-std-json-vs-serde-json.md) | `json` | Identical 448 B JSON across two comptime `@typeInfo` codecs and borrowed-string decode modes |

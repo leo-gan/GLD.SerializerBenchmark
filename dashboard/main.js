@@ -156,6 +156,7 @@ function fixtureKey(g) {
 const ALL_LANG = 'all';
 
 const LANGUAGE_CATALOG = [
+  { id: 'blood', label: 'Blood' },
   { id: 'c', label: 'C' },
   { id: 'csharp', label: 'C#' },
   { id: 'cpp', label: 'C++' },
@@ -167,6 +168,7 @@ const LANGUAGE_CATALOG = [
   { id: 'mojo', label: 'Mojo' },
   { id: 'php', label: 'PHP' },
   { id: 'python', label: 'Python' },
+  { id: 'rattle', label: 'Rattle' },
   { id: 'rust', label: 'Rust' },
   { id: 'swift', label: 'Swift' },
   { id: 'zig', label: 'Zig' },
