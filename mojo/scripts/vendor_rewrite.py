@@ -217,6 +217,39 @@ def patch_ehsanmok_for_mojo_1_1(ej_dest: Path) -> None:
     gpu_init.write_text(EHSANMOK_GPU_STUB, encoding="utf-8")
 
 
+_TOML_ALLOC_13 = """        var allocation = alloc[TomlValue](Layout[TomlValue](length=1))
+        allocation.unsafe_ptr().unsafe_write(value^)
+        return allocation^.unsafe_leak()
+"""
+_TOML_ALLOC_11 = """        var ptr = alloc[TomlValue](1)
+        ptr.unsafe_write(value^)
+        return ptr
+"""
+
+
+def patch_mojo_toml_for_mojo_1_1(toml_dest: Path) -> None:
+    """DataBooth/mojo-toml master targets Mojo 1.3 alloc. The harness is Mojo 1.1.
+
+    Mojo 1.1 ``Layout`` takes ``count``, and ``alloc`` returns a pointer.
+    A tree that is already on that API is left unchanged.
+    """
+    parser = toml_dest / "parser.mojo"
+    if not parser.is_file():
+        return
+    text = parser.read_text(encoding="utf-8")
+    if _TOML_ALLOC_13 not in text:
+        return
+    text = text.replace(_TOML_ALLOC_13, _TOML_ALLOC_11, 1)
+    text = text.replace(
+        "from std.memory import alloc, Layout\n",
+        "from std.memory import alloc\n",
+        1,
+    )
+    if _TOML_ALLOC_13 in text or "Layout[TomlValue]" in text:
+        raise SystemExit("mojo-toml Mojo 1.1 alloc patch did not apply cleanly")
+    parser.write_text(text, encoding="utf-8")
+
+
 def refresh_vendors(src_root: Path, mojo_dir: Path) -> None:
     vendor_dir = mojo_dir / "vendor"
     for repo_name, dest_name, prefix, prefixed, extra in GLD_SPECS:
@@ -227,6 +260,7 @@ def refresh_vendors(src_root: Path, mojo_dir: Path) -> None:
     if toml_dest.exists():
         shutil.rmtree(toml_dest)
     shutil.copytree(src_root / "mojo-toml" / "src" / "toml", toml_dest)
+    patch_mojo_toml_for_mojo_1_1(toml_dest)
 
     ej_dest = vendor_dir / "ehsanmok_src" / "ehsanmok_json"
     if ej_dest.exists():

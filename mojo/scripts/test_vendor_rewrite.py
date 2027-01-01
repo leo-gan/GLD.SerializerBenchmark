@@ -53,7 +53,15 @@ class VendorRewriteTest(unittest.TestCase):
             smile_wire = src_root / "gld-smile" / "src" / "wire"
             smile_wire.mkdir(parents=True)
             (smile_wire / "codec.mojo").write_text(SMILE_OLD, encoding="utf-8")
-            (src_root / "mojo-toml" / "src" / "toml").mkdir(parents=True)
+            toml_src = src_root / "mojo-toml" / "src" / "toml"
+            toml_src.mkdir(parents=True)
+            (toml_src / "parser.mojo").write_text(
+                "from std.memory import alloc, Layout\n"
+                "        var allocation = alloc[TomlValue](Layout[TomlValue](length=1))\n"
+                "        allocation.unsafe_ptr().unsafe_write(value^)\n"
+                "        return allocation^.unsafe_leak()\n",
+                encoding="utf-8",
+            )
             (src_root / "ehsanmok-json" / "json" / "gpu").mkdir(parents=True)
             (src_root / "ehsanmok-json" / "json" / "value").mkdir(parents=True)
             (src_root / "ehsanmok-json" / "json" / "arr.mojo").write_text(
@@ -90,6 +98,12 @@ class VendorRewriteTest(unittest.TestCase):
                 mojo_dir / "vendor" / "smile_src" / "smile_wire" / "codec.mojo"
             ).read_text(encoding="utf-8")
             self.assertIn("never move forward", smile_out)
+            toml_out = (
+                mojo_dir / "vendor" / "toml_src" / "toml" / "parser.mojo"
+            ).read_text(encoding="utf-8")
+            self.assertIn("var ptr = alloc[TomlValue](1)", toml_out)
+            self.assertNotIn("Layout[TomlValue]", toml_out)
+            self.assertIn("from std.memory import alloc\n", toml_out)
 
 
 if __name__ == "__main__":
