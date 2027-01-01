@@ -1,7 +1,7 @@
 # Does writing to a file change the ranking?
 
 **Question:** When we write as if to a file, which libraries really write as they go, and does the ranking change?
-**Date:** 2026-12-03
+**Date:** 2027-01-01
 **Sample:** `document`, 1 record(s) per write · [`sample.json`](sample.json)
 **Settings:** [`experiment.yaml`](experiment.yaml)
 **Machine-readable file:** [`results.json`](results.json)
@@ -32,10 +32,10 @@ Every listed library (one-language, and libraries other languages can read). Tim
 
 | Library | Write + read (µs) | Size (bytes) | Role | Group |
 |---------|-------------------|--------------|------|-------|
-| goccy/go-json | 4.80 | 448 | JSON | fastest |
-| protobuf | 4.95 | 155 | Protocol Buffers | similar |
-| vmihailenco/msgpack | 7.63 | 405 | MessagePack | slower |
-| encoding/json | 9.84 | 448 | JSON — stdlib | slower |
+| goccy/go-json | 5.22 | 448 | JSON | fastest |
+| protobuf | 5.28 | 155 | Protocol Buffers | similar |
+| vmihailenco/msgpack | 7.46 | 405 | MessagePack | slower |
+| encoding/json | 9.89 | 448 | JSON — stdlib | slower |
 
 ### java
 

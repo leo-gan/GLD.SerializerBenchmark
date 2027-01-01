@@ -69,7 +69,10 @@ export const cborSer = {
   serialize(value) {
     // encodeOne: single-value encode (avoids accidental multi-value framing).
     // https://github.com/hildjj/node-cbor
-    return typeof cbor.encodeOne === 'function' ? cbor.encodeOne(value) : cbor.encode(value);
+    // Sync encode reads one chunk. On Node 20 that chunk stops at the default
+    // 16 KiB highWaterMark, so a 100-item batch decodes as truncated.
+    const options = { highWaterMark: 16 * 1024 * 1024 };
+    return typeof cbor.encodeOne === 'function' ? cbor.encodeOne(value, options) : cbor.encode(value);
   },
   deserialize(buf) {
     const b = asBuffer(buf);

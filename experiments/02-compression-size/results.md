@@ -1,7 +1,7 @@
 # Does squeezing the bytes make JSON small enough?
 
 **Question:** After gzip or zstd, does JSON stay larger than a dense binary format?
-**Date:** 2026-12-03
+**Date:** 2027-01-01
 **Sample:** `['strings', 'telemetry', 'message']`, 1 record(s) per write · [`sample.json`](sample.json)
 **Settings:** [`experiment.yaml`](experiment.yaml)
 **Machine-readable file:** [`results.json`](results.json)
@@ -17,7 +17,7 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 | java | — | gld-kiln | gld-kiln | — | gld-kiln | no | [java/results.md](java/results.md) |
 | kotlin | — | protobuf | protobuf | — | moshi-codegen | no | [kotlin/results.md](kotlin/results.md) |
 | php | — | json | rybakit-msgpack | — | json | no | [php/results.md](php/results.md) |
-| javascript | — | JSON.stringify | gld-kiln | — | JSON.stringify | no | [javascript/results.md](javascript/results.md) |
+| javascript | — | gld-kiln | gld-kiln | — | JSON.stringify | no | [javascript/results.md](javascript/results.md) |
 | rust | — | gld-kiln | gld-kiln | — | gld-kiln | no | [rust/results.md](rust/results.md) |
 | c | — | gld-kiln | gld-kiln | — | protobuf-wire | no | [c/results.md](c/results.md) |
 | cpp | — | gld-kiln | gld-kiln | — | gld-kiln | no | [cpp/results.md](cpp/results.md) |
@@ -46,7 +46,7 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 | php | B (flat) | json | — | no |
 | php | C (sensor) | rybakit-msgpack | — | no |
 | php | E (words) | json | — | no |
-| javascript | B (flat) | JSON.stringify | — | no |
+| javascript | B (flat) | gld-kiln | — | no |
 | javascript | C (sensor) | gld-kiln | — | no |
 | javascript | E (words) | JSON.stringify | — | no |
 | rust | B (flat) | gld-kiln | — | no |
@@ -101,31 +101,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| msgspec-msgpack | 2.55 | 52 | fastest |
-| orjson | 3.69 | 168 | slower |
-| protobuf | 5.44 | 50 | slower |
-| gld-kiln | 6.30 | 57 | slower |
-| json | 17.3 | 168 | slower |
+| msgspec-msgpack | 2.93 | 52 | fastest |
+| orjson | 4.51 | 168 | slower |
+| protobuf | 6.80 | 50 | slower |
+| gld-kiln | 6.88 | 57 | slower |
+| json | 19.7 | 168 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| msgspec-msgpack | 4.32 | 339 | fastest |
-| orjson | 5.08 | 410 | slower |
-| protobuf | 7.24 | 367 | slower |
-| gld-kiln | 14.0 | 435 | slower |
-| json | 19.3 | 410 | slower |
+| msgspec-msgpack | 5.77 | 339 | fastest |
+| orjson | 6.63 | 410 | similar |
+| protobuf | 13.1 | 367 | slower |
+| gld-kiln | 16.8 | 435 | slower |
+| json | 27.1 | 410 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| msgspec-msgpack | 7.75 | 1190 | fastest |
-| orjson | 11.2 | 2407 | slower |
-| protobuf | 11.9 | 1061 | slower |
-| gld-kiln | 12.6 | 1073 | slower |
-| json | 90.2 | 2407 | slower |
+| msgspec-msgpack | 10.1 | 1190 | fastest |
+| protobuf | 16.2 | 1061 | slower |
+| gld-kiln | 17.2 | 1073 | slower |
+| orjson | 17.3 | 2407 | slower |
+| json | 101 | 2407 | slower |
 
 ### go
 
@@ -133,31 +133,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.63 | 57 | fastest |
-| protobuf | 2.28 | 50 | slower |
-| goccy/go-json | 2.90 | 168 | slower |
-| vmihailenco/msgpack | 3.43 | 128 | slower |
-| encoding/json | 4.46 | 168 | slower |
+| gld-kiln | 0.67 | 57 | fastest |
+| protobuf | 2.54 | 50 | slower |
+| goccy/go-json | 3.08 | 168 | slower |
+| vmihailenco/msgpack | 3.46 | 128 | slower |
+| encoding/json | 4.70 | 168 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 1.25 | 436 | fastest |
-| goccy/go-json | 3.20 | 411 | slower |
-| vmihailenco/msgpack | 3.43 | 346 | slower |
-| protobuf | 3.48 | 368 | slower |
-| encoding/json | 5.20 | 411 | slower |
+| gld-kiln | 1.54 | 436 | fastest |
+| goccy/go-json | 3.82 | 411 | slower |
+| vmihailenco/msgpack | 4.06 | 346 | slower |
+| protobuf | 4.35 | 368 | slower |
+| encoding/json | 6.40 | 411 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 1.11 | 1073 | fastest |
-| protobuf | 3.20 | 1061 | slower |
-| vmihailenco/msgpack | 10.6 | 1212 | slower |
-| goccy/go-json | 22.1 | 2407 | slower |
-| encoding/json | 28.0 | 2407 | slower |
+| gld-kiln | 1.16 | 1073 | fastest |
+| protobuf | 3.38 | 1061 | slower |
+| vmihailenco/msgpack | 10.5 | 1212 | slower |
+| goccy/go-json | 21.4 | 2407 | slower |
+| encoding/json | 28.4 | 2407 | slower |
 
 ### java
 
@@ -252,28 +252,28 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| JSON.stringify | 6.17 | 168 | fastest |
-| gld-kiln | 6.19 | 57 | similar |
-| msgpackr | 16.0 | 126 | slower |
-| protobuf-es | 19.5 | 50 | slower |
+| gld-kiln | 7.34 | 57 | fastest |
+| JSON.stringify | 7.47 | 168 | similar |
+| msgpackr | 25.6 | 126 | slower |
+| protobuf-es | 29.5 | 50 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| JSON.stringify | 8.05 | 411 | fastest |
-| gld-kiln | 8.14 | 436 | close |
-| msgpackr | 13.5 | 348 | slower |
-| protobuf-es | 19.4 | 368 | slower |
+| JSON.stringify | 11.9 | 411 | fastest |
+| gld-kiln | 15.3 | 436 | close |
+| protobuf-es | 39.5 | 368 | slower |
+| msgpackr | 40.6 | 348 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 10.0 | 1073 | fastest |
-| msgpackr | 18.0 | 1214 | slower |
-| JSON.stringify | 24.1 | 2407 | slower |
-| protobuf-es | 30.7 | 1061 | slower |
+| gld-kiln | 17.6 | 1073 | fastest |
+| JSON.stringify | 32.6 | 2407 | slower |
+| msgpackr | 36.2 | 1214 | slower |
+| protobuf-es | 46.9 | 1061 | slower |
 
 ### rust
 
@@ -281,31 +281,31 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.41 | 60 | fastest |
-| prost | 0.64 | 55 | slower |
-| rmp-serde | 1.56 | 136 | slower |
-| sonic-rs | 2.01 | 182 | slower |
-| serde_json | 2.08 | 182 | slower |
+| gld-kiln | 0.26 | 60 | fastest |
+| prost | 0.47 | 55 | slower |
+| rmp-serde | 1.04 | 136 | slower |
+| serde_json | 1.46 | 182 | slower |
+| sonic-rs | 1.51 | 182 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 1.30 | 403 | fastest |
-| rmp-serde | 2.64 | 322 | slower |
-| sonic-rs | 2.77 | 390 | slower |
-| prost | 2.82 | 335 | slower |
-| serde_json | 3.63 | 390 | slower |
+| gld-kiln | 1.18 | 403 | fastest |
+| rmp-serde | 2.02 | 322 | slower |
+| sonic-rs | 2.13 | 390 | slower |
+| prost | 2.26 | 335 | slower |
+| serde_json | 2.83 | 390 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.70 | 1066 | fastest |
-| prost | 1.63 | 1054 | slower |
-| rmp-serde | 2.19 | 1216 | slower |
-| serde_json | 9.03 | 2420 | slower |
-| sonic-rs | 9.19 | 2420 | slower |
+| gld-kiln | 0.62 | 1066 | fastest |
+| prost | 1.49 | 1054 | slower |
+| rmp-serde | 2.06 | 1216 | slower |
+| serde_json | 8.63 | 2420 | slower |
+| sonic-rs | 8.79 | 2420 | slower |
 
 ### c
 
@@ -377,28 +377,28 @@ Times in two languages are **not** one contest. Named JSON only. A rank that fli
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 5.19 | 57 | fastest |
-| SpanJson | 8.36 | 157 | slower |
-| Google.Protobuf | 9.06 | 50 | slower |
-| System.Text.Json | 14.1 | 157 | slower |
+| gld-kiln | 5.91 | 57 | fastest |
+| SpanJson | 9.77 | 157 | slower |
+| Google.Protobuf | 10.9 | 50 | slower |
+| System.Text.Json | 17.5 | 157 | slower |
 
 **E (words), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 9.28 | 435 | fastest |
-| Google.Protobuf | 17.2 | 367 | slower |
-| SpanJson | 20.4 | 410 | slower |
-| System.Text.Json | 29.0 | 410 | slower |
+| gld-kiln | 10.2 | 435 | fastest |
+| Google.Protobuf | 16.3 | 367 | slower |
+| SpanJson | 22.6 | 410 | slower |
+| System.Text.Json | 34.2 | 410 | slower |
 
 **C (sensor), 1 record(s)**
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 7.66 | 1073 | fastest |
-| Google.Protobuf | 17.5 | 1061 | slower |
-| System.Text.Json | 97.7 | 2407 | slower |
-| SpanJson | 99.3 | 2407 | slower |
+| gld-kiln | 10.5 | 1073 | fastest |
+| Google.Protobuf | 22.6 | 1061 | slower |
+| System.Text.Json | 109 | 2407 | slower |
+| SpanJson | 114 | 2407 | slower |
 
 ### swift
 

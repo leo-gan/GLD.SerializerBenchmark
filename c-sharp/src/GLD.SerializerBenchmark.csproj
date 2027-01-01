@@ -65,7 +65,7 @@
     <PackageReference Include="Toon.Format" Version="1.0.0" />
     <PackageReference Include="ToonNet.Core" Version="4.0.2" />
     <PackageReference Include="Utf8Json" Version="1.*" />
-    <PackageReference Include="YamlDotNet" Version="17.*" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <PackageReference Include="YAXLib" Version="4.*" />
     <PackageReference Include="ZeroFormatter" Version="1.*" />
     <PackageReference Include="BinaryPack" Version="1.*" />
