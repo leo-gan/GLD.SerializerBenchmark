@@ -105,17 +105,31 @@ test "every format round-trips the fixtures it claims to support" {
                 defer out.deinit();
                 try encode(fmt, fx, &out);
                 const decoded = decode(fmt, arena.allocator(), kind, out.items());
-                // Shapes serde 1.2.4 cannot round-trip stay visible as errors.
-                // Never substitute a default or drop a field to get a timing.
+                // Empty TOML document/event still cannot round-trip. Keep the
+                // error visible rather than substituting a default or dropping fields.
                 const nested = fx == .document or fx == .event;
-                if (fmt == .yaml and (nested or (size == 0 and fx != .message))) {
-                    try std.testing.expectError(if (size == 0) error.WrongType else error.MissingField, decoded);
-                } else if (fmt == .toml and size == 0 and nested) {
+                if (fmt == .toml and size == 0 and nested) {
                     try std.testing.expectError(error.MissingField, decoded);
                 } else {
                     try std.testing.expect(data.fidelity(fx, try decoded));
                 }
             }
+        }
+    }
+}
+
+test "YAML round-trips the default publication fixtures" {
+    const kinds = [_][]const u8{ "message", "document", "telemetry", "strings", "event" };
+    var out = try buf_mod.Buf.initCapacity(std.testing.allocator, 1);
+    defer out.deinit();
+    for (kinds) |kind| {
+        for (0..100) |index| {
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const fx = try data.makeOne(arena.allocator(), kind, 42, @intCast(index), .{});
+            out.clear();
+            try encode(.yaml, fx, &out);
+            try std.testing.expect(data.fidelity(fx, try decode(.yaml, arena.allocator(), kind, out.items())));
         }
     }
 }

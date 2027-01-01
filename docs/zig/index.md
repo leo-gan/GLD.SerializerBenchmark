@@ -40,7 +40,7 @@ Zig compiles ahead of time to native machine code with explicit allocator passin
 | [serde.msgpack](https://github.com/OrlovEvgeny/serde.zig) | `msgpack` | `suite` | `text_on_stream` | `serde.zig` MessagePack backend |
 | [serde.toml](https://github.com/OrlovEvgeny/serde.zig) | `toml` | `suite` | `text_on_stream` | `serde.zig` TOML backend |
 | [serde.xml](https://github.com/OrlovEvgeny/serde.zig) | `custom` | `suite` | `text_on_stream` | `serde.zig` XML backend (`message` and `strings` only) |
-| [serde.yaml](https://github.com/OrlovEvgeny/serde.zig) | `yaml` | `suite` | `text_on_stream` | `serde.zig` YAML backend (skips `document` and `event`; see caveats) |
+| [serde.yaml](https://github.com/OrlovEvgeny/serde.zig) | `yaml` | `suite` | `text_on_stream` | `serde.zig` YAML backend (all five suite shapes as of 1.3.1; see caveats) |
 | [serde.zon](https://github.com/OrlovEvgeny/serde.zig) | `zon` | `suite` | `text_on_stream` | `serde.zig` Zig Object Notation backend |
 | [std.json](https://github.com/ziglang/zig) | `json` | `suite` | `text_on_stream` | Stdlib `Stringify.value` + `parseFromSlice` (`.alloc_always`) |
 | [std.json.borrowed](https://github.com/ziglang/zig) | `json` | `suite` | `text_on_stream` | Same `Stringify.value`; decode uses `parseFromSliceLeaky` (`.alloc_if_needed`) |
@@ -71,7 +71,7 @@ Zig compiles ahead of time to native machine code with explicit allocator passin
         - `serde.msgpack`: This row is the MessagePack backend of serde.zig.
         - `serde.toml`: This row is the TOML backend of serde.zig.
         - `serde.xml`: This row is the XML backend of serde.zig (message / strings only).
-        - `serde.yaml`: This row is the YAML backend of serde.zig (message / strings only).
+        - `serde.yaml`: This row is the YAML backend of serde.zig (all five suite shapes as of 1.3.1).
         - `serde.zon`: This row is the ZON backend of serde.zig.
     - **[std.json](https://github.com/ziglang/zig)**, **[std.json.scanner](https://github.com/ziglang/zig)** — Zig's `std.json` is the standard-library JSON codec. It exists so Zig programs can speak JSON without a package. This suite times typed `parseFromSlice` and, separately, the Scanner path.
         - `std.json.scanner`: Decode is `Scanner` + `parseFromTokenSource`; stringify is the same as `std.json`.
@@ -84,7 +84,7 @@ Zig compiles ahead of time to native machine code with explicit allocator passin
 
 - **Why `comptime-bin` is not `@bitCast`:** Suite structs contain `[]const u8` slices (pointer + length pairs), so a raw `@bitCast` would serialize process addresses rather than bytes. `comptime-bin` performs a comptime `@typeInfo` field walk writing little-endian values and `u32` length-prefixed slices.
 - **Borrowed JSON string semantics:** `std.json.borrowed` (`alloc_if_needed`) allocates when a string contains escape sequences, whereas `serde.json.borrowed` (`fromSliceBorrowed`) strictly requires unescaped slices and rejects escaped inputs. Both are comparable on this suite's unescaped generated payloads, but differ on general JSON.
-- **`serde.yaml` skipped shapes:** `serde.zig` drops fields of structs nested inside lists when decoding YAML, so `serde.yaml` skips `document` and `event` (pinned by unit tests in `zig/src/serde_ser.zig`).
+- **`serde.yaml` version caveat:** Runs with serde.zig 1.2.4 skipped `document` and `event` because nested structs did not round-trip. With 1.3.1, the adapter tests cover all five suite shapes, including those nested fields. Historical results retain their original version and coverage.
 - **Shared IDL codegen & Cap'n Proto C++ bridge:** `protobuf` (`./zig/scripts/generate-protobuf.sh`), `flatbuffers` (`./zig/scripts/generate-flatbuffers.sh`), and `capnproto` (`./zig/scripts/generate-capnp.sh`) compile the repository's shared schemas (`schemas/v2/protobuf/benchmark_v2.proto`, `cpp/schemas/benchmark.fbs`, `cpp/schemas/benchmark.capnp`). Because Zig 0.16 lacks a native Cap'n Proto plugin, `capnproto` links the official C++ library via a C ABI (requiring `libcapnp` / `libkj` under `~/.local`).
 
 ## Results & Further Reading
