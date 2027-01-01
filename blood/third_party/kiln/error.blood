@@ -1,0 +1,25 @@
+namespace kiln
+
+/// Wire error. The name is the code in the Kiln specification.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    Frame
+    Limit
+    Eof
+    Type
+    Utf8
+    Trailing
+    Schema
+}
+
+pub fn error_name(e: Error) -> str {
+    match e {
+        .Frame => "FRAME"
+        .Limit => "LIMIT"
+        .Eof => "EOF"
+        .Type => "TYPE"
+        .Utf8 => "UTF8"
+        .Trailing => "TRAILING"
+        .Schema => "SCHEMA"
+    }
+}

@@ -33,7 +33,7 @@ cited RFC/spec sections, no timings.
 OPTIONS:
     -f, --format NAME     Limit to a format (repeatable): json yaml toml toon cbor msgpack protobuf avro bson flatbuffers ion ubjson smile amf0 amf3 kiln
     -s, --serializer NAME Limit to a serializer (repeatable): json orjson msgspec yaml …
-    -l, --lang NAME       Limit to a language id (repeatable): python javascript go rust java kotlin csharp php swift zig mojo cpp c fortran
+    -l, --lang NAME       Limit to a language id (repeatable): python javascript go rust java kotlin csharp php swift zig mojo cpp c fortran blood rattle
     -d, --detailed        Print every case, not only the summary and failures
     -o, --json-out PATH   Write the machine-readable report (default: logs/compliance/<ts>.json)
     -h, --help            Show this help message
@@ -526,6 +526,24 @@ if [[ "$STATUS" -eq 0 ]]; then
         # Kiln 0.2.0 ports and Fortran gld-arrow are scored outside the
         # language runners. Re-apply those rows after a runner rewrites
         # latest-<lang>.json, then build the dashboard gzip once.
+        if want_lang blood && command -v blood >/dev/null 2>&1; then
+            echo -e "${BLUE}blood kiln compliance…${NC}"
+            (cd "$PROJECT_ROOT/blood" && blood build compliance.main -o "$PROJECT_ROOT/blood/build/compliance" --release --opt=3) \
+                && "$PROJECT_ROOT/blood/build/compliance" \
+                    "$PROJECT_ROOT/compliance/data/kiln/v2.json" \
+                    "$PROJECT_ROOT/compliance/results/blood.json" \
+                || echo -e "${YELLOW}⚠ blood kiln compliance was not refreshed${NC}"
+        fi
+        if want_lang rattle && [[ -x "${HOME}/.local/rattle/bin/rattle" ]]; then
+            echo -e "${BLUE}rattle kiln compliance…${NC}"
+            bash "$PROJECT_ROOT/rattle/scripts/rattle-build.sh" compliance \
+                "$PROJECT_ROOT/rattle/build/compliance" \
+                "$PROJECT_ROOT/rattle/src/compliance.rs" \
+                && "$PROJECT_ROOT/rattle/build/compliance" \
+                    "$PROJECT_ROOT/compliance/data/kiln/v2.json" \
+                    "$PROJECT_ROOT/compliance/results/rattle.json" \
+                || echo -e "${YELLOW}⚠ rattle kiln compliance was not refreshed${NC}"
+        fi
         echo -e "${BLUE}Splicing Kiln ports and Fortran Arrow…${NC}"
         python3 "$PROJECT_ROOT/compliance/scripts/publish_extra_compliance.py" \
             "$PROJECT_ROOT/compliance/results" \

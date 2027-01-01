@@ -299,6 +299,28 @@ check_mojo() {
   fi
 }
 
+check_blood() {
+  echo "blood"
+  if [[ -x "${HOME}/.blood/blood" ]]; then
+    export PATH="${HOME}/.blood:${PATH}"
+  fi
+  if command -v blood >/dev/null 2>&1; then
+    ok "blood ($(blood --version 2>/dev/null | head -1))"
+  else
+    miss "blood 0.0.28 — install the Blood compiler and put ~/.blood on PATH"
+  fi
+}
+
+check_rattle() {
+  echo "rattle"
+  local bin="${RATTLE_PREFIX:-${HOME}/.local/rattle}/bin/rattle"
+  if [[ -x "$bin" ]]; then
+    ok "rattle ($bin)"
+  else
+    miss "rattle — the pin used by gld-kiln-rattle is not at $bin"
+  fi
+}
+
 bench_resolve_targets "$@"
 echo "Host requirement check (PATH includes user-local toolchains)"
 echo "Repo: $PROJECT_ROOT"
@@ -321,6 +343,8 @@ for t in "${TARGETS[@]}"; do
     zig) check_zig ;;
     mojo) check_mojo ;;
     fortran) check_fortran ;;
+    blood) check_blood ;;
+    rattle) check_rattle ;;
     *) echo -e "${YELLOW}Unknown target: $t${NC}"; FAIL=1 ;;
   esac
   echo

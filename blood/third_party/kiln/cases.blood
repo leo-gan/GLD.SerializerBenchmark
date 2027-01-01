@@ -1,0 +1,393 @@
+namespace kiln
+
+fn json_field(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v is .Object { keys, values } {
+        let i: u64 = 0
+        for k in keys.view_of() {
+            if k == key { return .Some(values.view_of()[i].clone()) }
+            i = i + 1
+        }
+    }
+    .None
+}
+
+fn json_str(v: std.json.Value) -> Option<str> {
+    if v is .Str { value } { return .Some(value.clone()) }
+    .None
+}
+
+fn schema_from_case(mut s: Schemas, v: std.json.Value) -> u32 fails { Error } {
+    if v is .Str { value: text } {
+        if text == "tensor-v2" { return leaf(mut s, .Tensors) }
+        if text == "frame" { return parse_type(mut s, "struct{id:i64,batch:tensors}")? }
+        fail .Schema
+    }
+    if v is .Object { keys: _, values: _ } {
+        let typ = match json_field(v, "type") {
+            .Some(item) => match json_str(item) {
+                .Some(text) => text
+                .None => fail .Schema
+            }
+            .None => fail .Schema
+        }
+        if typ == "list" {
+            let element = match json_field(v, "element") {
+                .Some(item) => match json_str(item) {
+                    .Some(text) => text
+                    .None => fail .Schema
+                }
+                .None => fail .Schema
+            }
+            return parse_type(mut s, "list<${element}>")?
+        }
+        if typ == "struct" {
+            let fields = match json_field(v, "fields") {
+                .Some(item) => item
+                .None => fail .Schema
+            }
+            if fields is .List { items } {
+                let body = ""
+                for item in items.view_of() {
+                    let piece = match json_str(item) {
+                        .Some(text) => text
+                        .None => fail .Schema
+                    }
+                    if body.len() != 0 { body.push(",") }
+                    body.push(piece)
+                }
+                return parse_type(mut s, "struct{${body}}")?
+            }
+        }
+    }
+    fail .Schema
+}
+
+fn num_text(v: std.json.Value) -> Option<str> {
+    if v is .Number { value: n } { return .Some(n.text.clone()) }
+    .None
+}
+
+fn parse_f64_text(text: str) -> Option<f64> {
+    try { .Some(std.num.parse_f64(text)?) } catch { std.Malformed { .. } => .None }
+}
+
+fn same_u64(v: std.json.Value, n: u64) -> bool {
+    let text = match num_text(v) {
+        .Some(t) => t
+        .None => return false
+    }
+    let as_u = std.text.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => return false }
+    as_u == n
+}
+
+fn same(got: Value, want: std.json.Value) -> bool {
+    if want is .Null { return got is .None }
+    if want is .Bool { value: bit } { return got is .Bool { value: have } && have == bit }
+    if want is .Str { value: text } {
+        if got is .Str { text: have } { return have == text }
+        if got is .Bytes { data } { return std.bytes.eq(data.view_of(), text) }
+        return false
+    }
+    if want is .Number { value: _ } { return same_number(got, want) }
+    if want is .List { items } { return same_list(got, items.view_of()) }
+    if want is .Object { keys, values } { return same_object(got, keys.view_of(), values.view_of()) }
+    false
+}
+
+fn same_number(got: Value, want: std.json.Value) -> bool {
+    let text = match num_text(want) {
+        .Some(t) => t
+        .None => return false
+    }
+    if std.bytes.find_byte(text, 0, text.len(), '.') != text.len() || std.bytes.find_byte(text, 0, text.len(), 'e') != text.len() || std.bytes.find_byte(text, 0, text.len(), 'E') != text.len() {
+        let n = match parse_f64_text(text) {
+            .Some(n) => n
+            .None => return false
+        }
+        return same_float(got, n)
+    }
+    let n = std.text.parse_i64(text) catch { std.Malformed { .. } | std.Overflow { .. } => return false }
+    match got {
+        .Int { value } => value == n
+        .Uint { value } => value.to_i64() == n
+        .F32 { value } => value.to_f64() == n.to_f64()
+        .F64 { value } => value == n.to_f64()
+        _ => false
+    }
+}
+
+fn same_float(got: Value, n: f64) -> bool {
+    let bits = match got {
+        .F32 { value } => value.to_f64()
+        .F64 { value } => value
+        .Int { value } => value.to_f64()
+        _ => return false
+    }
+    if std.f64.is_nan(bits) && std.f64.is_nan(n) { return true }
+    bits == n
+}
+
+fn same_list(got: Value, items: [std.json.Value]) -> bool {
+    if got is .List { items: have } {
+        if have.len() != items.len() { return false }
+        let i: u64 = 0
+        for item in have {
+            if !same(item, items[i]) { return false }
+            i = i + 1
+        }
+        return true
+    }
+    if got is .F32s { items: have } { return same_f32s(have, items) }
+    if got is .F64s { items: have } { return same_f64s(have, items) }
+    if got is .I32s { items: have } { return same_i32s(have, items) }
+    if got is .I64s { items: have } { return same_i64s(have, items) }
+    if got is .U32s { items: have } { return same_u32s(have, items) }
+    if got is .U64s { items: have } { return same_u64s(have, items) }
+    false
+}
+
+fn same_f32s(have: Vec<f32>, items: [std.json.Value]) -> bool {
+    if have.len() != items.len() { return false }
+    let i: u64 = 0
+    for n in have {
+        if !same(Value.F32 { value: n }, items[i]) { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn same_f64s(have: Vec<f64>, items: [std.json.Value]) -> bool {
+    if have.len() != items.len() { return false }
+    let i: u64 = 0
+    for n in have {
+        if !same(Value.F64 { value: n }, items[i]) { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn same_i32s(have: Vec<i32>, items: [std.json.Value]) -> bool {
+    if have.len() != items.len() { return false }
+    let i: u64 = 0
+    for n in have {
+        if !same(Value.Int { value: n.to_i64() }, items[i]) { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn same_i64s(have: Vec<i64>, items: [std.json.Value]) -> bool {
+    if have.len() != items.len() { return false }
+    let i: u64 = 0
+    for n in have {
+        if !same(Value.Int { value: n }, items[i]) { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn same_u32s(have: Vec<u32>, items: [std.json.Value]) -> bool {
+    if have.len() != items.len() { return false }
+    let i: u64 = 0
+    for n in have {
+        if !same(Value.Uint { value: n.to_u64() }, items[i]) { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn same_u64s(have: Vec<u64>, items: [std.json.Value]) -> bool {
+    if have.len() != items.len() { return false }
+    let i: u64 = 0
+    for n in have {
+        if !same(Value.Uint { value: n }, items[i]) { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn same_object(got: Value, keys: [str], values: [std.json.Value]) -> bool {
+    if got is .Tensors { dir } { return same_dir(dir, keys, values) }
+    if got is .Structure { fields } {
+        let i: u64 = 0
+        for key in keys {
+            if key != "hash" && !same(lookup_field(fields, key), values[i]) { return false }
+            i = i + 1
+        }
+        return true
+    }
+    false
+}
+
+fn lookup_field(fields: Vec<FieldValue>, name: str) -> Value {
+    for field in fields {
+        if field.name == name { return field.value.clone() }
+    }
+    Value.None
+}
+
+fn same_dir(dir: TensorDirectory, keys: [str], values: [std.json.Value]) -> bool {
+    let i: u64 = 0
+    for key in keys {
+        let want = values[i]
+        i = i + 1
+        if key == "version" {
+            if !same_u64(want, dir.version.to_u64()) { return false }
+        } else if key == "flags" {
+            if !same_flags(dir.flags, want) { return false }
+        } else if key == "block_length" {
+            if !same_u64(want, dir.block_length) { return false }
+        } else if key == "tensors" {
+            if want is .List { items } {
+                let row = items.view_of()
+                if row.len() != dir.tensors.len() { return false }
+                let j: u64 = 0
+                for tensor in dir.tensors {
+                    if row[j] is .Object { keys: tk, values: tv } {
+                        if !same_tensor(tensor, tk.view_of(), tv.view_of()) { return false }
+                    } else { return false }
+                    j = j + 1
+                }
+            } else { return false }
+        } else { return false }
+    }
+    true
+}
+
+fn same_flags(flags: u8, want: std.json.Value) -> bool {
+    if want is .List { items } {
+        let row = items.view_of()
+        if (flags & 1) != 0 {
+            return row.len() == 2 && json_str(row[0]) == .Some("names") && json_str(row[1]) == .Some("le")
+        }
+        return row.len() == 1 && json_str(row[0]) == .Some("le")
+    }
+    false
+}
+
+fn same_tensor(tensor: Tensor, keys: [str], values: [std.json.Value]) -> bool {
+    let i: u64 = 0
+    for key in keys {
+        let want = values[i]
+        i = i + 1
+        if key == "name" {
+            if want is .Null {
+                if tensor.name is .Some(_) { return false }
+            } else if want is .Str { value: text } {
+                if tensor.name is .Some(have) { if have != text { return false } } else { return false }
+            } else { return false }
+        } else if key == "dtype" {
+            if want is .Str { value: text } {
+                if dtype_code(text) != .Some(tensor.dtype) { return false }
+            } else if !same_u64(want, tensor.dtype.to_u64()) { return false }
+        } else if key == "shape" {
+            if want is .List { items } {
+                let row = items.view_of()
+                if row.len() != tensor.rank.to_u64() { return false }
+                let j: u64 = 0
+                for dim in row {
+                    if !same_u64(dim, tensor_dim(tensor, j)) { return false }
+                    j = j + 1
+                }
+            } else { return false }
+        } else if key == "data_hex" {
+            if want is .Str { value: hex } {
+                if !hex_eq(tensor.data, hex) { return false }
+            } else { return false }
+        } else if key == "quant_scheme" {
+            if !same_u64(want, tensor.quant_scheme.to_u64()) { return false }
+        } else if key == "quant_axis" {
+            if !same_u64(want, tensor.quant_axis.to_u64()) { return false }
+        } else if key == "group_size" {
+            if !same_u64(want, tensor.group_size.to_u64()) { return false }
+        } else { return false }
+    }
+    true
+}
+
+fn hex_eq(data: Vec<u8>, hex: str) -> bool {
+    let digits = "0123456789abcdef"
+    if hex.len() != data.len() * 2 { return false }
+    let i: u64 = 0
+    for byte in data.view_of() {
+        if hex.byte(i * 2) != digits.byte(byte.to_u64() >> 4) { return false }
+        if hex.byte(i * 2 + 1) != digits.byte(byte.to_u64() & 15) { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn require_str(v: Option<std.json.Value>) -> str fails { Error } {
+    match v {
+        .Some(item) => match json_str(item) {
+            .Some(text) => text
+            .None => fail .Schema
+        }
+        .None => fail .Schema
+    }
+}
+
+fn one_case(case: std.json.Value) -> () needs { std.sys.Stdio } fails { Error } {
+    let id = require_str(.Some(match json_field(case, "id") { .Some(v) => v, .None => fail .Schema }))?
+    let s = Schemas.empty()
+    let schema_v = match json_field(case, "schema") { .Some(v) => v, .None => fail .Schema }
+    let framed = match json_str(schema_v) { .Some(text) => text == "frame", .None => false }
+    let id_schema = schema_from_case(mut s, schema_v)?
+    let hex = require_str(json_field(case, "input"))?
+    let raw = std.text.from_hex(hex) catch { std.Malformed { .. } => fail .Schema }
+    let expect = require_str(json_field(case, "expect"))?
+    let opts = Options {}
+    if expect == "reject" {
+        let want = require_str(json_field(case, "error"))?
+        try {
+            if framed { let _ = decode_framed(s, id_schema, raw.view_of(), opts)? }
+            else { let _ = decode(s, id_schema, raw.view_of(), opts)? }
+            std.sys.Stdio.eprintln("$id: expected $want")
+            fail .Schema
+        } catch { e =>
+            if error_name(e) != want {
+                std.sys.Stdio.eprintln("$id: got ${error_name(e)} want $want")
+                fail .Schema
+            }
+        }
+        return
+    }
+    let value = if framed { decode_framed(s, id_schema, raw.view_of(), opts)? } else { decode(s, id_schema, raw.view_of(), opts)? }
+    if json_field(case, "decoded") is .Some(want) {
+        if framed {
+            let recorded = match json_field(want, "hash") { .Some(v) => v, .None => fail .Schema }
+            if !same_u64(recorded, type_hash(s, id_schema)?) {
+                std.sys.Stdio.eprintln("$id: hash")
+                fail .Schema
+            }
+        }
+        if !same(value, want) {
+            std.sys.Stdio.eprintln("$id: decoded value")
+            fail .Schema
+        }
+    }
+    let again = if framed { encode_framed(s, id_schema, value, opts)? } else { encode(s, id_schema, value, opts)? }
+    if !std.bytes.eq(again.view_of(), raw.view_of()) {
+        std.sys.Stdio.eprintln("$id: re-encode ${again.len()} input ${raw.len()}")
+        fail .Schema
+    }
+}
+
+fn run_cases() -> () needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError, std.json.Bad, std.Malformed } {
+    let text = std.sys.Fs.read_text("testdata/kiln-v2-cases.json")?
+    let root = std.json.decode<std.json.Value>(text)?
+    let cases = match json_field(root, "cases") {
+        .Some(v) => v
+        .None => fail .Schema
+    }
+    if cases is .List { items } {
+        if items.len() != 46 { fail .Schema }
+        for case in items.view_of() { one_case(case)? }
+        return
+    }
+    fail .Schema
+}
+
+test "kiln v2 cases" {
+    provide { std.sys.SystemFs, std.sys.SystemStdio } { run_cases()? }
+}

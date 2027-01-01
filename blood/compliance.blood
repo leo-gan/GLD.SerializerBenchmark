@@ -1,0 +1,175 @@
+namespace compliance
+
+fn json_field(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v is .Object { keys, values } {
+        let i: u64 = 0
+        for k in keys.view_of() {
+            if k == key { return .Some(values.view_of()[i].clone()) }
+            i = i + 1
+        }
+    }
+    .None
+}
+
+fn json_str(v: std.json.Value) -> Option<str> {
+    if v is .Str { value } { return .Some(value.clone()) }
+    .None
+}
+
+fn require_str(v: Option<std.json.Value>) -> str fails { kiln.Error } {
+    match v {
+        .Some(item) => match json_str(item) {
+            .Some(text) => text
+            .None => fail kiln.Error.Schema
+        }
+        .None => fail kiln.Error.Schema
+    }
+}
+
+fn schema_text(v: std.json.Value) -> (str, bool) fails { kiln.Error } {
+    if v is .Str { value: text } {
+        if text == "tensor-v2" { return ("tensors", false) }
+        if text == "frame" { return ("struct{id:i64,batch:tensors}", true) }
+        fail kiln.Error.Schema
+    }
+    let typ = require_str(json_field(v, "type"))?
+    if typ == "list" {
+        let element = require_str(json_field(v, "element"))?
+        return ("list<${element}>", false)
+    }
+    if typ == "struct" {
+        let fields = match json_field(v, "fields") { .Some(item) => item, .None => fail kiln.Error.Schema }
+        if fields is .List { items } {
+            let body = ""
+            for item in items.view_of() {
+                let piece = match json_str(item) { .Some(text) => text, .None => fail kiln.Error.Schema }
+                if body.len() != 0 { body.push(",") }
+                body.push(piece)
+            }
+            return ("struct{${body}}", false)
+        }
+    }
+    fail kiln.Error.Schema
+}
+
+fn json_escape(text: str) -> str {
+    let out = ""
+    loop (i: u64 = 0) {
+        if i >= text.len() { break }
+        let b = text.byte(i)
+        if b == 34 || b == 92 { out.push("\\") }
+        if b == 10 { out.push("\\n"); continue(i + 1) }
+        out.push(text[i..i + 1])
+        continue(i + 1)
+    }
+    out
+}
+
+fn score_one(case: std.json.Value) -> (str, str, str, str) fails { kiln.Error, std.Malformed } {
+    let id = require_str(json_field(case, "id"))?
+    let schema_v = match json_field(case, "schema") { .Some(v) => v, .None => fail kiln.Error.Schema }
+    let parsed = schema_text(schema_v)?
+    let framed = parsed.1
+    let schemas = kiln.Schemas.empty()
+    let id_schema = schemas.parse(parsed.0)?
+    let hex = require_str(json_field(case, "input"))?
+    let raw = std.enc.hex_decode_vec(hex)?
+    let expect = require_str(json_field(case, "expect"))?
+    let opts = kiln.Options {}
+    let outcome = "fail"
+    let observed = ""
+    let detail = ""
+    if expect == "reject" {
+        let want = require_str(json_field(case, "error"))?
+        try {
+            if framed { let _got = kiln.decode_framed(schemas, id_schema, raw.view_of(), opts)? }
+            else { let _got = kiln.decode(schemas, id_schema, raw.view_of(), opts)? }
+            observed = "accepted"
+            detail = "expected ${want}"
+        } catch { e =>
+            if kiln.error_name(e) == want {
+                outcome = "pass"
+                observed = "ok"
+            } else {
+                outcome = "fail"
+                observed = kiln.error_name(e)
+                detail = "expected ${want}"
+            }
+        }
+        return (id, outcome, observed, detail)
+    }
+    try {
+        let value = if framed { kiln.decode_framed(schemas, id_schema, raw.view_of(), opts)? } else { kiln.decode(schemas, id_schema, raw.view_of(), opts)? }
+        let hash_ok = true
+        if framed {
+            if json_field(case, "decoded") is .Some(want) {
+                if json_field(want, "hash") is .Some(recorded) {
+                    let text = if recorded is .Number { value: n } { n.text.clone() } else { "" }
+                    let hash = kiln.type_hash(schemas, id_schema)?
+                    let as_u = std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+                    if as_u != hash { hash_ok = false }
+                }
+            }
+        }
+        if !hash_ok {
+            observed = "hash"
+            detail = "schema hash"
+        } else {
+            let again = if framed { kiln.encode_framed(schemas, id_schema, value, opts)? } else { kiln.encode(schemas, id_schema, value, opts)? }
+            if std.bytes.eq(again.view_of(), raw.view_of()) {
+                outcome = "pass"
+                observed = "ok"
+            } else {
+                observed = "re-encode"
+                detail = "length ${again.len()} input ${raw.len()}"
+            }
+        }
+    } catch { e =>
+        if true {
+            observed = kiln.error_name(e)
+            detail = "accept case rejected"
+            outcome = "fail"
+        }
+    }
+    (id, outcome, observed, detail)
+}
+
+pub fn main() -> () fails { kiln.Error, std.sys.IoError, std.json.Bad, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let raw_args = std.os.args()
+        let args: Vec<str> = []
+        for item in raw_args.view_of() { args.push(item.clone()) }
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("usage: compliance CATALOG OUT")
+            fail kiln.Error.Schema
+        }
+        let text = std.sys.Fs.read_text(args[0])?
+        let root = std.json.decode<std.json.Value>(text)?
+        let cases = match json_field(root, "cases") { .Some(v) => v, .None => fail kiln.Error.Schema }
+        let body = ""
+        let passed: u64 = 0
+        let failed: u64 = 0
+        if cases is .List { items } {
+            let first = true
+            for case in items.view_of() {
+                let row = score_one(case)?
+                if !first { body.push(",") }
+                first = false
+                body.push("{\"id\":\"")
+                body.push(json_escape(row.0))
+                body.push("\",\"outcome\":\"")
+                body.push(row.1)
+                body.push("\",\"observed\":\"")
+                body.push(json_escape(row.2))
+                body.push("\",\"detail\":\"")
+                body.push(json_escape(row.3))
+                body.push("\"}")
+                if row.1 == "pass" { passed = passed + 1 } else { failed = failed + 1 }
+            }
+        }
+        let doc = "{\"language\":\"blood\",\"serializer\":\"gld-kiln\",\"serializer_version\":\"${kiln.VERSION}\",\"pin\":\"gld-kiln-blood 0.3.0 vendored library sources\",\"passed\":${passed},\"failed\":${failed},\"cases\":[${body}]}"
+        std.sys.write_text(args[1], doc)?
+        std.sys.Stdio.eprintln("blood compliance: $passed pass, $failed fail")
+        if failed != 0 { fail kiln.Error.Schema }
+    }
+}

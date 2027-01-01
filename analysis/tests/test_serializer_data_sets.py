@@ -179,6 +179,12 @@ _EXPECTED = {
         "gld-arrow": ("array",),
         "gld-kiln-asm": ("suite", "array"),
     },
+    "blood": {
+        "gld-kiln": ("suite", "tensor"),
+    },
+    "rattle": {
+        "gld-kiln": ("suite", "tensor"),
+    },
 }
 
 

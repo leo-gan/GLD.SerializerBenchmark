@@ -1,0 +1,153 @@
+namespace kiln
+
+pub struct JsonSchema {
+    pub title: str
+    pub root: u32
+}
+
+struct CacheEntry { name: str, schema: u32 }
+
+pub fn schema_from_json(mut s: Schemas, text: str) -> JsonSchema fails { Error } {
+    let doc = std.json.decode<std.json.Value>(text) catch { std.json.Bad { .. } => fail .Schema }
+    if doc is .Object { keys: _, values: _ } {
+        let defs = match json_field(doc, "$$defs") { .Some(v) => v, .None => std.json.Value.Null }
+        let title = match json_field(doc, "title") {
+            .Some(v) => match json_str(v) { .Some(t) => t, .None => "Root" }
+            .None => "Root"
+        }
+        let cache: Vec<CacheEntry> = []
+        let pending: Vec<str> = []
+        let root = convert(mut s, doc, title, defs, mut cache, mut pending)?
+        s.root = root
+        s.title = title.clone()
+        return JsonSchema { title: title, root: root }
+    }
+    fail .Schema
+}
+
+fn convert(mut s: Schemas, node: std.json.Value, label: str, defs: std.json.Value, mut cache: Vec<CacheEntry>, mut pending: Vec<str>) -> u32 fails { Error } {
+    if node is .Object { keys: _, values: _ } {
+        if json_field(node, "$$ref") is .Some(refv) {
+            let text = match json_str(refv) { .Some(t) => t, .None => fail .Schema }
+            if !starts_with(text, "#/$$defs/") { fail .Schema }
+            return resolve(mut s, slice_str(text, 8, text.len())?, defs, mut cache, mut pending)?
+        }
+        let typ = match json_field(node, "type") {
+            .Some(v) => match json_str(v) { .Some(t) => t, .None => fail .Schema }
+            .None => fail .Schema
+        }
+        if typ == "boolean" { return leaf(mut s, .Bool) }
+        if typ == "string" {
+            let fmt = format_of(node)
+            if fmt == "binary" { return leaf(mut s, .Bytes) }
+            return leaf(mut s, .Str)
+        }
+        if typ == "integer" { return leaf(mut s, int_kind(format_of(node))) }
+        if typ == "number" {
+            if format_of(node) == "float" { return leaf(mut s, .F32) }
+            return leaf(mut s, .F64)
+        }
+        if typ == "array" {
+            let items = match json_field(node, "items") { .Some(v) => v, .None => fail .Schema }
+            let child = convert(mut s, items, "${label}Item", defs, mut cache, mut pending)?
+            return s.wrap(.List, child)
+        }
+        if typ == "object" { return object_schema(mut s, node, label, defs, mut cache, mut pending)? }
+        fail .Schema
+    }
+    fail .Schema
+}
+
+fn object_schema(mut s: Schemas, node: std.json.Value, label: str, defs: std.json.Value, mut cache: Vec<CacheEntry>, mut pending: Vec<str>) -> u32 fails { Error } {
+    let props = match json_field(node, "properties") { .Some(v) => v, .None => std.json.Value.Null }
+    let extra = json_field(node, "additionalProperties")
+    let prop_count = match props { .Object { keys, values: _ } => keys.len(), _ => 0 }
+    if extra is .Some(body) && body is .Object { keys: _, values: _ } && prop_count == 0 {
+        let child = convert(mut s, body, "${label}Value", defs, mut cache, mut pending)?
+        return s.wrap(.Dict, child)
+    }
+    let required = json_field(node, "required")
+    let fields: Vec<Field> = []
+    if props is .Object { keys, values } {
+        let ks = keys.view_of()
+        let vs = values.view_of()
+        let i: u64 = 0
+        for name in ks {
+            let mut_child = convert(mut s, vs[i], "${label}_${name}", defs, mut cache, mut pending)?
+            let child = if is_required(required, name) { mut_child } else { s.wrap(.Opt, mut_child) }
+            fields.push(Field { name: name.clone(), schema: child })
+            i = i + 1
+        }
+    }
+    s.add_struct(move fields, label)
+}
+
+fn copy_str(s: str) -> str fails { Error } {
+    let v = std.bytes.of_str(s)
+    let b = std.bytes.Bytes.from_vec(move v)
+    std.bytes.Bytes.into_str(move b) catch { std.Malformed { .. } => fail .Schema }
+}
+
+fn resolve(mut s: Schemas, name: str, defs: std.json.Value, mut cache: Vec<CacheEntry>, mut pending: Vec<str>) -> u32 fails { Error } {
+    for item in cache {
+        if item.name == name { return item.schema }
+    }
+    for item in pending {
+        if item == name { fail .Schema }
+    }
+    let def = match json_field(defs, name) { .Some(v) => v, .None => fail .Schema }
+    let owned = copy_str(name)?
+    pending.push(copy_str(name)?)
+    let built = convert(mut s, def, owned, defs, mut cache, mut pending)?
+    let _ = pending.pop() catch { std.NotFound { .. } => fail .Schema }
+    cache.push(CacheEntry { name: copy_str(name)?, schema: built })
+    built
+}
+
+fn format_of(node: std.json.Value) -> str {
+    match json_field(node, "format") {
+        .Some(v) => match json_str(v) { .Some(t) => t, .None => "" }
+        .None => ""
+    }
+}
+
+fn int_kind(fmt: str) -> Kind {
+    if fmt == "int8" { return .I8 }
+    if fmt == "int16" { return .I16 }
+    if fmt == "int32" { return .I32 }
+    if fmt == "int64" { return .I64 }
+    if fmt == "uint8" { return .U8 }
+    if fmt == "uint16" { return .U16 }
+    if fmt == "uint32" { return .U32 }
+    if fmt == "uint64" { return .U64 }
+    .I64
+}
+
+fn is_required(required: Option<std.json.Value>, name: str) -> bool {
+    match required {
+        .None => false
+        .Some(v) => if v is .List { items } {
+            for item in items.view_of() {
+                if json_str(item) is .Some(text) && text == name { return true }
+            }
+            false
+        } else { false }
+    }
+}
+
+test "point and message schemas" {
+    provide { std.sys.SystemFs } {
+        let point_text = std.sys.Fs.read_text("testdata/schema/point.json")?
+        let s = Schemas.empty()
+        let point = schema_from_json(mut s, point_text)?
+        assert point.title == "Point"
+        assert s.kind(point.root) == .Structure
+        assert s.field_count(point.root) == 3
+        assert s.kind(s.field_at(point.root, 2).schema) == .Opt
+        assert s.kind(s.child(s.field_at(point.root, 2).schema)) == .Str
+        let message_text = std.sys.Fs.read_text("testdata/schema/message.json")?
+        let t = Schemas.empty()
+        let message = schema_from_json(mut t, message_text)?
+        assert t.label(t.field_at(message.root, 8).schema) == "Meta"
+    }
+}

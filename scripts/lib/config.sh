@@ -40,7 +40,7 @@ bench_extend_host_path() {
 bench_extend_host_path
 
 # Shared helpers for language runners and host-requirement scripts.
-BENCH_KNOWN_LANGS=(csharp python rust c javascript go java kotlin php cpp swift zig mojo fortran)
+BENCH_KNOWN_LANGS=(csharp python rust c javascript go java kotlin php cpp swift zig mojo fortran blood rattle)
 
 # Resolve host-requirement target arguments into the global TARGETS array.
 # Usage: bench_resolve_targets "$@"
@@ -212,6 +212,8 @@ _bench_lang_id() {
     */zig/*) echo zig ;;
     */mojo/*) echo mojo ;;
     */fortran/*) echo fortran ;;
+    */blood/*) echo blood ;;
+    */rattle/*) echo rattle ;;
     */c/*) echo c ;;
     *) echo "" ;;
   esac

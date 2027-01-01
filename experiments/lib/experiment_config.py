@@ -33,6 +33,8 @@ RUNNERS: dict[str, str] = {
     "zig": "zig/scripts/run-benchmarks.sh",
     "mojo": "mojo/scripts/run-benchmarks.sh",
     "fortran": "fortran/scripts/run-benchmarks.sh",
+    "blood": "blood/scripts/run-benchmarks.sh",
+    "rattle": "rattle/scripts/run-benchmarks.sh",
 }
 
 

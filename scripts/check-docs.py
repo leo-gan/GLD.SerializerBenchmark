@@ -20,6 +20,7 @@ MKDOCS = ROOT / "mkdocs.yml"
 DASH_DATA = ROOT / "dashboard" / "public" / "data"
 
 LANG_DIRS = {
+    "blood": "blood",
     "c": "c",
     "c-sharp": "csharp",
     "cpp": "cpp",
@@ -31,6 +32,7 @@ LANG_DIRS = {
     "mojo": "mojo",
     "php": "php",
     "python": "python",
+    "rattle": "rattle",
     "rust": "rust",
     "swift": "swift",
     "zig": "zig",
@@ -214,7 +216,7 @@ def main() -> int:
             print(f"  - {e}")
         return 1
 
-    print(f"check-docs: OK ({len(files)} public markdown files + 14 language rosters + mkdocs.yml verified)")
+    print(f"check-docs: OK ({len(files)} public markdown files + {len(LANG_DIRS)} language rosters + mkdocs.yml verified)")
     return 0
 
 

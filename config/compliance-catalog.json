@@ -442,6 +442,8 @@
     {"language":"zig","name":"gld-kiln-asm","formats":["kiln"],"docs":"https://github.com/leo-gan/gld-kiln-asm","evidence":"gld-kiln-asm 0.2.0 pure x86-64 Assembly C-ABI library scores all 46 Kiln wire v2 vectors directly via zig compliance. Spec: https://leo-gan.github.io/gld-kiln/spec/"},
     {"language":"csharp","name":"gld-kiln","formats":["kiln"],"library":"gld-kiln","docs":"https://github.com/leo-gan/gld-kiln-csharp"},
     {"language":"csharp","name":"gld-kiln-asm","formats":["kiln"],"docs":"https://github.com/leo-gan/gld-kiln-asm","evidence":"gld-kiln-asm 0.2.0 pure x86-64 Assembly C-ABI library scores all 46 Kiln wire v2 vectors directly via C# Compliance (including exact decoded value equality). Spec: https://leo-gan.github.io/gld-kiln/spec/"},
+    {"language":"blood","name":"gld-kiln","formats":["kiln"],"docs":"https://github.com/leo-gan/gld-kiln-blood","evidence":"gld-kiln-blood 0.3.0 scores all 46 Kiln wire v2 cases with decode and encode. The timed row is the same 0.3.0 library. Spec: https://leo-gan.github.io/gld-kiln/spec/"},
+    {"language":"rattle","name":"gld-kiln","formats":["kiln"],"docs":"https://github.com/leo-gan/gld-kiln-rattle","evidence":"gld-kiln-rattle 0.3.0 scores all 46 Kiln wire v2 cases with decode and encode. The timed row is the same 0.3.0 library. Spec: https://leo-gan.github.io/gld-kiln/spec/"},
     {"language":"rust","name":"dagr-packed","formats":[],"library":"dagr"},
     {"language":"rust","name":"dagr-regular","formats":[],"library":"dagr"},
     {"language":"rust","name":"dagr-frozen","formats":[],"library":"dagr"},

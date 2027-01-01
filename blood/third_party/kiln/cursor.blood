@@ -1,0 +1,782 @@
+namespace kiln
+
+@derive(Copy)
+pub struct Options {
+    pub cap: u64 = 16777216
+    pub standalone: bool = true
+    pub check_utf8: bool = true
+    pub check_quant: bool = true
+}
+
+pub struct Writer {
+    pub buf: Vec<u8>
+    pub cap: u64
+    depth: u64
+}
+
+pub fn Writer.new() -> Writer {
+    Writer { buf: [], cap: DEFAULT_CAP, depth: 0 }
+}
+
+pub fn Writer.with_cap(cap: u64) -> Writer {
+    Writer { buf: [], cap: cap, depth: 0 }
+}
+
+pub fn Writer.with_capacity(cap: u64, initial: u64) -> Writer {
+    Writer { buf: Vec.with_capacity_u8(initial), cap: cap, depth: 0 }
+}
+
+/// Drop the length and keep the allocation. The next write overwrites those bytes.
+pub fn Writer.reset(mut w: Writer) {
+    let cap = w.cap
+    w.buf.clear()
+    w.cap = cap
+    w.depth = 0
+}
+
+pub struct Cursor {
+    buf: [u8]
+    i: u64
+    cap: u64
+    check_utf8: bool
+    check_quant: bool
+    depth: u64
+}
+
+pub fn Cursor.new(buf: [u8], opts: Options) -> Cursor {
+    Cursor {
+        buf: buf
+        i: 0
+        cap: opts.cap
+        check_utf8: opts.check_utf8
+        check_quant: opts.check_quant
+        depth: 0
+    }
+}
+
+@inline(always)
+fn remaining(c: Cursor) -> u64 { c.buf.len() - c.i }
+
+@inline(always)
+fn load_u16(buf: [u8], i: u64) -> u16 {
+    std.bytes.load_u16_le(buf, i)
+}
+
+@inline(always)
+fn load_u32(buf: [u8], i: u64) -> u32 {
+    std.bytes.load_u32_le(buf, i)
+}
+
+@inline(always)
+fn load_u64(buf: [u8], i: u64) -> u64 {
+    std.bytes.load_u64_le(buf, i)
+}
+
+@inline(always)
+fn read_u8(mut c: Cursor) -> u8 fails { Error } {
+    if c.i >= c.buf.len() { fail .Eof }
+    let b = c.buf[c.i]
+    c.i = c.i + 1
+    b
+}
+
+@inline(always)
+fn read_u16(mut c: Cursor) -> u16 fails { Error } {
+    if c.buf.len() - c.i < 2 { fail .Eof }
+    let n = load_u16(c.buf, c.i)
+    c.i = c.i + 2
+    n
+}
+
+@inline(always)
+fn read_u32(mut c: Cursor) -> u32 fails { Error } {
+    if c.buf.len() - c.i < 4 { fail .Eof }
+    let n = load_u32(c.buf, c.i)
+    c.i = c.i + 4
+    n
+}
+
+@inline(always)
+fn read_u64(mut c: Cursor) -> u64 fails { Error } {
+    if c.buf.len() - c.i < 8 { fail .Eof }
+    let n = load_u64(c.buf, c.i)
+    c.i = c.i + 8
+    n
+}
+
+@inline(always)
+fn read_i8(mut c: Cursor) -> i8 fails { Error } {
+    read_u8(mut c)?.to_i8()
+}
+
+@inline(always)
+fn read_i16(mut c: Cursor) -> i16 fails { Error } {
+    if c.buf.len() - c.i < 2 { fail .Eof }
+    let n = std.bytes.load_i16_le(c.buf, c.i)
+    c.i = c.i + 2
+    n
+}
+
+@inline(always)
+fn read_i32(mut c: Cursor) -> i32 fails { Error } {
+    if c.buf.len() - c.i < 4 { fail .Eof }
+    let n = std.bytes.load_i32_le(c.buf, c.i)
+    c.i = c.i + 4
+    n
+}
+
+@inline(always)
+fn read_i64(mut c: Cursor) -> i64 fails { Error } {
+    if c.buf.len() - c.i < 8 { fail .Eof }
+    let n = std.bytes.load_i64_le(c.buf, c.i)
+    c.i = c.i + 8
+    n
+}
+
+@inline(always)
+fn read_f32(mut c: Cursor) -> f32 fails { Error } {
+    std.f32.from_bits(read_u32(mut c)?)
+}
+
+@inline(always)
+fn read_f64(mut c: Cursor) -> f64 fails { Error } {
+    std.f64.from_bits(read_u64(mut c)?)
+}
+
+@inline(always)
+fn read_bool(mut c: Cursor) -> bool fails { Error } {
+    let b = read_u8(mut c)?
+    if b > 1 { fail .Type }
+    b == 1
+}
+
+@inline(always)
+fn read_len(mut c: Cursor) -> u32 fails { Error } {
+    let n = read_u32(mut c)?
+    if n.to_u64() > c.cap { fail .Limit }
+    n
+}
+
+@inline
+fn read_raw(mut c: Cursor, n: u64) -> Vec<u8> fails { Error } {
+    if n > remaining(c) { fail .Eof }
+    if n == 0 { return [] }
+    let start = c.i
+    c.i = start + n
+    let v = Vec.with_capacity_u8(n)
+    v.push_bytes(c.buf[start..c.i])
+    v
+}
+
+@inline
+fn read_bytes(mut c: Cursor) -> Vec<u8> fails { Error } {
+    let n = read_len(mut c)?
+    read_raw(mut c, n.to_u64())?
+}
+
+@inline
+fn read_str(mut c: Cursor) -> str fails { Error } {
+    let n = read_len(mut c)?.to_u64()
+    if n > remaining(c) { fail .Eof }
+    let at = c.i
+    c.i = at + n
+    str_from_range(c, at, n)?
+}
+
+@inline
+fn str_from_range(c: Cursor, at: u64, n: u64) -> str fails { Error } {
+    if n == 0 { return "" }
+    let slice = c.buf[at..at + n]
+    if !c.check_utf8 { return std.text.from_utf8_lossy(slice) }
+    std.bytes.to_str(slice) catch { std.Malformed { .. } => fail .Utf8 }
+}
+
+@inline(always)
+fn list_header(mut c: Cursor, each: u64) -> u32 fails { Error } {
+    let count = read_u32(mut c)?
+    fit(count.to_u64(), each, remaining(c), c.cap)?
+    count
+}
+
+@inline(always)
+fn write_u8(mut w: Writer, v: u8) { w.buf.push_byte(v) }
+
+@inline(always)
+fn write_u16(mut w: Writer, v: u16) { w.buf.push_u16_le(v) }
+
+@inline(always)
+fn write_u32(mut w: Writer, v: u32) { w.buf.push_u32_le(v) }
+
+@inline(always)
+fn write_u64(mut w: Writer, v: u64) { w.buf.push_u64_le(v) }
+
+@inline(always)
+fn write_prefixed(mut w: Writer, data: [u8]) -> () fails { Error } {
+    let n = data.len()
+    if n > w.cap || n > 4294967295 { fail .Limit }
+    write_u32(mut w, n.to_u32())
+    if n != 0 { w.buf.push_bytes(data) }
+}
+
+@inline(always)
+fn write_i64_raw(mut w: Writer, n: i64) {
+    write_u64(mut w, std.i64.cast_unsigned(n))
+}
+
+fn write_narrow_i(mut w: Writer, n: i64, bits: u64) -> () fails { Error } {
+    if bits == 8 {
+        if n < -128 || n > 127 { fail .Type }
+        write_u8(mut w, n.to_i8().to_u8())
+        return
+    }
+    if bits == 16 {
+        if n < -32768 || n > 32767 { fail .Type }
+        write_u16(mut w, n.to_i16().to_u16())
+        return
+    }
+    if n < -2147483648 || n > 2147483647 { fail .Type }
+    write_u32(mut w, std.i32.cast_unsigned(n.to_i32()))
+}
+
+fn write_narrow_u(mut w: Writer, n: u64, bits: u64) -> () fails { Error } {
+    if bits == 8 {
+        if n > 255 { fail .Type }
+        write_u8(mut w, n.to_u8())
+        return
+    }
+    if bits == 16 {
+        if n > 65535 { fail .Type }
+        write_u16(mut w, n.to_u16())
+        return
+    }
+    if n > 4294967295 { fail .Type }
+    write_u32(mut w, n.to_u32())
+}
+
+// Public typed wire helpers used by generated codecs.
+
+@inline(always)
+pub fn Writer.write_bool(mut w: Writer, v: bool) { write_u8(mut w, if v { 1 } else { 0 }) }
+
+@inline(always)
+pub fn Writer.write_i8(mut w: Writer, v: i8) { write_u8(mut w, v.to_u8()) }
+
+@inline(always)
+pub fn Writer.write_i16(mut w: Writer, v: i16) { write_u16(mut w, v.to_u16()) }
+
+@inline(always)
+pub fn Writer.write_i32(mut w: Writer, v: i32) { write_u32(mut w, std.i32.cast_unsigned(v)) }
+
+@inline(always)
+pub fn Writer.write_i64(mut w: Writer, v: i64) { write_i64_raw(mut w, v) }
+
+@inline(always)
+pub fn Writer.write_u8(mut w: Writer, v: u8) { write_u8(mut w, v) }
+
+@inline(always)
+pub fn Writer.write_u16(mut w: Writer, v: u16) { write_u16(mut w, v) }
+
+@inline(always)
+pub fn Writer.write_u32(mut w: Writer, v: u32) { write_u32(mut w, v) }
+
+@inline(always)
+pub fn Writer.write_u64(mut w: Writer, v: u64) { write_u64(mut w, v) }
+
+@inline(always)
+pub fn Writer.write_f32(mut w: Writer, v: f32) { write_u32(mut w, std.f32.to_bits(v)) }
+
+@inline(always)
+pub fn Writer.write_f64(mut w: Writer, v: f64) { write_u64(mut w, std.f64.to_bits(v)) }
+
+@inline(always)
+pub fn Writer.write_str(mut w: Writer, text: str) -> () fails { Error } {
+    write_prefixed(mut w, text)?
+}
+
+@inline(always)
+pub fn Writer.write_bytes(mut w: Writer, data: [u8]) -> () fails { Error } {
+    write_prefixed(mut w, data)?
+}
+
+@inline(always)
+pub fn Writer.write_count(mut w: Writer, n: u64, depth: u64) -> () fails { Error } {
+    if n > w.cap || n > 4294967295 { fail .Limit }
+    if n != 0 && depth >= MAX_DEPTH { fail .Limit }
+    write_u32(mut w, n.to_u32())
+}
+
+@inline(always)
+pub fn Cursor.read_bool(mut c: Cursor) -> bool fails { Error } { read_bool(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_i8(mut c: Cursor) -> i8 fails { Error } { read_i8(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_i16(mut c: Cursor) -> i16 fails { Error } { read_i16(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_i32(mut c: Cursor) -> i32 fails { Error } { read_i32(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_i64(mut c: Cursor) -> i64 fails { Error } { read_i64(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_u8(mut c: Cursor) -> u8 fails { Error } { read_u8(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_u16(mut c: Cursor) -> u16 fails { Error } { read_u16(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_u32(mut c: Cursor) -> u32 fails { Error } { read_u32(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_u64(mut c: Cursor) -> u64 fails { Error } { read_u64(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_f32(mut c: Cursor) -> f32 fails { Error } { read_f32(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_f64(mut c: Cursor) -> f64 fails { Error } { read_f64(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_str(mut c: Cursor) -> str fails { Error } { read_str(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_bytes(mut c: Cursor) -> Vec<u8> fails { Error } { read_bytes(mut c)? }
+
+@inline(always)
+pub fn Cursor.read_count(mut c: Cursor, each: u64, depth: u64) -> u32 fails { Error } {
+    let count = list_header(mut c, each)?
+    if count != 0 && depth >= MAX_DEPTH { fail .Limit }
+    count
+}
+
+@inline(always)
+pub fn Cursor.read_opt_tag(mut c: Cursor) -> bool fails { Error } {
+    let tag = read_u8(mut c)?
+    if tag > 1 { fail .Type }
+    tag == 1
+}
+
+@inline
+pub fn Cursor.read_dict_key(mut c: Cursor, mut prev_at: u64, mut prev_len: u64, mut have_prev: bool) -> str fails { Error } {
+    let n = read_len(mut c)?.to_u64()
+    if n > remaining(c) { fail .Eof }
+    let at = c.i
+    c.i = at + n
+    let key = str_from_range(c, at, n)?
+    if have_prev && std.bytes.cmp(c.buf[at..at + n], c.buf[prev_at..prev_at + prev_len]) == .Less { fail .Type }
+    prev_at = at
+    prev_len = n
+    have_prev = true
+    key
+}
+
+@inline(always)
+pub fn Cursor.finish(mut c: Cursor) -> () fails { Error } {
+    if c.i != c.buf.len() { fail .Trailing }
+}
+
+@inline(always)
+pub fn size_prefixed(len: u64, cap: u64) -> u64 fails { Error } {
+    if len > cap || len > 4294967295 { fail .Limit }
+    add_u64(4, len)?
+}
+
+@inline(always)
+pub fn size_pod_list(count: u64, elem_size: u64, cap: u64, depth: u64) -> u64 fails { Error } {
+    if count > cap || count > 4294967295 { fail .Limit }
+    if count != 0 && depth >= MAX_DEPTH { fail .Limit }
+    add_u64(4, mul_u64(count, elem_size)?)?
+}
+
+@overflow(wrap)
+fn copy_f32s_to_bytes(src: [f32], mut dst: [u8]) {
+    let n = src.len()
+    loop (i: u64 = 0) {
+        if i + 8 > n { break }
+        let v = std.simd.f32x8.load_slice(src, i)
+        std.simd.f32x8.store(v, mut dst, i * 4)
+        continue(i + 8)
+    }
+    let done = (n / 8) * 8
+    loop (j: u64 = done) {
+        if j >= n { break }
+        std.bytes.store_u32_le_slice(mut dst, j * 4, std.f32.to_bits(src[j]))
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_bytes_to_f32s(src: [u8], mut dst: [f32]) {
+    let n = dst.len()
+    loop (i: u64 = 0) {
+        if i + 8 > n { break }
+        let v = std.simd.f32x8.load(src, i * 4)
+        std.simd.f32x8.store_slice(v, mut dst, i)
+        continue(i + 8)
+    }
+    let done = (n / 8) * 8
+    loop (j: u64 = done) {
+        if j >= n { break }
+        dst[j] = std.f32.from_bits(load_u32(src, j * 4))
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_i32s_to_bytes(src: [i32], mut dst: [u8]) {
+    let n = src.len()
+    loop (i: u64 = 0) {
+        if i + 8 > n { break }
+        let v = std.simd.i32x8.load_slice(src, i)
+        std.simd.i32x8.store(v, mut dst, i * 4)
+        continue(i + 8)
+    }
+    let done = (n / 8) * 8
+    loop (j: u64 = done) {
+        if j >= n { break }
+        std.bytes.store_u32_le_slice(mut dst, j * 4, std.i32.cast_unsigned(src[j]))
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_bytes_to_i32s(src: [u8], mut dst: [i32]) {
+    let n = dst.len()
+    loop (i: u64 = 0) {
+        if i + 8 > n { break }
+        let v = std.simd.i32x8.load(src, i * 4)
+        std.simd.i32x8.store_slice(v, mut dst, i)
+        continue(i + 8)
+    }
+    let done = (n / 8) * 8
+    loop (j: u64 = done) {
+        if j >= n { break }
+        dst[j] = std.bytes.load_i32_le(src, j * 4)
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_u32s_to_bytes(src: [u32], mut dst: [u8]) {
+    let n = src.len()
+    loop (i: u64 = 0) {
+        if i + 8 > n { break }
+        let v = std.simd.u32x8.load_slice(src, i)
+        std.simd.u32x8.store(v, mut dst, i * 4)
+        continue(i + 8)
+    }
+    let done = (n / 8) * 8
+    loop (j: u64 = done) {
+        if j >= n { break }
+        std.bytes.store_u32_le_slice(mut dst, j * 4, src[j])
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_bytes_to_u32s(src: [u8], mut dst: [u32]) {
+    let n = dst.len()
+    loop (i: u64 = 0) {
+        if i + 8 > n { break }
+        let v = std.simd.u32x8.load(src, i * 4)
+        std.simd.u32x8.store_slice(v, mut dst, i)
+        continue(i + 8)
+    }
+    let done = (n / 8) * 8
+    loop (j: u64 = done) {
+        if j >= n { break }
+        dst[j] = load_u32(src, j * 4)
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_f64s_to_bytes(src: [f64], mut dst: [u8]) {
+    let n = src.len()
+    loop (i: u64 = 0) {
+        if i + 4 > n { break }
+        let v = std.simd.f64x4.load_slice(src, i)
+        std.simd.f64x4.store(v, mut dst, i * 8)
+        continue(i + 4)
+    }
+    let done = (n / 4) * 4
+    loop (j: u64 = done) {
+        if j >= n { break }
+        std.bytes.store_u64_le_slice(mut dst, j * 8, std.f64.to_bits(src[j]))
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_bytes_to_f64s(src: [u8], mut dst: [f64]) {
+    let n = dst.len()
+    loop (i: u64 = 0) {
+        if i + 4 > n { break }
+        let v = std.simd.f64x4.load(src, i * 8)
+        std.simd.f64x4.store_slice(v, mut dst, i)
+        continue(i + 4)
+    }
+    let done = (n / 4) * 4
+    loop (j: u64 = done) {
+        if j >= n { break }
+        dst[j] = std.f64.from_bits(load_u64(src, j * 8))
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_u64s_to_bytes(src: [u64], mut dst: [u8]) {
+    let n = src.len()
+    loop (i: u64 = 0) {
+        if i + 4 > n { break }
+        let v = std.simd.u64x4.load_slice(src, i)
+        std.simd.u64x4.store(v, mut dst, i * 8)
+        continue(i + 4)
+    }
+    let done = (n / 4) * 4
+    loop (j: u64 = done) {
+        if j >= n { break }
+        std.bytes.store_u64_le_slice(mut dst, j * 8, src[j])
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_bytes_to_u64s(src: [u8], mut dst: [u64]) {
+    let n = dst.len()
+    loop (i: u64 = 0) {
+        if i + 4 > n { break }
+        let v = std.simd.u64x4.load(src, i * 8)
+        std.simd.u64x4.store_slice(v, mut dst, i)
+        continue(i + 4)
+    }
+    let done = (n / 4) * 4
+    loop (j: u64 = done) {
+        if j >= n { break }
+        dst[j] = load_u64(src, j * 8)
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_i64s_to_bytes(src: [i64], mut dst: [u8]) {
+    let n = src.len()
+    loop (i: u64 = 0) {
+        if i + 4 > n { break }
+        let at = i * 8
+        std.bytes.store_u64_le_slice(mut dst, at, std.i64.cast_unsigned(src[i]))
+        std.bytes.store_u64_le_slice(mut dst, at + 8, std.i64.cast_unsigned(src[i + 1]))
+        std.bytes.store_u64_le_slice(mut dst, at + 16, std.i64.cast_unsigned(src[i + 2]))
+        std.bytes.store_u64_le_slice(mut dst, at + 24, std.i64.cast_unsigned(src[i + 3]))
+        continue(i + 4)
+    }
+    let done = (n / 4) * 4
+    loop (j: u64 = done) {
+        if j >= n { break }
+        std.bytes.store_u64_le_slice(mut dst, j * 8, std.i64.cast_unsigned(src[j]))
+        continue(j + 1)
+    }
+}
+
+@overflow(wrap)
+fn copy_bytes_to_i64s(src: [u8], mut dst: [i64]) {
+    let n = dst.len()
+    loop (i: u64 = 0) {
+        if i + 4 > n { break }
+        let at = i * 8
+        dst[i] = std.bytes.load_i64_le(src, at)
+        dst[i + 1] = std.bytes.load_i64_le(src, at + 8)
+        dst[i + 2] = std.bytes.load_i64_le(src, at + 16)
+        dst[i + 3] = std.bytes.load_i64_le(src, at + 24)
+        continue(i + 4)
+    }
+    let done = (n / 4) * 4
+    loop (j: u64 = done) {
+        if j >= n { break }
+        dst[j] = std.bytes.load_i64_le(src, j * 8)
+        continue(j + 1)
+    }
+}
+
+pub fn Writer.write_f32s(mut w: Writer, items: Vec<f32>, depth: u64) -> () fails { Error } {
+    let n = items.len()
+    w.write_count(n, depth)?
+    if n == 0 { return }
+    let base = w.buf.len()
+    let nbytes = n * 4
+    w.buf.resize_u8(base + nbytes, 0)
+    let dst = w.buf.slice_mut(base, base + nbytes)
+    copy_f32s_to_bytes(items.view_of(), mut dst)
+}
+
+pub fn Writer.write_f64s(mut w: Writer, items: Vec<f64>, depth: u64) -> () fails { Error } {
+    let n = items.len()
+    w.write_count(n, depth)?
+    if n == 0 { return }
+    let base = w.buf.len()
+    let nbytes = n * 8
+    w.buf.resize_u8(base + nbytes, 0)
+    let dst = w.buf.slice_mut(base, base + nbytes)
+    copy_f64s_to_bytes(items.view_of(), mut dst)
+}
+
+pub fn Writer.write_i32s(mut w: Writer, items: Vec<i32>, depth: u64) -> () fails { Error } {
+    let n = items.len()
+    w.write_count(n, depth)?
+    if n == 0 { return }
+    let base = w.buf.len()
+    let nbytes = n * 4
+    w.buf.resize_u8(base + nbytes, 0)
+    let dst = w.buf.slice_mut(base, base + nbytes)
+    copy_i32s_to_bytes(items.view_of(), mut dst)
+}
+
+pub fn Writer.write_i64s(mut w: Writer, items: Vec<i64>, depth: u64) -> () fails { Error } {
+    let n = items.len()
+    w.write_count(n, depth)?
+    if n == 0 { return }
+    let base = w.buf.len()
+    let nbytes = n * 8
+    w.buf.resize_u8(base + nbytes, 0)
+    let dst = w.buf.slice_mut(base, base + nbytes)
+    copy_i64s_to_bytes(items.view_of(), mut dst)
+}
+
+pub fn Writer.write_u32s(mut w: Writer, items: Vec<u32>, depth: u64) -> () fails { Error } {
+    let n = items.len()
+    w.write_count(n, depth)?
+    if n == 0 { return }
+    let base = w.buf.len()
+    let nbytes = n * 4
+    w.buf.resize_u8(base + nbytes, 0)
+    let dst = w.buf.slice_mut(base, base + nbytes)
+    copy_u32s_to_bytes(items.view_of(), mut dst)
+}
+
+pub fn Writer.write_u64s(mut w: Writer, items: Vec<u64>, depth: u64) -> () fails { Error } {
+    let n = items.len()
+    w.write_count(n, depth)?
+    if n == 0 { return }
+    let base = w.buf.len()
+    let nbytes = n * 8
+    w.buf.resize_u8(base + nbytes, 0)
+    let dst = w.buf.slice_mut(base, base + nbytes)
+    copy_u64s_to_bytes(items.view_of(), mut dst)
+}
+
+pub fn Cursor.read_f32s(mut c: Cursor, depth: u64) -> Vec<f32> fails { Error } {
+    let count = c.read_count(4, depth)?
+    if count == 0 { return [] }
+    let n = count.to_u64()
+    let nbytes = n * 4
+    let start = c.i
+    c.i = start + nbytes
+    let items = Vec.filled<f32>(n, 0.0)
+    let dst = items.view_of_mut()
+    copy_bytes_to_f32s(c.buf[start..start + nbytes], mut dst)
+    items
+}
+
+pub fn Cursor.read_f64s(mut c: Cursor, depth: u64) -> Vec<f64> fails { Error } {
+    let count = c.read_count(8, depth)?
+    if count == 0 { return [] }
+    let n = count.to_u64()
+    let nbytes = n * 8
+    let start = c.i
+    c.i = start + nbytes
+    let items = Vec.filled<f64>(n, 0.0)
+    let dst = items.view_of_mut()
+    copy_bytes_to_f64s(c.buf[start..start + nbytes], mut dst)
+    items
+}
+
+pub fn Cursor.read_i32s(mut c: Cursor, depth: u64) -> Vec<i32> fails { Error } {
+    let count = c.read_count(4, depth)?
+    if count == 0 { return [] }
+    let n = count.to_u64()
+    let nbytes = n * 4
+    let start = c.i
+    c.i = start + nbytes
+    let items = Vec.filled<i32>(n, 0)
+    let dst = items.view_of_mut()
+    copy_bytes_to_i32s(c.buf[start..start + nbytes], mut dst)
+    items
+}
+
+pub fn Cursor.read_i64s(mut c: Cursor, depth: u64) -> Vec<i64> fails { Error } {
+    let count = c.read_count(8, depth)?
+    if count == 0 { return [] }
+    let n = count.to_u64()
+    let nbytes = n * 8
+    let start = c.i
+    c.i = start + nbytes
+    let items = Vec.filled<i64>(n, 0)
+    let dst = items.view_of_mut()
+    copy_bytes_to_i64s(c.buf[start..start + nbytes], mut dst)
+    items
+}
+
+pub fn Cursor.read_u32s(mut c: Cursor, depth: u64) -> Vec<u32> fails { Error } {
+    let count = c.read_count(4, depth)?
+    if count == 0 { return [] }
+    let n = count.to_u64()
+    let nbytes = n * 4
+    let start = c.i
+    c.i = start + nbytes
+    let items = Vec.filled<u32>(n, 0)
+    let dst = items.view_of_mut()
+    copy_bytes_to_u32s(c.buf[start..start + nbytes], mut dst)
+    items
+}
+
+pub fn Cursor.read_u64s(mut c: Cursor, depth: u64) -> Vec<u64> fails { Error } {
+    let count = c.read_count(8, depth)?
+    if count == 0 { return [] }
+    let n = count.to_u64()
+    let nbytes = n * 8
+    let start = c.i
+    c.i = start + nbytes
+    let items = Vec.filled<u64>(n, 0)
+    let dst = items.view_of_mut()
+    copy_bytes_to_u64s(c.buf[start..start + nbytes], mut dst)
+    items
+}
+
+test "scalar bits round trip" {
+    let w = Writer.new()
+    write_narrow_i(mut w, -4, 32)?
+    write_u64(mut w, std.f64.to_bits(-0.0))
+    write_u8(mut w, 1)
+    let c = Cursor.new(w.buf.view_of(), Options {})
+    assert read_i32(mut c)? == -4
+    assert std.f64.to_bits(read_f64(mut c)?) == std.f64.to_bits(-0.0)
+    assert read_bool(mut c)?
+}
+
+test "signed scalar extremes" {
+    let w = Writer.new()
+    w.write_i8(-128)
+    w.write_i8(-1)
+    w.write_i8(127)
+    w.write_i16(-32768)
+    w.write_i16(-1)
+    w.write_i16(32767)
+    w.write_i32(-2147483648)
+    w.write_i32(2147483647)
+    w.write_i64(-9223372036854775808)
+    w.write_i64(9223372036854775807)
+    let c = Cursor.new(w.buf.view_of(), Options {})
+    assert c.read_i8()? == -128
+    assert c.read_i8()? == -1
+    assert c.read_i8()? == 127
+    assert c.read_i16()? == -32768
+    assert c.read_i16()? == -1
+    assert c.read_i16()? == 32767
+    assert c.read_i32()? == -2147483648
+    assert c.read_i32()? == 2147483647
+    assert c.read_i64()? == -9223372036854775808
+    assert c.read_i64()? == 9223372036854775807
+    c.finish()?
+}

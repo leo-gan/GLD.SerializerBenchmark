@@ -7,7 +7,7 @@ This section specifies the experimental protocol used to evaluate serialization 
 Each language directory contains a standalone **benchmark runner** that generates deterministic payloads, executes timed serialize/deserialize cycles under a block-shuffled trial schedule, verifies round-trip semantic fidelity, and emits raw CSV records. A shared Python analysis package (`analyze-benchmarks`) then excludes warmup, applies configurable outlier filters, computes bootstrap intervals and effect sizes, and exports multi-policy summaries consumed by the Dashboard.
 
 ```text
-  benchmark runner (14 languages)
+  benchmark runner (16 languages)
        │  untimed prepare → block-shuffled timed serialize + deserialize → untimed fidelity
        ▼
   logs/<language>/YYYY-MM-DD-HHMMSS.csv  (+ *.configs.json sidecar)

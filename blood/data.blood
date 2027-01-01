@@ -1,0 +1,445 @@
+namespace bench
+
+const BASE_TS_MS: i64 = 1704067200000
+
+struct Rng {
+    state: u64
+}
+
+fn mix_seed(seed: u64, type_id: str, idx: i64) -> u64 {
+    let h = seed
+    loop (i: u64 = 0) {
+        if i >= type_id.len() { break }
+        h = std.u64.wrapping_mul(h ^ type_id.byte(i).to_u64(), 0x0100000001B3)
+        continue(i + 1)
+    }
+    let mixed = if idx < 0 { idx.to_u64() } else { idx.to_u64() }
+    h = h ^ std.u64.wrapping_mul(mixed, 0x9E3779B97F4A7C15)
+    if h == 0 { 1 } else { h }
+}
+
+fn rng_new(seed: u64) -> Rng {
+    Rng { state: if seed == 0 { 1 } else { seed } }
+}
+
+fn next_u64(mut rng: Rng) -> u64 {
+    let x = rng.state
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    if x == 0 { x = 0x9E3779B97F4A7C15 }
+    rng.state = x
+    x
+}
+
+fn next_int(mut rng: Rng, lo: i64, hi: i64) -> i64 {
+    if hi <= lo { return lo }
+    let span = (hi - lo + 1).to_u64()
+    lo + (next_u64(mut rng) % span).to_i64()
+}
+
+fn next_f64(mut rng: Rng) -> f64 {
+    let bits = next_u64(mut rng) >> 11
+    bits.to_f64() / 9007199254740992.0
+}
+
+fn word(mut rng: Rng, min_l: i64, max_l: i64) -> str {
+    let n = next_int(mut rng, min_l, max_l)
+    let alphabet = "abcdefghijklmnopqrstuvwxyz"
+    let text = ""
+    loop (i: i64 = 0) {
+        if i >= n { break }
+        let idx = next_u64(mut rng) % 26
+        text.push(alphabet[idx..idx + 1])
+        continue(i + 1)
+    }
+    text
+}
+
+pub struct Message {
+    pub f_bool: bool
+    pub f_int32: i32
+    pub f_int64: i64
+    pub f_float64: f64
+    pub f_string: str
+    pub f_bool_2: bool
+    pub f_int32_2: i32
+    pub f_string_2: str
+}
+
+pub struct DocumentItem {
+    pub sku: str
+    pub qty: i32
+    pub price_minor: i64
+}
+
+pub struct Document {
+    pub id: str
+    pub status: i32
+    pub region_name: str
+    pub version: i32
+    pub items: Vec<DocumentItem>
+}
+
+pub struct Telemetry {
+    pub source: str
+    pub ts: i64
+    pub tags: Vec<str>
+    pub values: Vec<f64>
+}
+
+pub struct Strings {
+    pub items: Vec<str>
+}
+
+pub struct EventAttr {
+    pub key: str
+    pub value: str
+}
+
+pub struct Event {
+    pub event_id: str
+    pub event_type: str
+    pub occurred_at: i64
+    pub producer: str
+    pub attrs: Vec<EventAttr>
+}
+
+pub struct TensorMatrix {
+    pub rows: i32
+    pub cols: i32
+    pub values: Vec<f32>
+}
+
+pub struct Prompt {
+    pub batch: i32
+    pub seq: i32
+    pub input_ids: Vec<i64>
+    pub attention_mask: Vec<i64>
+    pub position_ids: Vec<i64>
+}
+
+pub struct Shard {
+    pub vocab: i32
+    pub hidden: i32
+    pub ffn: i32
+    pub tok_emb: Vec<f32>
+    pub attn: Vec<f32>
+    pub ffn_weight: Vec<f32>
+    pub norm: Vec<f32>
+}
+
+pub struct InferenceRequest {
+    pub request_id: i64
+    pub model: str
+    pub temperature: f32
+    pub inputs: Prompt
+}
+
+pub enum Payload {
+    Messages { items: Vec<Message> }
+    Documents { items: Vec<Document> }
+    Telemetries { items: Vec<Telemetry> }
+    Strings { items: Vec<Strings> }
+    Events { items: Vec<Event> }
+    Tensors { items: Vec<TensorMatrix> }
+    Prompts { items: Vec<Prompt> }
+    Shards { items: Vec<Shard> }
+    Requests { items: Vec<InferenceRequest> }
+}
+
+fn f32_fill(mut rng: Rng, count: u64, pin: bool) -> Vec<f32> {
+    let items: Vec<f32> = []
+    items.reserve(count)
+    loop (i: u64 = 0) {
+        if i >= count { break }
+        items.push(next_f64(mut rng).to_f32())
+        continue(i + 1)
+    }
+    if pin && count > 0 {
+        items[0] = std.f32.from_bits(0x80000000)
+        if count > 1 { items[1] = std.f32.from_bits(0x7fc00000) }
+    }
+    items
+}
+
+fn make_message(mut rng: Rng, lo: i64, hi: i64, smin: i64, smax: i64) -> Message {
+    Message {
+        f_bool: (next_u64(mut rng) & 1) == 1
+        f_int32: next_int(mut rng, lo, hi).to_i32()
+        f_int64: next_int(mut rng, lo, hi)
+        f_float64: next_f64(mut rng) * 1000.0
+        f_string: word(mut rng, smin, smax)
+        f_bool_2: (next_u64(mut rng) & 1) == 1
+        f_int32_2: next_int(mut rng, lo, hi).to_i32()
+        f_string_2: word(mut rng, smin, smax)
+    }
+}
+
+fn make_document(mut rng: Rng, children: i64, smin: i64, smax: i64) -> Document {
+    let items: Vec<DocumentItem> = []
+    loop (i: i64 = 0) {
+        if i >= children { break }
+        items.push(DocumentItem {
+            sku: word(mut rng, smin, smax)
+            qty: next_int(mut rng, 1, 100).to_i32()
+            price_minor: next_int(mut rng, 0, 100000)
+        })
+        continue(i + 1)
+    }
+    Document {
+        id: word(mut rng, 8, 12)
+        status: next_int(mut rng, 0, 5).to_i32()
+        region_name: word(mut rng, 2, 4)
+        version: next_int(mut rng, 1, 10).to_i32()
+        items: items
+    }
+}
+
+fn make_telemetry(mut rng: Rng, points: i64, tag_count: i64, smin: i64, smax: i64, number_type: str) -> Telemetry {
+    let tags: Vec<str> = []
+    loop (i: i64 = 0) {
+        if i >= tag_count { break }
+        tags.push(word(mut rng, smin, smax))
+        continue(i + 1)
+    }
+    let values: Vec<f64> = []
+    loop (i: i64 = 0) {
+        if i >= points { break }
+        if number_type == "int64" {
+            values.push(next_int(mut rng, 0, 10000).to_f64())
+        } else {
+            values.push(next_f64(mut rng) * 100.0)
+        }
+        continue(i + 1)
+    }
+    Telemetry {
+        source: word(mut rng, smin, smax)
+        ts: BASE_TS_MS + next_int(mut rng, 0, 86400000)
+        tags: tags
+        values: values
+    }
+}
+
+fn make_strings(mut rng: Rng, count: i64, smin: i64, smax: i64) -> Strings {
+    let items: Vec<str> = []
+    loop (i: i64 = 0) {
+        if i >= count { break }
+        items.push(word(mut rng, smin, smax))
+        continue(i + 1)
+    }
+    Strings { items: items }
+}
+
+fn make_event(mut rng: Rng, attr_count: i64, smin: i64, smax: i64) -> Event {
+    let attrs: Vec<EventAttr> = []
+    loop (i: i64 = 0) {
+        if i >= attr_count { break }
+        attrs.push(EventAttr { key: word(mut rng, smin, smax), value: word(mut rng, smin, smax) })
+        continue(i + 1)
+    }
+    Event {
+        event_id: word(mut rng, 8, 12)
+        event_type: word(mut rng, smin, smax)
+        occurred_at: BASE_TS_MS + next_int(mut rng, 0, 86400000)
+        producer: word(mut rng, smin, smax)
+        attrs: attrs
+    }
+}
+
+fn make_prompt(mut rng: Rng, batch: i32, seq: i32, vocab: i32) -> Prompt {
+    let input_ids: Vec<i64> = []
+    let attention_mask: Vec<i64> = []
+    let position_ids: Vec<i64> = []
+    let n = batch.to_u64() * seq.to_u64()
+    input_ids.reserve(n)
+    attention_mask.reserve(n)
+    position_ids.reserve(n)
+    let lo = if seq / 2 > 1 { seq / 2 } else { 1 }
+    loop (row: i32 = 0) {
+        if row >= batch { break }
+        let content = next_int(mut rng, lo.to_i64(), seq.to_i64()).to_i32()
+        loop (col: i32 = 0) {
+            if col >= seq { break }
+            if col < content {
+                let hi = if vocab > 1 { vocab - 1 } else { 1 }
+                input_ids.push(next_int(mut rng, 1, hi.to_i64()))
+                attention_mask.push(1)
+            } else {
+                input_ids.push(0)
+                attention_mask.push(0)
+            }
+            position_ids.push(col.to_i64())
+            continue(col + 1)
+        }
+        continue(row + 1)
+    }
+    Prompt {
+        batch: batch
+        seq: seq
+        input_ids: input_ids
+        attention_mask: attention_mask
+        position_ids: position_ids
+    }
+}
+
+pub struct Gen {
+    pub smin: i64
+    pub smax: i64
+    pub lo: i64
+    pub hi: i64
+    pub children: i64
+    pub points: i64
+    pub tag_count: i64
+    pub number_type: str
+    pub count: i64
+    pub attr_count: i64
+    pub rows: i32
+    pub cols: i32
+    pub batch: i32
+    pub seq: i32
+    pub vocab: i32
+    pub hidden: i32
+    pub ffn: i32
+}
+
+pub fn gen_default() -> Gen {
+    Gen {
+        smin: 3
+        smax: 16
+        lo: 0
+        hi: 1000000
+        children: 8
+        points: 32
+        tag_count: 2
+        number_type: "float64"
+        count: 32
+        attr_count: 4
+        rows: 1024
+        cols: 1024
+        batch: 4
+        seq: 256
+        vocab: 32000
+        hidden: 256
+        ffn: 512
+    }
+}
+
+pub fn make_payload(type_id: str, seed: u64, instance_count: i64, cfg: Gen) -> Payload fails { kiln.Error } {
+    let n = if instance_count < 1 { 1 } else { instance_count }
+    if type_id == "message" {
+        let items: Vec<Message> = []
+        loop (i: i64 = 0) {
+            if i >= n { break }
+            let mut_rng = rng_new(mix_seed(seed, type_id, i))
+            items.push(make_message(mut mut_rng, cfg.lo, cfg.hi, cfg.smin, cfg.smax))
+            continue(i + 1)
+        }
+        return .Messages { items: items }
+    }
+    if type_id == "document" {
+        let items: Vec<Document> = []
+        loop (i: i64 = 0) {
+            if i >= n { break }
+            let mut_rng = rng_new(mix_seed(seed, type_id, i))
+            items.push(make_document(mut mut_rng, cfg.children, cfg.smin, cfg.smax))
+            continue(i + 1)
+        }
+        return .Documents { items: items }
+    }
+    if type_id == "telemetry" {
+        let items: Vec<Telemetry> = []
+        loop (i: i64 = 0) {
+            if i >= n { break }
+            let mut_rng = rng_new(mix_seed(seed, type_id, i))
+            items.push(make_telemetry(mut mut_rng, cfg.points, cfg.tag_count, cfg.smin, cfg.smax, cfg.number_type))
+            continue(i + 1)
+        }
+        return .Telemetries { items: items }
+    }
+    if type_id == "strings" {
+        let items: Vec<Strings> = []
+        loop (i: i64 = 0) {
+            if i >= n { break }
+            let mut_rng = rng_new(mix_seed(seed, type_id, i))
+            items.push(make_strings(mut mut_rng, cfg.count, cfg.smin, cfg.smax))
+            continue(i + 1)
+        }
+        return .Strings { items: items }
+    }
+    if type_id == "event" {
+        let items: Vec<Event> = []
+        loop (i: i64 = 0) {
+            if i >= n { break }
+            let mut_rng = rng_new(mix_seed(seed, type_id, i))
+            items.push(make_event(mut mut_rng, cfg.attr_count, cfg.smin, cfg.smax))
+            continue(i + 1)
+        }
+        return .Events { items: items }
+    }
+    if type_id == "tensor" || type_id == "tensor_view" {
+        let items: Vec<TensorMatrix> = []
+        loop (i: i64 = 0) {
+            if i >= n { break }
+            let mut_rng = rng_new(mix_seed(seed, "tensor", i))
+            let rows = cfg.rows
+            let cols = cfg.cols
+            if rows < 0 || cols < 0 { fail kiln.Error.Limit }
+            let count = rows.to_u64() * cols.to_u64()
+            items.push(TensorMatrix { rows: rows, cols: cols, values: f32_fill(mut mut_rng, count, true) })
+            continue(i + 1)
+        }
+        return .Tensors { items: items }
+    }
+    if type_id == "prompt" {
+        let items: Vec<Prompt> = []
+        loop (i: i64 = 0) {
+            if i >= n { break }
+            let mut_rng = rng_new(mix_seed(seed, type_id, i))
+            items.push(make_prompt(mut mut_rng, cfg.batch, cfg.seq, cfg.vocab))
+            continue(i + 1)
+        }
+        return .Prompts { items: items }
+    }
+    if type_id == "shard" {
+        let items: Vec<Shard> = []
+        loop (i: i64 = 0) {
+            if i >= n { break }
+            let mut_rng = rng_new(mix_seed(seed, type_id, i))
+            let vocab = if cfg.vocab < 0 { 0 } else { cfg.vocab }
+            let hidden = if cfg.hidden < 0 { 0 } else { cfg.hidden }
+            let ffn = if cfg.ffn < 0 { 0 } else { cfg.ffn }
+            items.push(Shard {
+                vocab: vocab
+                hidden: hidden
+                ffn: ffn
+                tok_emb: f32_fill(mut mut_rng, vocab.to_u64() * hidden.to_u64(), false)
+                attn: f32_fill(mut mut_rng, hidden.to_u64() * hidden.to_u64(), false)
+                ffn_weight: f32_fill(mut mut_rng, ffn.to_u64() * hidden.to_u64(), false)
+                norm: f32_fill(mut mut_rng, hidden.to_u64(), false)
+            })
+            continue(i + 1)
+        }
+        return .Shards { items: items }
+    }
+    if type_id == "request" {
+        let items: Vec<InferenceRequest> = []
+        loop (i: i64 = 0) {
+            if i >= n { break }
+            let mut_rng = rng_new(mix_seed(seed, type_id, i))
+            items.push(InferenceRequest {
+                request_id: next_int(mut mut_rng, 1, 1000000000)
+                model: word(mut mut_rng, cfg.smin, cfg.smax)
+                temperature: (next_f64(mut mut_rng) * 2.0).to_f32()
+                inputs: make_prompt(mut mut_rng, cfg.batch, cfg.seq, cfg.vocab)
+            })
+            continue(i + 1)
+        }
+        return .Requests { items: items }
+    }
+    fail kiln.Error.Type
+}
+
+pub fn supports_type(type_id: str) -> bool {
+    type_id == "message" || type_id == "document" || type_id == "telemetry" || type_id == "strings" || type_id == "event" || type_id == "tensor" || type_id == "tensor_view" || type_id == "prompt" || type_id == "shard" || type_id == "request"
+}

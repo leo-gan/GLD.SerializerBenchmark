@@ -292,6 +292,10 @@ serializer_data_sets:
     adios2: [array]
     gld-arrow: [array]
     gld-kiln-asm: [suite, array]
+  blood:
+    gld-kiln: [suite, tensor]
+  rattle:
+    gld-kiln: [suite, tensor]
 
 # Shared test data — catalog is normative for shape knobs; names are type_id values.
 # data_set must match the data_sets membership above.
@@ -736,4 +740,24 @@ languages:
     # (config/library/array.yaml). hdf5-fortran is the core virtual file
     # driver (bytes). netcdf-fortran and adios2 have no bytes API; their
     # stream/native rows are published via config/file-only.txt.
+    stream_policy: bytes_only
+
+  blood:
+    display_name: Blood
+    enabled: true
+    runner_dir: blood
+    runner_script: scripts/run-benchmarks.sh
+    log_dir: logs/blood
+    time_unit: nanoseconds
+    docs_dir: docs/blood
+    stream_policy: bytes_only
+
+  rattle:
+    display_name: Rattle
+    enabled: true
+    runner_dir: rattle
+    runner_script: scripts/run-benchmarks.sh
+    log_dir: logs/rattle
+    time_unit: nanoseconds
+    docs_dir: docs/rattle
     stream_policy: bytes_only

@@ -1,0 +1,310 @@
+namespace bench
+
+struct Cell {
+    type_id: str
+    hash: str
+    count: i64
+    payload: Payload
+    gz: u64
+    zs: u64
+}
+
+fn json_field(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v is .Object { keys, values } {
+        let i: u64 = 0
+        for k in keys.view_of() {
+            if k == key { return .Some(values.view_of()[i].clone()) }
+            i = i + 1
+        }
+    }
+    .None
+}
+
+fn json_str(v: std.json.Value) -> Option<str> {
+    if v is .Str { value } { return .Some(value.clone()) }
+    .None
+}
+
+fn json_i64(v: std.json.Value, default: i64) -> i64 {
+    if v is .Number { value: n } {
+        return std.num.parse_i64(n.text) catch { std.Malformed { .. } | std.Overflow { .. } => default }
+    }
+    if v is .Str { value } {
+        return std.num.parse_i64(value) catch { std.Malformed { .. } | std.Overflow { .. } => default }
+    }
+    default
+}
+
+fn field_i64(obj: std.json.Value, key: str, default: i64) -> i64 {
+    match json_field(obj, key) {
+        .Some(v) => json_i64(v, default)
+        .None => default
+    }
+}
+
+fn field_str(obj: std.json.Value, key: str, default: str) -> str {
+    match json_field(obj, key) {
+        .Some(v) => match json_str(v) {
+            .Some(text) => text
+            .None => default.clone()
+        }
+        .None => default.clone()
+    }
+}
+
+fn apply_cfg(tc: std.json.Value) -> Gen {
+    let cfg = gen_default()
+    if json_field(tc, "string_len") is .Some(span) {
+        cfg.smin = field_i64(span, "min", cfg.smin)
+        cfg.smax = field_i64(span, "max", cfg.smax)
+    }
+    if json_field(tc, "int_range") is .Some(span) {
+        cfg.lo = field_i64(span, "min", cfg.lo)
+        cfg.hi = field_i64(span, "max", cfg.hi)
+    }
+    cfg.children = field_i64(tc, "children", cfg.children)
+    cfg.points = field_i64(tc, "points", cfg.points)
+    cfg.tag_count = field_i64(tc, "tag_count", cfg.tag_count)
+    cfg.count = field_i64(tc, "count", cfg.count)
+    cfg.attr_count = field_i64(tc, "attr_count", cfg.attr_count)
+    cfg.number_type = field_str(tc, "number_type", cfg.number_type)
+    cfg.rows = field_i64(tc, "rows", cfg.rows.to_i64()).to_i32()
+    cfg.cols = field_i64(tc, "cols", cfg.cols.to_i64()).to_i32()
+    cfg.batch = field_i64(tc, "batch", cfg.batch.to_i64()).to_i32()
+    cfg.seq = field_i64(tc, "seq", cfg.seq.to_i64()).to_i32()
+    cfg.vocab = field_i64(tc, "vocab", cfg.vocab.to_i64()).to_i32()
+    cfg.hidden = field_i64(tc, "hidden", cfg.hidden.to_i64()).to_i32()
+    cfg.ffn = field_i64(tc, "ffn", cfg.ffn.to_i64()).to_i32()
+    cfg
+}
+
+fn contains_text(hay: str, needle: str) -> bool {
+    if needle.len() == 0 { return true }
+    hay.contains(needle)
+}
+
+fn fmt_f6(n: f64) -> str {
+    if n.is_nan() { return "nan" }
+    if n < 0.0 { return "0.000000" }
+    let scaled = (n * 1000000.0 + 0.5).to_u64()
+    let whole = scaled / 1000000
+    let frac = scaled % 1000000
+    let text = ""
+    std.text.push_u64(mut text, whole)
+    text.push(".")
+    let digits = ""
+    std.text.push_u64(mut digits, frac)
+    let padded = ""
+    while padded.len() + digits.len() < 6 { padded.push("0") }
+    padded.push(digits)
+    text.push(padded)
+    text
+}
+
+fn push_u64_field(mut line: str, n: u64) {
+    std.text.push_u64(mut line, n)
+}
+
+fn load_cells(text: str, seed: u64, data_filter: str) -> Vec<Cell> fails { kiln.Error, std.json.Bad } {
+    let root = std.json.decode<std.json.Value>(text)?
+    let cells_v = match json_field(root, "cells") {
+        .Some(v) => v
+        .None => fail kiln.Error.Schema
+    }
+    let out: Vec<Cell> = []
+    if cells_v is .List { items } {
+        for cell in items.view_of() {
+            let type_id = match json_field(cell, "type_id") {
+                .Some(v) => match json_str(v) { .Some(text) => text, .None => continue }
+                .None => continue
+            }
+            if !supports_type(type_id) { continue }
+            if !contains_text(type_id, data_filter) { continue }
+            let count = field_i64(cell, "data_type_instance_count", 1)
+            let hash = field_str(cell, "type_config_hash", "")
+            let tc = match json_field(cell, "type_config") {
+                .Some(v) => v
+                .None => std.json.Value.Null
+            }
+            let payload = make_payload(type_id, seed, count, apply_cfg(tc))?
+            out.push(Cell { type_id: type_id, hash: hash, count: count, payload: payload, gz: 0, zs: 0 })
+        }
+    }
+    out
+}
+
+fn modes_of(text: str) -> Vec<str> fails { std.json.Bad } {
+    let root = std.json.decode<std.json.Value>(text)?
+    let modes: Vec<str> = []
+    if json_field(root, "execution") is .Some(ex) {
+        if json_field(ex, "io_modes") is .Some(arr) {
+            if arr is .List { items } {
+                for item in items.view_of() {
+                    if item is .Str { value } { modes.push(value.clone()) }
+                }
+            }
+        }
+    }
+    if modes.len() == 0 { modes.push("bytes") }
+    modes
+}
+
+fn compression_mode(text: str) -> str fails { std.json.Bad } {
+    let root = std.json.decode<std.json.Value>(text)?
+    if json_field(root, "compression") is .Some(block) {
+        return field_str(block, "mode", "none")
+    }
+    "none"
+}
+
+fn compress_sizes(bytes: [u8]) -> (u64, u64) {
+    let gz = std.compress.gzip.compress_level(bytes, 6).len()
+    let zs = std.compress.zstd.compress(bytes).len()
+    (gz, zs)
+}
+
+fn write_row(mut csv: str, mode: str, cell: Cell, reps: u64, rep: u64, ser_ns: u64, de_ns: u64, size: u64, run_order: u64, position: u64) {
+    let total = ser_ns + de_ns
+    let ops_ser = if ser_ns == 0 { 0.0 } else { 1000000000.0 / ser_ns.to_f64() }
+    let ops_de = if de_ns == 0 { 0.0 } else { 1000000000.0 / de_ns.to_f64() }
+    let ops_both = if total == 0 { 0.0 } else { 1000000000.0 / total.to_f64() }
+    csv.push("blood,")
+    csv.push(mode)
+    csv.push(",")
+    csv.push(cell.type_id)
+    csv.push(",")
+    push_u64_field(mut csv, reps)
+    csv.push(",")
+    push_u64_field(mut csv, rep)
+    csv.push(",gld-kiln,")
+    csv.push(kiln.VERSION)
+    csv.push(",")
+    push_u64_field(mut csv, ser_ns)
+    csv.push(",")
+    push_u64_field(mut csv, de_ns)
+    csv.push(",")
+    push_u64_field(mut csv, size)
+    csv.push(",")
+    push_u64_field(mut csv, total)
+    csv.push(",")
+    csv.push(fmt_f6(ops_ser))
+    csv.push(",")
+    csv.push(fmt_f6(ops_de))
+    csv.push(",")
+    csv.push(fmt_f6(ops_both))
+    csv.push(",0,1.0,message,adapted,")
+    if cell.count < 0 {
+        csv.push("-")
+        push_u64_field(mut csv, (-cell.count).to_u64())
+    } else {
+        push_u64_field(mut csv, cell.count.to_u64())
+    }
+    csv.push(",")
+    csv.push(cell.hash)
+    csv.push(",")
+    push_u64_field(mut csv, run_order)
+    csv.push(",")
+    push_u64_field(mut csv, position)
+    csv.push(",")
+    if cell.gz > 0 { push_u64_field(mut csv, cell.gz) }
+    csv.push(",")
+    if cell.zs > 0 { push_u64_field(mut csv, cell.zs) }
+    csv.push("\n")
+}
+
+fn arg_at(args: Vec<str>, i: u64) -> str {
+    if i < args.len() { args[i].clone() } else { "" }
+}
+
+fn parse_u64_text(text: str) -> u64 fails { std.Malformed, std.Overflow } {
+    std.num.parse_u64(text)?
+}
+
+pub fn main() -> () fails { kiln.Error, std.sys.IoError, std.json.Bad, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let raw = std.os.args()
+        let args: Vec<str> = []
+        for item in raw.view_of() {
+            if args.len() == 0 && item.contains("/") { continue }
+            args.push(item.clone())
+        }
+        if args.len() < 3 {
+            std.sys.Stdio.eprintln("usage: serializer-benchmark-blood REPS CSV RESOLVED [SER] [DATA] [SEED] [STRATEGY]")
+            fail kiln.Error.Schema
+        }
+        let reps = parse_u64_text(arg_at(args, 0))?
+        let csv_path = arg_at(args, 1)
+        let resolved = arg_at(args, 2)
+        let ser_filter = arg_at(args, 3)
+        let data_filter = arg_at(args, 4)
+        let seed = if arg_at(args, 5).len() == 0 { 42 } else { parse_u64_text(arg_at(args, 5))? }
+        let strategy = if arg_at(args, 6).len() == 0 { "block_shuffle" } else { arg_at(args, 6) }
+        if ser_filter.len() != 0 && !contains_text("gld-kiln", ser_filter) && !contains_text(ser_filter, "gld-kiln") {
+            let header = "Language,StringOrStream,TestDataName,Repetitions,RepetitionIndex,SerializerName,SerializerVersion,TimeSer,TimeDeser,Size,TimeSerAndDeser,OpPerSecSer,OpPerSecDeser,OpPerSecSerAndDeser,MemoryPeakBytes,FidelityScore,NativeKind,StreamMode,DataTypeInstanceCount,TypeConfigHash,RunOrder,SchedulePosition,SizeGzip,SizeZstd\n"
+            std.sys.write_text(csv_path, header)?
+            return
+        }
+        let text = std.sys.Fs.read_text(resolved)?
+        let cells = load_cells(text, seed, data_filter)?
+        let modes = modes_of(text)?
+        let compress = compression_mode(text)?
+        std.sys.Stdio.eprintln("[PROGRESS] Blood: 1 serializer, ${cells.len()} cells, $reps reps, schedule=$strategy seed=$seed")
+        let csv = "Language,StringOrStream,TestDataName,Repetitions,RepetitionIndex,SerializerName,SerializerVersion,TimeSer,TimeDeser,Size,TimeSerAndDeser,OpPerSecSer,OpPerSecDeser,OpPerSecSerAndDeser,MemoryPeakBytes,FidelityScore,NativeKind,StreamMode,DataTypeInstanceCount,TypeConfigHash,RunOrder,SchedulePosition,SizeGzip,SizeZstd\n"
+        let errors = "TestDataName,SerializerName,StringOrStream,Repetition,ErrorText\n"
+        let error_rows: u64 = 0
+        let w = kiln.Writer.with_capacity(kiln.DEFAULT_CAP, 4096)
+        let run_order: u64 = 0
+        let sink: u64 = 0
+        for cell in mut cells {
+            std.sys.Stdio.eprintln("[PROGRESS] Cell ${cell.type_id} N=${cell.count}")
+            encode_payload(mut w, cell.payload)?
+            if compress == "size_only" {
+                let sizes = compress_sizes(w.buf.view_of())
+                cell.gz = sizes.0
+                cell.zs = sizes.1
+            }
+            let failed = false
+            for mode in modes.view_of() {
+                loop (rep: u64 = 0) {
+                    if rep >= reps || failed { break }
+                    let order: Vec<u64> = [0]
+                    if strategy != "none" {
+                        let schedule_seed = derive_schedule_seed(seed, cell.type_id, cell.count, cell.hash, mode, rep)
+                        fisher_yates(mut order, schedule_seed)
+                    }
+                    let timer = std.time.Timer.start()
+                    encode_payload(mut w, cell.payload)?
+                    let ser_ns = timer.elapsed_ns()
+                    let timer_de = std.time.Timer.start()
+                    let got = decode_payload(w.buf.view_of(), cell.payload)?
+                    let de_ns = timer_de.elapsed_ns()
+                    sink = sink.wrapping_add(w.buf.len())
+                    if !payload_eq(cell.payload, got) {
+                        errors.push(cell.type_id)
+                        errors.push(",gld-kiln,")
+                        errors.push(mode)
+                        errors.push(",")
+                        push_u64_field(mut errors, rep)
+                        errors.push(",fidelity\n")
+                        error_rows = error_rows + 1
+                        failed = true
+                        continue(rep + 1)
+                    }
+                    write_row(mut csv, mode, cell, reps, rep, ser_ns, de_ns, w.buf.len(), run_order, 0)
+                    run_order = run_order + 1
+                    continue(rep + 1)
+                }
+            }
+        }
+        std.sys.write_text(csv_path, csv)?
+        if error_rows > 0 {
+            let err_path = ""
+            if csv_path.ends_with(".csv") { err_path.push(csv_path[0..csv_path.len() - 4]) } else { err_path.push(csv_path) }
+            err_path.push(".errors.csv")
+            std.sys.write_text(err_path, errors)?
+            std.sys.Stdio.eprintln("[ERROR] $error_rows fidelity failure(s)")
+            fail kiln.Error.Schema
+        }
+        std.sys.Stdio.eprintln("[PROGRESS] Complete. Results: $csv_path sink=$sink")
+    }
+}

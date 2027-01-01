@@ -1,0 +1,371 @@
+namespace kiln
+
+pub const NONE: u32 = 4294967295
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Bool
+    I8
+    I16
+    I32
+    I64
+    Int
+    U8
+    U16
+    U32
+    U64
+    Uint
+    F32
+    F64
+    Str
+    Bytes
+    Tensors
+    List
+    Opt
+    Dict
+    Structure
+}
+
+pub struct Field {
+    pub name: str
+    pub schema: u32
+}
+
+struct Node {
+    kind: Kind
+    child: u32
+    fields_at: u32
+    fields_n: u32
+    label: str
+    min_size: u64
+    min_size_ok: bool
+    hash: u64
+}
+
+/// Owned schema tree. A node is an index into `nodes`.
+pub struct Schemas {
+    nodes: Vec<Node>
+    fields: Vec<Field>
+    pub root: u32
+    pub title: str
+}
+
+pub fn Schemas.empty() -> Schemas {
+    Schemas { nodes: [], fields: [], root: NONE, title: "" }
+}
+
+@inline(always)
+pub fn Schemas.kind(s: Schemas, id: u32) -> Kind {
+    s.nodes[id.to_u64()].kind
+}
+
+@inline(always)
+pub fn Schemas.child(s: Schemas, id: u32) -> u32 {
+    s.nodes[id.to_u64()].child
+}
+
+pub fn Schemas.label(s: Schemas, id: u32) -> str {
+    s.nodes[id.to_u64()].label.clone()
+}
+
+@inline(always)
+pub fn Schemas.field_count(s: Schemas, id: u32) -> u32 {
+    s.nodes[id.to_u64()].fields_n
+}
+
+@inline(always)
+pub fn Schemas.field_schema(s: Schemas, id: u32, index: u32) -> u32 {
+    let at = s.nodes[id.to_u64()].fields_at
+    s.fields[(at + index).to_u64()].schema
+}
+
+@inline(always)
+pub fn Schemas.field_name(s: Schemas, id: u32, index: u32) -> view str from { s } {
+    let at = s.nodes[id.to_u64()].fields_at
+    s.fields[(at + index).to_u64()].name
+}
+
+pub fn Schemas.field_at(s: Schemas, id: u32, index: u32) -> Field {
+    let node = s.nodes[id.to_u64()]
+    let f = s.fields[(node.fields_at + index).to_u64()]
+    Field { name: f.name.clone(), schema: f.schema }
+}
+
+@inline(always)
+pub fn Schemas.min_size(s: Schemas, id: u32) -> u64 fails { Error } {
+    let node = s.nodes[id.to_u64()]
+    if !node.min_size_ok { fail .Limit }
+    node.min_size
+}
+
+fn kind_min_size(kind: Kind) -> u64 {
+    match kind {
+        .Bool | .I8 | .U8 | .Opt => 1
+        .I16 | .U16 => 2
+        .I32 | .U32 | .F32 => 4
+        .I64 | .U64 | .Int | .Uint | .F64 => 8
+        .Str | .Bytes | .List | .Dict => 4
+        .Tensors => TENSOR_HEADER
+        .Structure => 0
+    }
+}
+
+fn struct_min_size(s: Schemas, at: u32, n: u32) -> (u64, bool) {
+    loop (i: u32 = 0, acc: u64 = 0) {
+        if i >= n { break (acc, true) }
+        let f = s.fields[(at + i).to_u64()]
+        let child = s.nodes[f.schema.to_u64()]
+        if !child.min_size_ok { break (0, false) }
+        let next = std.u64.checked_add(acc, child.min_size) catch { std.Overflow { .. } => return (0, false) }
+        continue(i + 1, next)
+    }
+}
+
+fn push_node(mut s: Schemas, move node: Node) -> u32 {
+    let id = s.nodes.len().to_u32()
+    s.nodes.push(move node)
+    let h = hash_node(s, FNV_OFFSET, id)
+    s.nodes[id.to_u64()].hash = h
+    id
+}
+
+fn leaf(mut s: Schemas, kind: Kind) -> u32 {
+    push_node(mut s, Node {
+        kind: kind
+        child: NONE
+        fields_at: 0
+        fields_n: 0
+        label: ""
+        min_size: kind_min_size(kind)
+        min_size_ok: true
+        hash: 0
+    })
+}
+
+pub fn Schemas.parse(mut s: Schemas, text: str) -> u32 fails { Error } {
+    let id = parse_type(mut s, text)?
+    s.root = id
+    id
+}
+
+fn parse_type(mut s: Schemas, text: str) -> u32 fails { Error } {
+    let src: [u8] = text
+    parse_range(mut s, src, 0, src.len())?
+}
+
+fn trim_range(src: [u8], from: u64, to: u64) -> (u64, u64) {
+    let start = loop (i: u64 = from) {
+        if i >= to { break i }
+        if is_space(src[i]) { continue(i + 1) }
+        break i
+    }
+    let end = loop (i: u64 = to) {
+        if i <= start { break start }
+        if is_space(src[i - 1]) { continue(i - 1) }
+        break i
+    }
+    (start, end)
+}
+
+fn starts_with_range(src: [u8], from: u64, to: u64, prefix: str) -> bool {
+    let n = prefix.len()
+    if to - from < n { return false }
+    std.bytes.eq(src[from..from + n], prefix)
+}
+
+fn ends_with_range(src: [u8], from: u64, to: u64, suffix: str) -> bool {
+    let n = suffix.len()
+    if to - from < n { return false }
+    std.bytes.eq(src[to - n..to], suffix)
+}
+
+fn find_byte_range(src: [u8], from: u64, to: u64, byte: u8) -> Option<u64> {
+    let at = std.bytes.find_byte(src, from, to, byte)
+    if at < to { .Some(at) } else { .None }
+}
+
+fn split_top_range(src: [u8], from: u64, to: u64) -> (u64, u64, u64) {
+    loop (i: u64 = from, d: i32 = 0) {
+        if i >= to { break }
+        let c = src[i]
+        if c == 60 || c == 123 { continue(i + 1, d + 1) }
+        if c == 62 || c == 125 { continue(i + 1, d - 1) }
+        if c == 44 && d == 0 {
+            return (from, i, i + 1)
+        }
+        continue(i + 1, d)
+    }
+    (from, to, to)
+}
+
+fn kind_from_bytes(name: [u8]) -> Option<Kind> {
+    let n = name.len()
+    if n == 2 {
+        if std.bytes.eq(name, "i8") { return .Some(.I8) }
+        if std.bytes.eq(name, "u8") { return .Some(.U8) }
+        return .None
+    }
+    if n == 3 {
+        if std.bytes.eq(name, "i16") { return .Some(.I16) }
+        if std.bytes.eq(name, "i32") { return .Some(.I32) }
+        if std.bytes.eq(name, "i64") { return .Some(.I64) }
+        if std.bytes.eq(name, "int") { return .Some(.Int) }
+        if std.bytes.eq(name, "u16") { return .Some(.U16) }
+        if std.bytes.eq(name, "u32") { return .Some(.U32) }
+        if std.bytes.eq(name, "u64") { return .Some(.U64) }
+        if std.bytes.eq(name, "f32") { return .Some(.F32) }
+        if std.bytes.eq(name, "f64") { return .Some(.F64) }
+        if std.bytes.eq(name, "str") { return .Some(.Str) }
+        return .None
+    }
+    if n == 4 {
+        if std.bytes.eq(name, "bool") { return .Some(.Bool) }
+        if std.bytes.eq(name, "uint") { return .Some(.Uint) }
+        return .None
+    }
+    if n == 5 && std.bytes.eq(name, "bytes") { return .Some(.Bytes) }
+    if n == 7 && std.bytes.eq(name, "tensors") { return .Some(.Tensors) }
+    .None
+}
+
+fn parse_range(mut s: Schemas, src: [u8], from: u64, to: u64) -> u32 fails { Error } {
+    let (start, end) = trim_range(src, from, to)
+    if starts_with_range(src, start, end, "struct{") && ends_with_range(src, start, end, "}") {
+        let body_from = start + 7
+        let body_to = end - 1
+        let local: Vec<Field> = []
+        loop (pos: u64 = body_from) {
+            if pos >= body_to { break }
+            let (item_from, item_to, next_pos) = split_top_range(src, pos, body_to)
+            if item_from < item_to {
+                let colon = match find_byte_range(src, item_from, item_to, 58) {
+                    .Some(at) => at
+                    .None => fail .Schema
+                }
+                let (nf, nt) = trim_range(src, item_from, colon)
+                let (tf, tt) = trim_range(src, colon + 1, item_to)
+                if nf >= nt || tf >= tt { fail .Schema }
+                let name = std.text.from_utf8_slice(src[nf..nt]) catch { std.Malformed { .. } => fail .Schema }
+                let child = parse_range(mut s, src, tf, tt)?
+                local.push(Field { name: name, schema: child })
+            }
+            continue(next_pos)
+        }
+        let at = s.fields.len().to_u32()
+        let n = local.len().to_u32()
+        for f in move local { s.fields.push(move f) }
+        let (ms, ok) = struct_min_size(s, at, n)
+        return push_node(mut s, Node {
+            kind: .Structure
+            child: NONE
+            fields_at: at
+            fields_n: n
+            label: ""
+            min_size: ms
+            min_size_ok: ok
+            hash: 0
+        })
+    }
+    if starts_with_range(src, start, end, "list<") && ends_with_range(src, start, end, ">") {
+        let child = parse_range(mut s, src, start + 5, end - 1)?
+        return push_node(mut s, Node {
+            kind: .List
+            child: child
+            fields_at: 0
+            fields_n: 0
+            label: ""
+            min_size: 4
+            min_size_ok: true
+            hash: 0
+        })
+    }
+    if starts_with_range(src, start, end, "opt<") && ends_with_range(src, start, end, ">") {
+        let child = parse_range(mut s, src, start + 4, end - 1)?
+        return push_node(mut s, Node {
+            kind: .Opt
+            child: child
+            fields_at: 0
+            fields_n: 0
+            label: ""
+            min_size: 1
+            min_size_ok: true
+            hash: 0
+        })
+    }
+    if starts_with_range(src, start, end, "dict<str,") && ends_with_range(src, start, end, ">") {
+        let child = parse_range(mut s, src, start + 9, end - 1)?
+        return push_node(mut s, Node {
+            kind: .Dict
+            child: child
+            fields_at: 0
+            fields_n: 0
+            label: ""
+            min_size: 4
+            min_size_ok: true
+            hash: 0
+        })
+    }
+    let kind = match kind_from_bytes(src[start..end]) {
+        .Some(k) => k
+        .None => fail .Schema
+    }
+    leaf(mut s, kind)
+}
+
+pub fn Schemas.with_label(mut s: Schemas, id: u32, move label: str) {
+    s.nodes[id.to_u64()].label = label
+}
+
+pub fn Schemas.wrap(mut s: Schemas, kind: Kind, child: u32) -> u32 {
+    push_node(mut s, Node {
+        kind: kind
+        child: child
+        fields_at: 0
+        fields_n: 0
+        label: ""
+        min_size: kind_min_size(kind)
+        min_size_ok: true
+        hash: 0
+    })
+}
+
+pub fn Schemas.add_struct(mut s: Schemas, move fields: Vec<Field>, label: str) -> u32 {
+    let at = s.fields.len().to_u32()
+    let n = fields.len().to_u32()
+    for f in move fields { s.fields.push(move f) }
+    let (ms, ok) = struct_min_size(s, at, n)
+    push_node(mut s, Node {
+        kind: .Structure
+        child: NONE
+        fields_at: at
+        fields_n: n
+        label: label.clone()
+        min_size: ms
+        min_size_ok: ok
+        hash: 0
+    })
+}
+
+fn is_space(c: u8) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 13
+}
+
+fn slice_str(s: str, from: u64, to: u64) -> str fails { Error } {
+    std.text.from_utf8_slice(s[from..to]) catch { std.Malformed { .. } => fail .Schema }
+}
+
+fn starts_with(s: str, prefix: str) -> bool {
+    let n = prefix.len()
+    if s.len() < n { return false }
+    std.bytes.eq(s[..n], prefix)
+}
+
+test "parse point and tensors hash input" {
+    let s = Schemas.empty()
+    let id = s.parse("struct{x:i32,y:i32}")?
+    assert s.kind(id) == .Structure
+    assert s.field_count(id) == 2
+    assert s.field_at(id, 0).name == "x"
+    assert s.kind(s.field_at(id, 1).schema) == .I32
+    assert s.min_size(id)? == 8
+}
