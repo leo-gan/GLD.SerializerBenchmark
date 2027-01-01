@@ -35,7 +35,8 @@ dependencies = [
     "gld-kiln>=0.2.2,<0.3",
     "py-ubjson>=0.16,<1",
     "newsmile>=1.1,<2",
-    "pyarrow>=25.0.1,<26",
+    # 26.0.1 closes GHSA-9v8h-qqgm-4m35 (Brotli decoder in the wheel).
+    "pyarrow>=26.0.1,<27",
     "h5py>=3.16,<4",
     "netCDF4>=1.7,<2",
     "adios2>=2.10,<3",

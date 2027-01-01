@@ -1,7 +1,7 @@
 # When is JSON too big for a sensor?
 
 **Question:** As a list of sensor numbers grows, when does JSON no longer fit a small radio packet?
-**Date:** 2026-12-03
+**Date:** 2027-01-01
 **Sample:** `telemetry`, one record, list lengths [8, 32, 128, 512] · [`sample.json`](sample.json)
 **Settings:** [`experiment.yaml`](experiment.yaml)
 **Machine-readable file:** [`results.json`](results.json)
@@ -22,9 +22,9 @@ Bytes written. Lower is smaller. Marks: 128 B, 512 B.
 | postcard | 91 | 286 | 1051 | 4128 | >128, >512 | postcard — compact Rust |
 | prost | 94 | 290 | 1054 | 4131 | >128, >512 | Protocol Buffers |
 | rmp-serde | 135 | 356 | 1216 | 4677 | >128, >512 | MessagePack |
-| ciborium | 135 | 355 | 1215 | 4677 | >128, >512 | CBOR |
-| sonic-rs | 234 | 672 | 2420 | 9415 | >128, >512 | JSON — fast writer fast named JSON |
 | serde_json | 234 | 672 | 2420 | 9415 | >128, >512 | JSON — usual Rust library |
+| sonic-rs | 234 | 672 | 2420 | 9415 | >128, >512 | JSON — fast writer fast named JSON |
+| ciborium | 135 | 355 | 1215 | 4677 | >128, >512 | CBOR |
 
 ### c
 
@@ -97,49 +97,49 @@ Write + read middle values in microseconds. Lower is better **inside that langua
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.66 | 107 | fastest |
-| postcard | 0.79 | 91 | slower |
-| prost | 0.88 | 94 | slower |
-| rmp-serde | 1.43 | 135 | slower |
-| ciborium | 2.40 | 135 | slower |
-| sonic-rs | 2.56 | 234 | slower |
-| serde_json | 2.56 | 234 | slower |
+| gld-kiln | 0.42 | 107 | fastest |
+| postcard | 0.51 | 91 | slower |
+| prost | 0.64 | 94 | slower |
+| rmp-serde | 0.95 | 135 | slower |
+| serde_json | 1.58 | 234 | slower |
+| sonic-rs | 1.65 | 234 | slower |
+| ciborium | 1.86 | 135 | slower |
 
 **32 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.65 | 302 | fastest |
-| postcard | 0.88 | 286 | slower |
-| prost | 1.15 | 290 | slower |
-| rmp-serde | 1.68 | 356 | slower |
-| ciborium | 2.99 | 355 | slower |
-| sonic-rs | 3.79 | 672 | slower |
-| serde_json | 3.85 | 672 | slower |
+| gld-kiln | 0.48 | 302 | fastest |
+| postcard | 0.64 | 286 | slower |
+| prost | 0.91 | 290 | slower |
+| rmp-serde | 1.28 | 356 | slower |
+| ciborium | 2.53 | 355 | slower |
+| serde_json | 3.17 | 672 | slower |
+| sonic-rs | 3.21 | 672 | slower |
 
 **128 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.70 | 1066 | fastest |
-| postcard | 1.16 | 1051 | slower |
-| prost | 1.68 | 1054 | slower |
-| rmp-serde | 2.20 | 1216 | slower |
-| ciborium | 4.63 | 1215 | slower |
-| serde_json | 8.79 | 2420 | slower |
-| sonic-rs | 9.11 | 2420 | slower |
+| gld-kiln | 0.58 | 1066 | fastest |
+| postcard | 0.94 | 1051 | slower |
+| prost | 1.40 | 1054 | slower |
+| rmp-serde | 1.89 | 1216 | slower |
+| ciborium | 4.43 | 1215 | slower |
+| serde_json | 8.31 | 2420 | slower |
+| sonic-rs | 8.56 | 2420 | slower |
 
 **512 numbers** — not clearly slower: `gld-kiln`. Small gap: —.
 
 | Library | Write + read (µs) | Size (bytes) | Group |
 |---------|-------------------|--------------|-------|
-| gld-kiln | 0.94 | 4143 | fastest |
-| postcard | 2.05 | 4128 | slower |
-| prost | 2.83 | 4131 | slower |
-| rmp-serde | 3.93 | 4677 | slower |
-| ciborium | 11.6 | 4677 | slower |
-| serde_json | 26.9 | 9415 | slower |
-| sonic-rs | 27.9 | 9415 | slower |
+| gld-kiln | 0.87 | 4143 | fastest |
+| postcard | 1.87 | 4128 | slower |
+| prost | 2.44 | 4131 | slower |
+| rmp-serde | 3.98 | 4677 | slower |
+| ciborium | 11.8 | 4677 | slower |
+| serde_json | 27.8 | 9415 | slower |
+| sonic-rs | 29.0 | 9415 | slower |
 
 ### c
 

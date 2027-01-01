@@ -1,6 +1,6 @@
 {
   "schema": "gld.dashboard.experiments/1",
-  "generated_at": "2026-12-07T02:53:49Z",
+  "generated_at": "2027-01-01T01:01:04Z",
   "count": 4,
   "with_results": 4,
   "experiments": [
@@ -756,7 +756,7 @@
       ],
       "has_results": true,
       "payload": "experiments/01-sensor-list-size.json.gz",
-      "generated_at": "2026-12-03T22:30:03Z",
+      "generated_at": "2027-01-01T00:55:20Z",
       "sample": {
         "kind": "telemetry",
         "n": 1
@@ -793,7 +793,7 @@
           "rows": 36
         }
       ],
-      "source_bytes": 182722
+      "source_bytes": 182681
     },
     {
       "id": "02-compression-size",
@@ -980,7 +980,7 @@
       ],
       "has_results": true,
       "payload": "experiments/02-compression-size.json.gz",
-      "generated_at": "2026-12-03T22:31:23Z",
+      "generated_at": "2027-01-01T00:59:53Z",
       "sample": {
         "kind": [
           "strings",
@@ -1061,7 +1061,7 @@
           "rows": 12
         }
       ],
-      "source_bytes": 158328
+      "source_bytes": 158405
     },
     {
       "id": "03-memory-vs-stream",
@@ -1106,7 +1106,7 @@
       ],
       "has_results": true,
       "payload": "experiments/03-memory-vs-stream.json.gz",
-      "generated_at": "2026-12-03T22:33:12Z",
+      "generated_at": "2027-01-01T00:55:46Z",
       "sample": {
         "kind": "document",
         "n": 1
@@ -1148,7 +1148,7 @@
           "rows": 8
         }
       ],
-      "source_bytes": 36037
+      "source_bytes": 36040
     },
     {
       "id": "04-fortran-ffi-tax",
