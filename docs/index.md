@@ -51,7 +51,7 @@ Sixteen benchmark runners share the same data types and analysis rules. Each lan
 
 | Language | Overview | Live numbers |
 |----------|----------|--------------|
-| Blood | [Overview](blood/index.md) | [Dashboard](dashboard/index.html?lang=blood) |
+| [Blood](https://blood-lang.org/) | [Overview](blood/index.md) | [Dashboard](dashboard/index.html?lang=blood) |
 | C | [Overview](c/index.md) | [Dashboard](dashboard/index.html?lang=c) |
 | C# | [Overview](c-sharp/index.md) | [Dashboard](dashboard/index.html?lang=csharp) |
 | C++ | [Overview](cpp/index.md) | [Dashboard](dashboard/index.html?lang=cpp) |
@@ -63,10 +63,15 @@ Sixteen benchmark runners share the same data types and analysis rules. Each lan
 | Mojo | [Overview](mojo/index.md) | [Dashboard](dashboard/index.html?lang=mojo) |
 | PHP | [Overview](php/index.md) | [Dashboard](dashboard/index.html?lang=php) |
 | Python | [Overview](python/index.md) | [Dashboard](dashboard/index.html?lang=python) |
-| Rattle | [Overview](rattle/index.md) | [Dashboard](dashboard/index.html?lang=rattle) |
+| [Rattle](https://github.com/anthropics/rattle) | [Overview](rattle/index.md) | [Dashboard](dashboard/index.html?lang=rattle) |
 | Rust | [Overview](rust/index.md) | [Dashboard](dashboard/index.html?lang=rust) |
 | Swift | [Overview](swift/index.md) | [Dashboard](dashboard/index.html?lang=swift) |
 | Zig | [Overview](zig/index.md) | [Dashboard](dashboard/index.html?lang=zig) |
+
+Recently added languages:
+
+- **[Blood](https://blood-lang.org/)** ([anomalyco/blood](https://github.com/anomalyco/blood)) — pre-alpha native/WebAssembly systems language from Anomaly with lexical ownership (no GC or lifetime annotations) and explicit capability-isolated packages. Benchmarks pure-Blood [`gld-kiln-blood`](https://github.com/leo-gan/gld-kiln-blood).
+- **[Rattle](https://github.com/anthropics/rattle)** — Apache-2.0 research preview from Anthropic of a verified Rust-like systems language pairing a Rust-dialect compiler with the AnTT proof assistant. Benchmarks pure-Rattle [`gld-kiln-rattle`](https://github.com/leo-gan/gld-kiln-rattle) (built with `--unproved`).
 
 ---
 

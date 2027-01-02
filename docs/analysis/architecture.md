@@ -1,6 +1,6 @@
 # Benchmark Architecture
 
-This specification describes the repository structure, measurement lifecycle, compiler/buffer policies, and trial-randomization schedule shared across all fourteen language benchmark runners. Statistical post-processing lives in [Analysis methodology](ANALYSIS_METHODOLOGY.md); timing boundary rules live in [Timing contract](TIMING_HONESTY.md).
+This specification describes the repository structure, measurement lifecycle, compiler/buffer policies, and trial-randomization schedule shared across all sixteen language benchmark runners. Statistical post-processing lives in [Analysis methodology](ANALYSIS_METHODOLOGY.md); timing boundary rules live in [Timing contract](TIMING_HONESTY.md).
 
 ## Repository Layout
 

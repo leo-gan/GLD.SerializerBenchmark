@@ -1,6 +1,6 @@
 # Suite Data Set
 
-The **`suite`** data set is the default publication matrix executed by all fourteen language runners via `config/library/default.yaml` ($N \in \{1, 100\}$) and `config/library/smoke.yaml` ($N = 1$). Any serializer omitted from `serializer_data_sets` in `config/benchmark_config.yaml` is evaluated on `suite` only. Generator rules and batching semantics live on [Data sets](test_data_configuration.md).
+The **`suite`** data set is the default publication matrix executed by all sixteen language runners via `config/library/default.yaml` ($N \in \{1, 100\}$) and `config/library/smoke.yaml` ($N = 1$). Any serializer omitted from `serializer_data_sets` in `config/benchmark_config.yaml` is evaluated on `suite` only. Generator rules and batching semantics live on [Data sets](test_data_configuration.md).
 
 ## Motivation and Workload Design
 

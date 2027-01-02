@@ -4,19 +4,29 @@ title: "Rattle"
 
 # Rattle
 
-Rattle is a native compiler with a Rust dialect. This runner times one Kiln codec, [gld-kiln-rattle](https://github.com/leo-gan/gld-kiln-rattle). The library does not wrap a C, C++, or Rust crate. The build flag is `--unproved`, so no AnTT proof covers the executable.
+[Rattle](https://github.com/anthropics/rattle) is an open-source research preview from Anthropic (Apache 2.0) of a verified, Rust-like systems programming language. It pairs a Rust-dialect compiler and self-hosted optimizing backend with **AnTT**, a dependently typed proof assistant, and a formal x86-64/Linux execution model.
+
+This runner times one Kiln codec, [gld-kiln-rattle](https://github.com/leo-gan/gld-kiln-rattle) (`0.3.0`). Both the runtime library and the generator are written in Rattle's Rust dialect; they do not wrap, link, or vendor a C, C++, Rust, or Mojo Kiln library.
+
+## Language Overview
+
+- **Rust dialect and native backend:** Rattle closely mirrors Rust's syntax, ownership/borrowing rules, and MIR pipeline, compiling ahead of time with a self-hosted `-O3 --whole-program` backend targeting native x86-64 Linux with AVX2 (without glibc).
+- **Formal verification architecture (AnTT):** Functions can carry `requires`/`ensures` mathematical contracts written in AnTT and checked down to the formal x86-64/Linux model. Proven preconditions allow the compiler to drop redundant runtime checks (such as bounds checks) in the generated machine code.
+- **Research-preview status and `--unproved`:** Anthropic describes Rattle as unmaintained, not security-audited, and not production-ready. This runner invokes `rattle build --unproved --no-debug-assertions -O3 --whole-program` to skip AnTT proof checking for build speed, so no machine-checked theorem covers the benchmark executable.
+- **Unofficial compiler pin:** Because there is no official binary release or package registry, this runner uses the unofficial x86-64 Linux build [oh-meh/rattle-unofficial-build `3237c14-1`](https://github.com/oh-meh/rattle-unofficial-build/releases/tag/3237c14-1) (built from `anthropics/rattle` commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, verified by SHA-256 in `gld-kiln-rattle/scripts/ci-setup.sh`). It is **not** an official Anthropic release.
 
 ## Runtime & Environment
 
-The compiler pin is the unofficial x86-64 Linux build `3237c14-1`. The runner links `gld-kiln-rattle` tag 0.3.0 from the sibling checkout. Encode writes into one reused buffer with the scalar writers. `tensor_view` borrows the f32 body.
+The runner links `gld-kiln-rattle` tag `0.3.0` from the sibling checkout `../gld-kiln-rattle` against the pinned minimal standard library (`core`, `os`, `access`, `heap`, `global`, `alloc`, `std`). Encode writes into one reused `Vec<u8>` with the scalar writers; `tensor_view` borrows the `f32` body via `Reader::raw`.
 
 | Property | Configuration |
 |---|---|
-| Language / spec | Rattle Rust dialect, compiler `3237c14-1` |
-| Build & toolchain | `rattle/scripts/rattle-build.sh` (`-O3 --whole-program --unproved`) |
-| Memory model | Native allocation. The output buffer is reused. `tensor_view` does not copy the matrix. |
+| Language / spec | Rattle Rust dialect ([anthropics/rattle](https://github.com/anthropics/rattle) commit `3237c14`; unofficial Linux x86-64 build [`3237c14-1`](https://github.com/oh-meh/rattle-unofficial-build/releases/tag/3237c14-1)) |
+| Target platform | Native x86-64 Linux with AVX2 (no glibc) |
+| Build & toolchain | `rattle/scripts/rattle-build.sh` (`-O3 --whole-program --unproved --no-debug-assertions`) |
+| Memory model | Native allocation; output buffer reused. `tensor_view` borrows the matrix without copying. |
 | Runner & logs | `rattle/scripts/run-benchmarks.sh` → `logs/rattle/YYYY-MM-DD-HHMMSS.csv` (nanoseconds) |
-| Registration | `rattle/src/main.rs` |
+| Registration | [`rattle/src/main.rs`](https://github.com/leo-gan/GLD.SerializerBenchmark/blob/master/rattle/src/main.rs) |
 | Data sets | `suite`, `tensor` |
 
 ## Registered Serializers
@@ -33,13 +43,18 @@ The compiler pin is the unofficial x86-64 Linux build `3237c14-1`. The runner li
 
 ## Measurement Caveats
 
+- **Proofs skipped (`--unproved`).** Building with `--unproved` disables all AnTT proof checking and safety guarantees. Codec correctness is checked instead by the post-decode round-trip fidelity check and the 46 Kiln wire v2 compliance cases.
+- **Research preview & platform scope.** The compiler is an unmaintained research preview targeting x86-64 Linux with AVX2 only; the prebuilt binary is an unofficial community build (`3237c14-1`).
 - **Bytes only.** The library writes a `Vec<u8>`. `StreamMode` is `adapted`.
 - **Batch shape.** One record is the struct alone. More than one record is a Kiln list of that struct.
 - **Prepare is untimed.** Records are built before the clock starts. Fidelity runs after both clocks stop. String reads borrow the encoded buffer for that check.
-- **Compression columns.** This standard library has no gzip or zstd. `SizeGzip` and `SizeZstd` are empty. `Size` is the Kiln byte length.
-- **Proofs.** `--unproved` checks no AnTT proof. The Kiln golden cases are the codec check.
-- **Schedule.** `block_shuffle` uses the shared SHA-256 key. With one serializer the order does not change. Repetition 0 is still logged.
+- **Compression columns.** The pinned standard library has no gzip or zstd, so `SizeGzip` and `SizeZstd` are empty. `Size` is the uncompressed Kiln byte length.
+- **Schedule.** `block_shuffle` uses the shared SHA-256 key. With one serializer the order does not change. Repetition 0 is still logged, and analysis drops it.
 
 ## Results & Further Reading
 
-Live numbers are on the [Dashboard](../dashboard/index.html?lang=rattle). The call-site note is [tensor vs. tensor_view](../analysis/call-sites/rattle-tensor-vs-tensor-view.md). The wire is [Kiln](https://leo-gan.github.io/gld-kiln/spec/).
+- **Live measurements (L1):** [Dashboard (Rattle)](../dashboard/index.html?lang=rattle) · [Claims and replication](../analysis/CLAIMS_AND_REPLICATION.md)
+- **Specification compliance:** [Compliance (Rattle)](../dashboard/index.html#compliance/rattle) · [Kiln compliance](../compliance/kiln.md) (46/46 Kiln wire v2 cases)
+- **Source-level analysis:** [Rattle: tensor vs. tensor_view](../analysis/call-sites/rattle-tensor-vs-tensor-view.md)
+- **Language & codec links:** [anthropics/rattle](https://github.com/anthropics/rattle) · [oh-meh/rattle-unofficial-build `3237c14-1`](https://github.com/oh-meh/rattle-unofficial-build/releases/tag/3237c14-1) · [gld-kiln-rattle docs](https://leo-gan.github.io/gld-kiln-rattle/) · [Kiln wire v2 spec](https://leo-gan.github.io/gld-kiln/spec/)
+- **Build & run guide:** [`rattle/README.md`](https://github.com/leo-gan/GLD.SerializerBenchmark/blob/master/rattle/README.md) · [Timing contract](../analysis/TIMING_HONESTY.md)
