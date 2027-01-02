@@ -30,7 +30,7 @@ A **data set** is the top-level workload family grouping related data types (`su
 
 ### Benchmark runner, language, serializer, and row
 
-- **Benchmark runner (runner):** The standalone program in one of the fourteen language directories (`c`, `csharp`, `cpp`, `fortran`, `go`, `java`, `javascript`, `kotlin`, `mojo`, `php`, `python`, `rust`, `swift`, `zig`) that executes timed trials and writes `logs/<lang>/*.csv`.
+- **Benchmark runner (runner):** The standalone program in one of the sixteen language directories (`blood`, `c`, `csharp`, `cpp`, `fortran`, `go`, `java`, `javascript`, `kotlin`, `mojo`, `php`, `python`, `rattle`, `rust`, `swift`, `zig`) that executes timed trials and writes `logs/<lang>/*.csv`.
 - **Serializer:** One registered codec configuration identified by a stable `SerializerName`. One library may register multiple rows for distinct wire layouts or compression settings (for example, `parquet` and `parquet-uncompressed`, or the four `dagr-*` layouts).
 - **Row:** In raw CSVs, one timed repetition of one serializer; on the Dashboard, one published parent group summarizing all kept repetitions for a `(language, serializer, standard, data set, data type, batch size)` tuple.
 - **Analysis:** The `analyze-benchmarks` package that ingests raw CSVs, applies warmup/outlier policies, and exports statistics for the Dashboard.

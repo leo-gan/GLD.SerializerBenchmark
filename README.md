@@ -6,7 +6,7 @@
 [![Dashboard](https://img.shields.io/badge/dashboard%20%7C%20live-brightgreen?style=flat-square)](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/)
 [![Serialization 101](https://img.shields.io/badge/Serialization%20101-8A2BE2?style=flat-square)](https://leo-gan.github.io/GLD.SerializerBenchmark/theory/101/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![Languages](https://img.shields.io/badge/languages-14-informational?style=flat-square)](#supported-languages)
+[![Languages](https://img.shields.io/badge/languages-16-informational?style=flat-square)](#supported-languages)
 
 Compare 400+ serialization libraries across **16 languages**.
 
@@ -36,7 +36,7 @@ Sixteen benchmark runners share the same data types and analysis rules. Each lan
 
 | Language | Overview | Live numbers |
 |----------|----------|--------------|
-| Blood | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/blood/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=blood) |
+| [Blood](https://blood-lang.org/) | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/blood/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=blood) |
 | C | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/c/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=c) |
 | C# | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/c-sharp/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=csharp) |
 | C++ | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/cpp/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=cpp) |
@@ -48,10 +48,14 @@ Sixteen benchmark runners share the same data types and analysis rules. Each lan
 | Mojo | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/mojo/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=mojo) |
 | PHP | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/php/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=php) |
 | Python | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/python/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=python) |
-| Rattle | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/rattle/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=rattle) |
+| [Rattle](https://github.com/anthropics/rattle) | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/rattle/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=rattle) |
 | Rust | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/rust/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=rust) |
 | Swift | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/swift/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=swift) |
 | Zig | [Overview](https://leo-gan.github.io/GLD.SerializerBenchmark/zig/) | [Dashboard](https://leo-gan.github.io/GLD.SerializerBenchmark/dashboard/?lang=zig) |
+
+Recently added languages:
+- **[Blood](https://blood-lang.org/)** ([anomalyco/blood](https://github.com/anomalyco/blood)) — pre-alpha native/WASM systems language from Anomaly with lexical ownership (no GC or lifetime annotations) and capability-isolated packages; benchmarks pure-Blood [`gld-kiln-blood`](https://github.com/leo-gan/gld-kiln-blood).
+- **[Rattle](https://github.com/anthropics/rattle)** — Apache-2.0 research preview from Anthropic of a verified Rust-like systems language with the AnTT proof assistant; benchmarks pure-Rattle [`gld-kiln-rattle`](https://github.com/leo-gan/gld-kiln-rattle) (built with `--unproved`).
 
 ---
 
@@ -134,5 +138,5 @@ Every language serializes the same samples. A **data set** is the group measured
 
 Compare serializers **within one language and one standard**. Cross-language absolute times are directional only — runtimes and GCs differ.
 
-> Kiln, a frozen positional wire format implemented from scratch in 11
+> Kiln, a frozen positional wire format implemented from scratch in 13
 > languages and benchmarked in this project: https://github.com/leo-gan/gld-kiln

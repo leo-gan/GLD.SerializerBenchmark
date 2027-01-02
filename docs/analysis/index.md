@@ -1,6 +1,6 @@
 # Benchmarks
 
-This section specifies the experimental protocol used to evaluate serialization libraries across all fourteen language runners: vocabulary, payload shapes, runner architecture, timing contracts, statistical cleaning, and claim-strength boundaries. Conceptual wire-format foundations live under **[Learn](../theory/index.md)**; live interactive results live on the **[Dashboard](../dashboard/index.html)**; per-language runtime details and rosters live under **[Languages](../languages/index.md)**.
+This section specifies the experimental protocol used to evaluate serialization libraries across all sixteen language runners: vocabulary, payload shapes, runner architecture, timing contracts, statistical cleaning, and claim-strength boundaries. Conceptual wire-format foundations live under **[Learn](../theory/index.md)**; live interactive results live on the **[Dashboard](../dashboard/index.html)**; per-language runtime details and rosters live under **[Languages](../languages/index.md)**.
 
 ## Measurement Pipeline
 
@@ -25,7 +25,7 @@ Each language directory contains a standalone **benchmark runner** that generate
 | **Experimental Design** | [Terminology](terminology.md) · [Architecture & schedule](architecture.md) · [Timing contract](TIMING_HONESTY.md) · [I/O & run modes](modes.md) · [Format families](families.md) | Canonical vocabulary, repository layout, trial randomization, prepare vs. timed boundary, API/run modes, and teaching taxonomy. |
 | **Data Sets** | [Data sets overview](test_data_configuration.md) · [Suite](suite.md) · [Columnar](columnar.md) · [Graph](graph.md) · [Array](array.md) · [Tensor](tensor.md) | Shared generator contract (`make_one`), batching ($W \times C$), wall-clock budget, and schemas for all 17 data types across 5 sets. |
 | **Statistical Protocol** | [Methodology](ANALYSIS_METHODOLOGY.md) · [Metrics catalog](METRICS.md) · [Claims & replication](CLAIMS_AND_REPLICATION.md) | Warmup exclusion, Tukey IQR / Winsorization, percentile bootstrap CIs, Cliff's $\delta$, Hedges' $g$, Holm-adjusted Mann–Whitney $U$, regression gates, and L1/L2/L3 evidence tiers. |
-| **Call-Site Notes** | [Call-site catalog](call-sites/index.md) (17 per-language notes) | Source-level walkthroughs of paired timed adapters on `document` ($n = 1$, `bytes`), complementing the five canonical labs in [Serialization 401](../theory/401/index.md). |
+| **Call-Site Notes** | [Call-site catalog](call-sites/index.md) (19 per-language notes) | Source-level walkthroughs of paired timed adapters on `document` ($n = 1$, `bytes`), complementing the five canonical labs in [Serialization 401](../theory/401/index.md). |
 | **Case study** | [Kiln in assembly](kiln-asm.md) | One shared x86-64 Assembly codec across thirteen languages, set beside the fastest serializer in each language. |
 | **Extending the Suite** | [Adding a serializer](ADDING_A_SERIALIZER.md) · [Adding a language](ADDING_A_LANGUAGE.md) | Contributor checklists for registering a new codec or onboarding a new language runner. |
 

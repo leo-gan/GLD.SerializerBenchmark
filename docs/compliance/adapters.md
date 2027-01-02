@@ -58,7 +58,7 @@ NetCDF rows call `netCDF4.Dataset`, `nf90_open`, or gld-netcdf (`read_cdf1` / `r
 | --- | --- | --- |
 | `kiln` | `compliance/data/kiln/v2.json` | Version-2 tensor directory, a `tensors` field, the frame hash, and the list allocation check |
 
-Mojo `gld-kiln` 0.3.0 and the 0.2.0 language ports call `decode` and `decode_framed`. The bytes were frozen from the Kiln reference codec. A language with no Kiln library has no cell.
+Blood `gld-kiln-blood` 0.3.0, Mojo `gld-kiln` 0.3.0, Rattle `gld-kiln-rattle` 0.3.0, and the 0.2.0 language ports call `decode` and `decode_framed`. The bytes were frozen from the Kiln reference codec. A language with no Kiln library has no cell.
 
 ## Python
 
@@ -80,7 +80,8 @@ JavaScript: `javascript/src/compliance.mjs`. Other languages have a
 `rust/src/bin/compliance.rs`, `java` `benchmark.Compliance`,
 `kotlin` `complianceMain`, `c-sharp` `dotnet run -- compliance`,
 `php/src/compliance.php`, `cpp/src/compliance.cpp`,
-`swift/compliance.swift`, `zig/src/compliance.zig`, `mojo/src/compliance.mojo`).
+`swift/compliance.swift`, `zig/src/compliance.zig`, `mojo/src/compliance.mojo`,
+`blood/compliance.blood`, `rattle/src/compliance.rs`).
 `./scripts/run-compliance.sh` runs every toolchain it finds.
 
 Protobuf uses the catalog `Doc` message (`n`, `s`, `ok`, `tags`). Official
